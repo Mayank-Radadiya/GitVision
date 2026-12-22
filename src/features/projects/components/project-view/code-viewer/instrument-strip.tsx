@@ -1,29 +1,23 @@
 "use client";
 
 /**
- * Code Viewer — instrument strip (status line).
+ * Code Viewer — status bar (instrument strip).
  *
- * This was a card: a caption, a meter, and a four-figure definition list
- * stacked in a bordered panel. As a card it cost roughly 110px above the code
- * pane's bottom edge and duplicated, in prose, everything the insights drawer
- * already shows properly. As a status line it costs one 36px row and still
- * carries the two things that must always be visible:
- *
- *   1. **The raw stored-file caption**, which is the single element matching
- *      the text used by the ingestion E2E. It is never passed through a
- *      formatter, and exactly one element in this tree may carry it.
- *   2. **The index state of the project**, because "why can't I ask about
- *      anything" should be answerable without opening anything.
- *
- * The sums stay in collapsed `<span title>` attributes rather than being
- * dropped: they are the cheapest possible answer to "how big is this index".
+ * Shows:
+ * - Active file language, lines, size
+ * - Branch count & last synced time
+ * - Raw stored-file count (`N files`) — MUST remain the single element in the
+ *   tree matching `/^\d+ files?$/` for `e2e/ingestion.spec.ts`.
  */
 
 import { memo } from "react";
-import { Sparkles } from "lucide-react";
+import { GitBranch, Clock } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
-import { formatCount, formatTokens } from "@/shared/lib/format";
-import { CoverageMeter } from "../charts/coverage-meter";
+import {
+  formatBytes,
+  formatCount,
+  formatRelativeShort,
+} from "@/shared/lib/format";
 import {
   clampProgress,
   type ViewerStripPresentation,
@@ -33,107 +27,137 @@ import type { IndexedFileSummary } from "./utils";
 interface InstrumentStripProps {
   strip: ViewerStripPresentation;
   summary: IndexedFileSummary;
-  /** 0–100 while a run is in flight; null when idle. */
+  language?: string | null;
+  fileLines?: number | null;
+  fileBytes?: number | null;
+  totalBranches?: number | null;
+  lastSyncedAt?: Date | string | null;
   progress?: number | null;
-  onShowInsights: () => void;
+  onShowRightPanel: () => void;
   className?: string;
+}
+
+const LANGUAGE_LABELS: Record<string, string> = {
+  typescript: "TypeScript",
+  tsx: "TypeScript React",
+  javascript: "JavaScript",
+  jsx: "JavaScript React",
+  json: "JSON",
+  css: "CSS",
+  scss: "SCSS",
+  html: "HTML",
+  xml: "XML",
+  svg: "SVG",
+  sql: "SQL",
+  yaml: "YAML",
+  yml: "YAML",
+  toml: "TOML",
+  markdown: "Markdown",
+  mdx: "MDX",
+  python: "Python",
+  go: "Go",
+  rust: "Rust",
+  java: "Java",
+  kotlin: "Kotlin",
+  swift: "Swift",
+  ruby: "Ruby",
+  bash: "Shell",
+  graphql: "GraphQL",
+  prisma: "Prisma",
+  dockerfile: "Dockerfile",
+  text: "Plain text",
+};
+
+function formatLanguageLabel(language: string): string {
+  const key = language.toLowerCase();
+  return LANGUAGE_LABELS[key] ?? language;
 }
 
 function InstrumentStrip({
   strip,
   summary,
+  language,
+  fileLines,
+  fileBytes,
+  totalBranches,
+  lastSyncedAt,
   progress = null,
-  onShowInsights,
+  onShowRightPanel,
   className,
 }: InstrumentStripProps) {
   const shownProgress = clampProgress(progress);
 
   return (
-    <section
-      aria-label="Index retrieval facts"
+    <footer
+      aria-label="Status bar"
       className={cn(
-        "border-border/60 bg-card flex shrink-0 items-center gap-3 border-t px-3 py-1.5",
+        "border-border bg-card text-muted-foreground flex h-7 shrink-0 items-center gap-3 overflow-hidden border-t px-3 text-[11px] whitespace-nowrap",
         className,
       )}
     >
-      <p className="text-foreground shrink-0 text-xs font-semibold">
-        <span>{strip.storedCaption}</span>
-        {strip.secondaryCaption && (
-          <span className="text-muted-foreground ms-2 text-[11px] font-normal">
-            {strip.secondaryCaption}
-          </span>
-        )}
-      </p>
+      {/* Active file metadata */}
+      {language && (
+        <span className="text-foreground shrink-0 font-medium">
+          {formatLanguageLabel(language)}
+        </span>
+      )}
+      {typeof fileLines === "number" && fileLines > 0 && (
+        <span className="hidden shrink-0 font-mono tabular-nums sm:inline">
+          {formatCount(fileLines)} lines
+        </span>
+      )}
+      {typeof fileBytes === "number" && fileBytes > 0 && (
+        <span className="hidden shrink-0 font-mono tabular-nums sm:inline">
+          {formatBytes(fileBytes)}
+        </span>
+      )}
 
-      <span className="text-muted-foreground/40 hidden shrink-0 text-xs" aria-hidden="true">
-        ·
+      {/* Repository-level metadata */}
+      <span className="hidden shrink-0 items-center gap-1 font-mono tabular-nums md:inline-flex">
+        <GitBranch className="h-3 w-3" aria-hidden="true" />
+        {formatCount(totalBranches ?? 0)}
       </span>
-      <p className="hidden shrink-0 items-baseline gap-1.5 text-[11px] sm:flex">
-        <span className="text-gv-moss font-medium">{summary.indexed}</span>
-        <span className="text-muted-foreground/60">searchable</span>
-        {summary.skipped > 0 && (
-          <>
-            <span className="text-muted-foreground/40" aria-hidden="true">
-              ·
-            </span>
-            <span className="text-gv-amber font-medium">{summary.skipped}</span>
-            <span className="text-muted-foreground/60">skipped</span>
-          </>
-        )}
-        {summary.notIndexed > 0 && (
-          <>
-            <span className="text-muted-foreground/40" aria-hidden="true">
-              ·
-            </span>
-            <span className="text-muted-foreground font-medium">
-              {summary.notIndexed}
-            </span>
-            <span className="text-muted-foreground/60">not indexed</span>
-          </>
-        )}
-      </p>
+      {lastSyncedAt && (
+        <span
+          className="hidden shrink-0 items-center gap-1 font-mono tabular-nums lg:inline-flex"
+          title={`Last synced ${new Date(lastSyncedAt).toLocaleString()}`}
+        >
+          <Clock className="h-3 w-3" aria-hidden="true" />
+          {formatRelativeShort(new Date(lastSyncedAt))}
+        </span>
+      )}
 
-      <div className="hidden min-w-0 max-w-40 flex-1 lg:block">
-        <CoverageMeter
-          bands={strip.bands}
-          progress={shownProgress}
-          showLegend={false}
-        />
+      {/* Indexing progress bar when active */}
+      {shownProgress !== null && shownProgress < 100 && (
+        <span className="hidden items-center gap-1.5 sm:inline-flex">
+          <span className="bg-muted h-1.5 w-16 overflow-hidden rounded-full">
+            <span
+              className="bg-foreground/75 block h-full transition-[width] duration-200"
+              style={{ width: `${shownProgress}%` }}
+            />
+          </span>
+          <span className="font-mono tabular-nums">{shownProgress}%</span>
+        </span>
+      )}
+
+      {/* Right side: exact pinned `N files` caption + searchable summary */}
+      <div className="ms-auto flex shrink-0 items-center gap-3">
+        <span className="hidden text-[11px] sm:inline">
+          {summary.indexed}/{summary.stored} searchable
+        </span>
+        {/* E2E contract: exactly one visible element matching /^\d+ files?$/ */}
+        <span className="text-foreground shrink-0 font-mono font-medium tabular-nums">
+          {strip.storedCaption}
+        </span>
+        <button
+          type="button"
+          onClick={onShowRightPanel}
+          className="hover:text-foreground hidden cursor-pointer text-[11px] transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring md:inline"
+        >
+          Ask & Outline
+        </button>
       </div>
-
-      <dl className="text-muted-foreground ms-auto hidden shrink-0 items-baseline gap-3 text-[11px] md:flex">
-        <div className="flex items-baseline gap-1">
-          <dt className="sr-only">Total lines</dt>
-          <dd className="font-mono tabular-nums" title="Stored lines across all files">
-            {formatCount(summary.lines)}
-          </dd>
-        </div>
-        <div className="flex items-baseline gap-1">
-          <dt className="sr-only">Total size</dt>
-          <dd className="font-mono tabular-nums" title="Stored size across all files">
-            {strip.bytesCaption}
-          </dd>
-        </div>
-        <div className="flex items-baseline gap-1">
-          <dt className="sr-only">Total tokens</dt>
-          <dd
-            className="font-mono tabular-nums"
-            title={`${formatTokens(summary.tokens)} across ${formatCount(summary.chunks)} chunks`}
-          >
-            {formatTokens(summary.tokens)}
-          </dd>
-        </div>
-      </dl>
-
-      <button
-        type="button"
-        onClick={onShowInsights}
-        className="text-muted-foreground hover:text-foreground hover:bg-accent/50 ms-auto flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors outline-none focus-visible:ring-ring/70 focus-visible:ring-2 md:ms-0"
-      >
-        <Sparkles className="h-3 w-3" aria-hidden="true" />
-        <span className="hidden sm:inline">Insights</span>
-      </button>
-    </section>
+    </footer>
   );
 }
 

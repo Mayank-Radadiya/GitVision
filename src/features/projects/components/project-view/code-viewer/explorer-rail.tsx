@@ -77,8 +77,8 @@ function ExplorerRail({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* ─── Toolbar ──────────────────────────────────────────────────── */}
-      <div className="flex shrink-0 items-center gap-1 px-2 pt-2">
+      {/* ─── Toolbar (aligned to 40px header baseline) ─────────────────── */}
+      <div className="border-border flex h-10 shrink-0 items-center gap-1 border-b px-2">
         <button
           type="button"
           onClick={onClose}
@@ -96,14 +96,14 @@ function ExplorerRail({
           type="button"
           onClick={onOpenPalette}
           className={cn(
-            "text-muted-foreground hover:text-foreground hover:bg-accent/50 ms-auto flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[11px] transition-colors outline-none",
-            "focus-visible:ring-ring/70 focus-visible:ring-2 focus-visible:ring-inset",
+            "text-muted-foreground hover:text-foreground hover:bg-accent/50 ms-auto flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[11px] whitespace-nowrap transition-colors duration-150 outline-none",
+            "focus-visible:ring-ring/70 focus-visible:ring-1 focus-visible:ring-inset",
           )}
         >
-          <Search className="h-3.5 w-3.5" aria-hidden="true" />
+          <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="hidden sm:inline">Search files</span>
-          <kbd className="border-border/60 bg-muted/60 hidden rounded border px-1 py-px font-mono text-[10px] sm:inline">
-            ⌘K
+          <kbd className="border-border bg-muted hidden rounded border px-1 py-px font-mono text-[10px] sm:inline">
+            ⌘P
           </kbd>
         </button>
       </div>
@@ -121,7 +121,7 @@ function ExplorerRail({
         <div
           role="group"
           aria-label="Filter files by index state"
-          className="mt-2 flex items-center gap-1"
+          className="mt-2 flex flex-wrap items-center gap-1"
         >
           {FILTER_CHIPS.map((chip) => {
             const isActive = filter === chip.id;
@@ -132,11 +132,11 @@ function ExplorerRail({
                 aria-pressed={isActive}
                 onClick={() => onFilterChange(chip.id)}
                 className={cn(
-                  "flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors outline-none",
-                  "focus-visible:ring-ring/70 focus-visible:ring-2 focus-visible:ring-inset",
+                  "flex shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] whitespace-nowrap transition-colors duration-150 outline-none",
+                  "focus-visible:ring-ring/70 focus-visible:ring-1 focus-visible:ring-inset",
                   isActive
-                    ? "border-border/60 bg-accent/60 text-foreground"
-                    : "text-muted-foreground hover:text-foreground border-transparent",
+                    ? "border-border bg-accent text-foreground font-medium"
+                    : "text-muted-foreground hover:text-foreground hover:bg-accent/40 border-transparent",
                 )}
               >
                 {chip.label}
@@ -155,13 +155,14 @@ function ExplorerRail({
       </div>
 
       {/* ─── Tree ─────────────────────────────────────────────────────── */}
-      <div className="mt-2 min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1">
+      <div className="mt-2 min-h-0 flex-1 overflow-hidden px-1">
         {hasResult ? (
           <FileTree
             tree={tree}
             selectedPath={selectedPath}
             onSelect={onSelectFile}
             indexStatus={indexStatus}
+            autoExpandAll={query.trim().length > 0}
           />
         ) : (
           <div className="px-2 py-3">
@@ -187,7 +188,7 @@ function ExplorerRail({
       {visibleCount > 0 && (
         <div
           aria-label={`${visibleCount} of ${totalCount} files shown`}
-          className="text-muted-foreground/70 shrink-0 border-t px-3 py-1.5 font-mono text-[10px] tabular-nums"
+          className="text-muted-foreground/70 shrink-0 px-3 py-1.5 font-mono text-[10px] tabular-nums"
         >
           {visibleCount === totalCount
             ? `${totalCount} shown`

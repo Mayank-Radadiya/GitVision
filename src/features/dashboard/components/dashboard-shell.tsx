@@ -25,7 +25,11 @@ export function DashboardShell({ children }: DashboardShellProps) {
   // Handle keyboard shortcut (Cmd/Ctrl + B)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "b") {
+      if (e.defaultPrevented) return;
+      // Inside /code-viewer/[projectId], Cmd/Ctrl+B toggles the file explorer
+      // rail instead of collapsing the outer dashboard sidebar.
+      if (/^\/code-viewer\/[^/]+/.test(window.location.pathname)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
         setIsCollapsed((prev) => !prev);
       }

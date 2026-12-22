@@ -12,7 +12,15 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/src/lib/trpc/client", () => ({
   trpc: {
+    useUtils: () => ({
+      project: {
+        getAll: { invalidate: vi.fn() },
+      },
+    }),
     project: {
+      resync: {
+        useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+      },
       getAll: {
         useQuery: () => ({
           data: [
@@ -23,7 +31,15 @@ vi.mock("@/src/lib/trpc/client", () => ({
               star: 1,
               forks: 2,
               totalCommits: 3,
+              totalBranches: 2,
               totalContributors: 4,
+              totalFiles: 10,
+              totalFileCount: 10,
+              indexedFileCount: 10,
+              languages: null,
+              briefing: null,
+              embeddingStatus: "ready",
+              lastSyncedAt: new Date(),
               createdAt: new Date(),
             },
           ],
@@ -90,7 +106,7 @@ describe("code viewer project grid", () => {
   it("is a single row link with the repo path as plain text", () => {
     render(<CodeViewerProjectGrid />);
 
-    const row = screen.getByRole("link", { name: /demo/ });
+    const row = screen.getByRole("link", { name: /^demo\b/ });
     expect(row).toHaveAttribute("href", "/code-viewer/p1");
 
     // The repo path renders as text inside the row, not a nested link.

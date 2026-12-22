@@ -10,6 +10,7 @@ import {
   projectChats,
   usersTable,
   type LanguageEntry,
+  type RepoBriefing,
 } from "@/db/schema";
 import { eq, desc, and, or, lt, gt, count, sum, sql, gte } from "drizzle-orm";
 import { assertProjectOwnership } from "@/src/lib/guards";
@@ -136,6 +137,12 @@ export interface IndexedProjectFiles {
     status: string;
     repoFileCount: number;
     estimatedTokens: number | null;
+    totalBranches: number;
+    lastSyncedAt: Date | null;
+    githubUrl: string;
+    projectName: string;
+    embeddingError: string | null;
+    briefing: RepoBriefing | null;
   };
   files: IndexedProjectFile[];
 }
@@ -769,6 +776,12 @@ export function createProjectService() {
           status: project.embeddingStatus,
           repoFileCount: project.totalFiles,
           estimatedTokens: project.estimatedTokens,
+          totalBranches: project.totalBranches,
+          lastSyncedAt: project.lastSyncedAt,
+          githubUrl: project.githubUrl,
+          projectName: project.projectName,
+          embeddingError: project.embeddingError,
+          briefing: project.briefing ?? null,
         },
         files,
       };
@@ -822,6 +835,7 @@ export function createProjectService() {
           totalContributors: projectTables.totalContributors,
           totalFiles: projectTables.totalFiles, // ← pre-computed, O(1)
           languages: projectTables.languages, // ← Tech Stack JSONB
+          briefing: projectTables.briefing,
           embeddingStatus: projectTables.embeddingStatus,
           indexedFileCount: projectTables.indexedFileCount,
           totalFileCount: projectTables.totalFileCount,

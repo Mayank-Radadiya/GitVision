@@ -76,6 +76,7 @@
     "react-hook-form": "^7.84.0",
     "react-hot-toast": "^2.6.0",
     "react-markdown": "^10.1.0",
+    "react-resizable-panels": "4.9.0",
     "shiki": "^4.4.1",
     "superjson": "^2.2.6",
     "svix": "^1.98.0",

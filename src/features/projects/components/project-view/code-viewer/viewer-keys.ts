@@ -1,18 +1,10 @@
 /**
  * Code Viewer — global key bindings.
  *
- * The viewer is a reading surface people hold for a long time, so the two
- * motions worth a shortcut are "get me to a file" and "get me out of the way".
- * Everything else stays on the pointer.
- *
  * The binding table lives here rather than in the component for two reasons:
  * the shortcut sheet renders it, and `resolveViewerCommand` is pure enough to
- * assert on without mounting anything — including the two cases that matter
- * most, "the user is typing" and "a browser chord is being pressed".
- *
- * Deliberately unbound: `j`/`k`/`g`/`G`/arrows/`Enter`. Those belong to the
- * file tree, which already implements the WAI-ARIA tree key contract; taking
- * them here would mean two owners for one key.
+ * assert on without mounting anything — including "the user is typing" and
+ * "a browser chord is being pressed".
  */
 
 export type ViewerCommand =
@@ -34,8 +26,8 @@ export interface ViewerKeyBinding {
 export const VIEWER_KEY_BINDINGS: readonly ViewerKeyBinding[] = [
   {
     id: "open-palette",
-    label: "Command palette",
-    caps: ["⌘", "K"],
+    label: "Quick open file",
+    caps: ["⌘", "P"],
     description: "Jump to any file by path, or run a viewer action.",
   },
   {
@@ -46,9 +38,9 @@ export const VIEWER_KEY_BINDINGS: readonly ViewerKeyBinding[] = [
   },
   {
     id: "toggle-insights",
-    label: "Index insights",
+    label: "Ask & Outline panel",
     caps: ["T"],
-    description: "Show or hide the language, token, and entry-point panel.",
+    description: "Show or hide the Ask and Outline side panel.",
   },
   {
     id: "toggle-rail",
@@ -64,7 +56,7 @@ export const VIEWER_KEY_BINDINGS: readonly ViewerKeyBinding[] = [
   },
 ] as const;
 
-/** Standard DOM modifier keys: any of them means this is not a viewer chord. */
+/** Standard DOM modifier keys: any of them means this is not a bare key. */
 function hasModifier(
   input: Pick<ResolveKeyInput, "metaKey" | "ctrlKey" | "altKey">,
 ): boolean {
@@ -86,22 +78,18 @@ export interface ResolveKeyInput {
 /**
  * Map one key event to a viewer command, or `null` to let it pass through.
  *
- * `⌘K`/`Ctrl+K` and `⌘B`/`Ctrl+B` are resolved *before* the typing check:
- * opening the palette from inside the explorer's search box is the point of the
- * shortcut. Every other binding is suppressed while typing, because `/` and
- * `T` are ordinary characters in a search query.
+ * `⌘P`/`Ctrl+P` opens the file quick-open palette without colliding with the
+ * dashboard's global `⌘K` palette. `⌘B`/`Ctrl+B` toggles the explorer rail.
  */
 export function resolveViewerCommand(
   input: ResolveKeyInput,
 ): ViewerCommand | null {
   if (hasModifier(input)) {
     const key = input.key.toLowerCase();
-    if (key === "k") return "open-palette";
+    if (key === "p") return "open-palette";
     if (key === "b") return "toggle-rail";
     return null;
   }
-  // `typing` is only meaningful without a modifier: a chord is a command
-  // wherever it is pressed.
   if (input.typing) return null;
 
   switch (input.key) {
@@ -119,10 +107,6 @@ export function resolveViewerCommand(
 
 /**
  * True when `target` is an element that handles its own key input.
- *
- * `closest` rather than `tagName` because the explorer's search box is an
- * `<input>` inside a wrapper, and a contenteditable subtree can be several
- * nodes deep.
  */
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;

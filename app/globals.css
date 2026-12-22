@@ -1119,3 +1119,76 @@ body {
 .dark .chat-shiki-token {
   color: var(--shiki-dark) !important;
 }
+
+/* ─── Code Viewer surface tokens ──────────────────────────────────────────────
+ * Neutral charcoal/black palette matching the rest of GitVision (no blue wash).
+ * Dark: #141414 canvas, #1a1a1a / #222222 surfaces, #2c2c2c–#333333 hairlines,
+ * monochrome primary (#ededed / #141414), subtle amber for cited lines.
+ */
+.code-view-surface {
+  color-scheme: light;
+  --background: #fafafa;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --foreground: #141414;
+  --card-foreground: #141414;
+  --popover-foreground: #141414;
+  --muted: #f0f0f0;
+  --muted-foreground: #666666;
+  --accent: #ececec;
+  --accent-foreground: #141414;
+  --secondary: #f0f0f0;
+  --secondary-foreground: #141414;
+  --border: #e5e5e5;
+  --input: #dcdcdc;
+  --primary: #171717;
+  --primary-foreground: #fafafa;
+  --ring: #a3a3a3;
+  --cv-cited: #9a6408;
+  --cv-cited-bg: rgb(232 163 61 / 0.16);
+  --cv-cited-gutter: #f9ebd2;
+  --cv-cited-border: #c9851a;
+  --cv-selected-bg: rgb(23 23 23 / 0.06);
+  --cv-selected-gutter: #ebebeb;
+  --cv-selected-border: #525252;
+  --cv-match-bg: rgb(232 163 61 / 0.18);
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+.dark .code-view-surface {
+  color-scheme: dark;
+  --background: #141414;
+  --card: #1a1a1a;
+  --popover: #222222;
+  --foreground: #ededed;
+  --card-foreground: #ededed;
+  --popover-foreground: #ededed;
+  --muted: #222222;
+  --muted-foreground: #969696;
+  --accent: #262626;
+  --accent-foreground: #f5f5f5;
+  --secondary: #222222;
+  --secondary-foreground: #ededed;
+  --border: #2c2c2c;
+  --input: #333333;
+  --primary: #ededed;
+  --primary-foreground: #141414;
+  --ring: #525252;
+  --cv-cited: #e8a33d;
+  --cv-cited-bg: rgb(232 163 61 / 0.12);
+  --cv-cited-gutter: #2c2419;
+  --cv-cited-border: #e8a33d;
+  --cv-selected-bg: rgb(255 255 255 / 0.07);
+  --cv-selected-gutter: #242424;
+  --cv-selected-border: #a3a3a3;
+  --cv-match-bg: rgb(232 163 61 / 0.16);
+}
+
+.code-view-surface ::-webkit-scrollbar-thumb {
+  background: rgb(120 120 120 / 0.28);
+}
+
+.code-view-surface ::-webkit-scrollbar-thumb:hover {
+  background: rgb(120 120 120 / 0.45);
+}

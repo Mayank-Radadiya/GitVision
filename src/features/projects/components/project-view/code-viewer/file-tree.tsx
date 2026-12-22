@@ -1,27 +1,34 @@
 "use client";
 
 /**
- * File Tree — Recursive collapsible sidebar for code viewer.
+ * File Tree — Virtualized WAI-ARIA collapsible explorer tree.
  *
  * Features:
- * - Recursive directory rendering with expand/collapse
- * - File type icons (Lucide)
- * - Active file highlight
- * - Sorted: directories first, then files alphabetically
- * - Memoized to prevent rerenders during code panel updates
- * - Follows the WAI-ARIA tree pattern: one tab stop for the whole tree
- *   (roving tabindex) with the arrow keys moving between rows
+ * - Flat virtualization via `@tanstack/react-virtual` (handles huge repos smoothly)
+ * - Auto-expands top-level folders, ancestors of `selectedPath`, and all folders while searching
+ * - Single tab stop (roving tabindex) with Arrow/Home/End/Enter/Space + j/k/g/G navigation
+ * - Restrained Lucide file icons (no colored boxes, no sparkles)
  */
 
-import { memo, useState, useCallback, useRef, type KeyboardEvent } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ChevronRight,
+  File as FileIcon,
+  FileCode,
+  FileJson,
+  FileText,
   Folder,
   FolderOpen,
-  FileCode,
-  FileText,
-  FileJson,
-  File as FileIcon,
+  Settings,
 } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { formatCount } from "@/shared/lib/format";
@@ -35,26 +42,49 @@ interface FileTreeProps {
   onSelect: (path: string) => void;
   /** Project embedding status — feeds the per-row index tooltips. */
   indexStatus?: string;
+  /** Expand all directories (e.g., while a search filter is active). */
+  autoExpandAll?: boolean;
 }
 
-/** Shared by the tree and every row: a row is focusable, not its button. */
+interface FlatRow {
+  node: TreeNode;
+  depth: number;
+  parentPath: string | null;
+  isOpen: boolean;
+  setSize: number;
+  posInSet: number;
+}
+
+const ROW_HEIGHT = 28;
+const OVERSCAN = 24;
+const VIRTUALIZE_THRESHOLD = 100;
+
+/** Shared by every row: the treeitem div is focusable, not its inner button. */
 const ROW_CLASS =
   "outline-none focus-visible:ring-ring/70 rounded-md focus-visible:ring-2 focus-visible:ring-inset";
 
-/**
- * Icon for a file, chosen from its language.
- *
- * These carry no information a reader can reach only here: the glyph varies by
- * broad kind and the filename extension is on screen next to it. Colour alone
- * separates the eight code languages, and it is decoration, so the icons are
- * hidden from assistive technology rather than announced as an unlabelled
- * "code file".
- */
 function getFileIcon(node: TreeNode) {
-  if (node.type === "directory") return null; // handled separately
+  if (node.type === "directory") return null;
 
-  const lang = node.language || "";
-  const iconClass = "h-4 w-4 shrink-0";
+  const lang = (node.language || "").toLowerCase();
+  const lowerName = node.name.toLowerCase();
+  const iconClass = "h-3.5 w-3.5 shrink-0";
+
+  if (
+    lowerName.endsWith(".config.js") ||
+    lowerName.endsWith(".config.ts") ||
+    lowerName.endsWith(".config.mjs") ||
+    lowerName.startsWith(".") ||
+    lang === "yaml" ||
+    lang === "toml"
+  ) {
+    return (
+      <Settings
+        aria-hidden="true"
+        className={cn(iconClass, "text-muted-foreground")}
+      />
+    );
+  }
 
   switch (lang) {
     case "typescript":
@@ -65,17 +95,22 @@ function getFileIcon(node: TreeNode) {
     case "rust":
     case "go":
     case "java":
+    case "css":
+    case "scss":
+    case "html":
+    case "xml":
+    case "sql":
       return (
         <FileCode
           aria-hidden="true"
-          className={cn(iconClass, "text-primary")}
+          className={cn(iconClass, "text-muted-foreground")}
         />
       );
     case "json":
       return (
         <FileJson
           aria-hidden="true"
-          className={cn(iconClass, "text-primary")}
+          className={cn(iconClass, "text-muted-foreground")}
         />
       );
     case "markdown":
@@ -85,22 +120,6 @@ function getFileIcon(node: TreeNode) {
         <FileText
           aria-hidden="true"
           className={cn(iconClass, "text-muted-foreground")}
-        />
-      );
-    case "css":
-    case "scss":
-      return (
-        <FileCode
-          aria-hidden="true"
-          className={cn(iconClass, "text-primary")}
-        />
-      );
-    case "html":
-    case "xml":
-      return (
-        <FileCode
-          aria-hidden="true"
-          className={cn(iconClass, "text-primary")}
         />
       );
     default:
@@ -113,10 +132,6 @@ function getFileIcon(node: TreeNode) {
   }
 }
 
-/**
- * Directory tooltips describe the folder's files, not the folder: the
- * per-file detail copy ("Indexed · N chunks") would misdescribe an aggregate.
- */
 function directoryIndexTitle(
   state: TreeNode["indexState"],
 ): string | undefined {
@@ -132,306 +147,226 @@ function directoryIndexTitle(
   }
 }
 
-// ─── Directory Node ──────────────────────────────────────────────────────────
-
-interface DirectoryNodeProps {
-  node: TreeNode;
-  depth: number;
-  selectedPath: string | null;
-  activePath: string | null;
-  onActivePath: (path: string) => void;
-  onSelect: (path: string) => void;
-  indexStatus: string;
-}
-
-function DirectoryNode({
-  node,
-  depth,
-  selectedPath,
-  activePath,
-  onActivePath,
-  onSelect,
-  indexStatus,
-}: DirectoryNodeProps) {
-  // Auto-expand first level, plus every ancestor of the selected file so a
-  // ?file= deep link into a nested path renders its row instead of
-  // selecting a node hidden inside a collapsed folder.
-  const [isOpen, setIsOpen] = useState(
-    depth < 1 || selectedPath?.startsWith(node.path + "/") === true,
-  );
-
-  const toggle = useCallback(() => {
-    // Toggling takes the tab stop with it, so collapsing a subtree never
-    // leaves the tree with the stop on an unmounted row.
-    onActivePath(node.path);
-    setIsOpen((prev) => !prev);
-  }, [node.path, onActivePath]);
-
-  return (
-    <div
-      role="treeitem"
-      aria-expanded={isOpen}
-      data-path={node.path}
-      tabIndex={activePath === node.path ? 0 : -1}
-      className={ROW_CLASS}
-    >
-      <button
-        onClick={toggle}
-        className="hover:bg-accent/50 text-muted-foreground hover:text-foreground flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-sm transition-colors"
-        style={{ paddingLeft: `${depth * 12 + 8}px` }}
-      >
-        <ChevronRight
-          aria-hidden="true"
-          className={cn(
-            "h-3.5 w-3.5 shrink-0 transition-transform duration-150",
-            isOpen && "rotate-90",
-          )}
-        />
-        {isOpen ? (
-          <FolderOpen
-            aria-hidden="true"
-            className="text-primary/70 h-4 w-4 shrink-0"
-          />
-        ) : (
-          <Folder
-            aria-hidden="true"
-            className="text-primary/70 h-4 w-4 shrink-0"
-          />
-        )}
-        <span className="truncate font-medium">{node.name}</span>
-        <span className="ml-auto flex shrink-0 items-center pl-2">
-          <IndexDot
-            state={node.indexState ?? "not-indexed"}
-            status={indexStatus}
-            dimmed
-            title={directoryIndexTitle(node.indexState)}
-          />
-        </span>
-      </button>
-
-      {/* Children — animated open/close */}
-      {isOpen && (
-        <div role="group">
-          {node.children.map((child) => (
-            <TreeNodeComponent
-              key={child.path}
-              node={child}
-              depth={depth + 1}
-              selectedPath={selectedPath}
-              activePath={activePath}
-              onActivePath={onActivePath}
-              onSelect={onSelect}
-              indexStatus={indexStatus}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ─── File Node ───────────────────────────────────────────────────────────────
-
-interface FileNodeProps {
-  node: TreeNode;
-  depth: number;
-  isSelected: boolean;
-  activePath: string | null;
-  onActivePath: (path: string) => void;
-  onSelect: (path: string) => void;
-  indexStatus: string;
-}
-
-function FileNode({
-  node,
-  depth,
-  isSelected,
-  activePath,
-  onActivePath,
-  onSelect,
-  indexStatus,
-}: FileNodeProps) {
-  const description = describeFileIndex({
-    chunkCount: node.chunkCount ?? 0,
-    tokenCount: node.tokenCount ?? 0,
-    status: indexStatus,
-  });
-  return (
-    <div
-      role="treeitem"
-      aria-selected={isSelected}
-      data-path={node.path}
-      tabIndex={activePath === node.path ? 0 : -1}
-      className={ROW_CLASS}
-    >
-      <button
-        onClick={() => {
-          onActivePath(node.path);
-          onSelect(node.path);
-        }}
-        className={cn(
-          "flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-sm transition-colors",
-          isSelected
-            ? "bg-primary/10 text-primary font-medium"
-            : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-        )}
-        style={{ paddingLeft: `${depth * 12 + 8}px` }}
-      >
-        {getFileIcon(node)}
-        <span className="truncate">{node.name}</span>
-        <span className="sr-only">, {description.label}</span>
-        <span className="ml-auto flex shrink-0 items-center gap-2 pl-2">
-          {/* Line count is the one per-file fact a reader can act on before
-              opening the file: it separates a 12-line util from a 900-line
-              module without a round trip. */}
-          {(node.lines ?? 0) > 0 && (
-            <span
-              className="text-muted-foreground/60 hidden font-mono text-[11px] tabular-nums sm:inline"
-              title={`${formatCount(node.lines ?? 0)} lines`}
-            >
-              {formatCount(node.lines ?? 0)}
-            </span>
-          )}
-          <IndexDot
-            state={node.indexState ?? "not-indexed"}
-            chunks={node.chunkCount}
-            tokens={node.tokenCount}
-            status={indexStatus}
-          />
-        </span>
-      </button>
-    </div>
-  );
-}
-
-// ─── Recursive Node ──────────────────────────────────────────────────────────
-
-interface TreeNodeComponentProps {
-  node: TreeNode;
-  depth: number;
-  selectedPath: string | null;
-  activePath: string | null;
-  onActivePath: (path: string) => void;
-  onSelect: (path: string) => void;
-  indexStatus: string;
-}
-
-function TreeNodeComponent({
-  node,
-  depth,
-  selectedPath,
-  activePath,
-  onActivePath,
-  onSelect,
-  indexStatus,
-}: TreeNodeComponentProps) {
-  if (node.type === "directory") {
-    return (
-      <DirectoryNode
-        node={node}
-        depth={depth}
-        selectedPath={selectedPath}
-        activePath={activePath}
-        onActivePath={onActivePath}
-        onSelect={onSelect}
-        indexStatus={indexStatus}
-      />
-    );
+function collectInitialOpen(
+  nodes: TreeNode[],
+  selectedPath: string | null,
+  depth = 0,
+  out = new Set<string>(),
+): Set<string> {
+  for (const node of nodes) {
+    if (node.type !== "directory") continue;
+    if (depth < 1 || selectedPath?.startsWith(node.path + "/") === true) {
+      out.add(node.path);
+    }
+    if (node.children.length > 0) {
+      collectInitialOpen(node.children, selectedPath, depth + 1, out);
+    }
   }
-
-  return (
-    <FileNode
-      node={node}
-      depth={depth}
-      isSelected={selectedPath === node.path}
-      activePath={activePath}
-      onActivePath={onActivePath}
-      onSelect={onSelect}
-      indexStatus={indexStatus}
-    />
-  );
+  return out;
 }
 
-// ─── Root Component ──────────────────────────────────────────────────────────
+function ancestorPathsOf(path: string | null): string[] {
+  if (!path) return [];
+  const hasLeading = path.startsWith("/");
+  const clean = hasLeading ? path.slice(1) : path;
+  const parts = clean.split("/").filter(Boolean);
+  const ancestors: string[] = [];
+  for (let i = 0; i < parts.length - 1; i++) {
+    const joined = parts.slice(0, i + 1).join("/");
+    ancestors.push(hasLeading ? `/${joined}` : joined);
+  }
+  return ancestors;
+}
 
 function FileTree({
   tree,
   selectedPath,
   onSelect,
   indexStatus = "pending",
+  autoExpandAll = false,
 }: FileTreeProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  // Roving tabindex: one row is in the tab order, so the tree is a single tab
-  // stop and the arrow keys move within it. The stop follows the selection
-  // until the user moves it, so a ?file= deep link lands the tab stop on
-  // the linked file instead of the root.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [openDirs, setOpenDirs] = useState<Set<string>>(() =>
+    collectInitialOpen(tree, selectedPath),
+  );
   const [activePath, setActivePath] = useState<string | null>(null);
-  const tabStop = activePath ?? selectedPath ?? tree[0]?.path ?? null;
 
-  // Collapsed subtrees are unmounted, so the rendered order is the visible one.
+  // Ensure ancestors of a newly selected/deep-linked file expand so its row is visible.
+  useEffect(() => {
+    const ancestors = ancestorPathsOf(selectedPath);
+    if (ancestors.length === 0) return;
+    setOpenDirs((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      for (const dir of ancestors) {
+        if (!next.has(dir)) {
+          next.add(dir);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [selectedPath]);
+
+  const flattenedRows = useMemo<FlatRow[]>(() => {
+    const rows: FlatRow[] = [];
+    const walk = (
+      nodes: TreeNode[],
+      depth: number,
+      parentPath: string | null,
+    ) => {
+      const setSize = nodes.length;
+      nodes.forEach((node, index) => {
+        const isDir = node.type === "directory";
+        const isOpen = isDir && (autoExpandAll || openDirs.has(node.path));
+        rows.push({
+          node,
+          depth,
+          parentPath,
+          isOpen,
+          setSize,
+          posInSet: index + 1,
+        });
+        if (isOpen && node.children.length > 0) {
+          walk(node.children, depth + 1, node.path);
+        }
+      });
+    };
+    walk(tree, 0, null);
+    return rows;
+  }, [autoExpandAll, openDirs, tree]);
+
+  // Keep the roving tab stop on a mounted row; if collapsed away, fall back cleanly.
+  const visiblePathSet = useMemo(
+    () => new Set(flattenedRows.map((r) => r.node.path)),
+    [flattenedRows],
+  );
+  const tabStop =
+    (activePath && visiblePathSet.has(activePath) ? activePath : null) ??
+    (selectedPath && visiblePathSet.has(selectedPath) ? selectedPath : null) ??
+    flattenedRows[0]?.node.path ??
+    null;
+
+  const shouldVirtualize = flattenedRows.length > VIRTUALIZE_THRESHOLD;
+
+  const virtualizer = useVirtualizer({
+    count: flattenedRows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: OVERSCAN,
+    // Ensures initial visible rows mount even in jsdom (0px layout height).
+    initialRect: { width: 280, height: 600 },
+    enabled: shouldVirtualize,
+  });
+
+  // Scroll the selected file into view when changed externally (e.g. citation / Cmd+P).
+  useEffect(() => {
+    if (!selectedPath) return;
+    const idx = flattenedRows.findIndex((r) => r.node.path === selectedPath);
+    if (idx === -1) return;
+    if (shouldVirtualize) {
+      virtualizer.scrollToIndex(idx, { align: "auto" });
+    } else {
+      const selector = `[role="treeitem"][data-path="${selectedPath.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
+      scrollRef.current?.querySelector<HTMLElement>(selector)?.scrollIntoView?.({
+        block: "nearest",
+      });
+    }
+  }, [flattenedRows, selectedPath, shouldVirtualize, virtualizer]);
+
+  const toggleDirectory = useCallback((path: string) => {
+    setActivePath(path);
+    setOpenDirs((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }, []);
+
+  const focusLogicalIndex = useCallback(
+    (index: number) => {
+      const clamped = Math.min(Math.max(index, 0), flattenedRows.length - 1);
+      const targetRow = flattenedRows[clamped];
+      if (!targetRow) return;
+      const targetPath = targetRow.node.path;
+      setActivePath(targetPath);
+
+      const selector = `[role="treeitem"][data-path="${targetPath.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
+      const existing = scrollRef.current?.querySelector<HTMLElement>(selector);
+      if (existing) {
+        existing.focus();
+      } else if (shouldVirtualize) {
+        virtualizer.scrollToIndex(clamped, { align: "auto" });
+        requestAnimationFrame(() => {
+          scrollRef.current?.querySelector<HTMLElement>(selector)?.focus();
+        });
+      }
+    },
+    [flattenedRows, shouldVirtualize, virtualizer],
+  );
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const container = containerRef.current;
-    const row = (event.target as HTMLElement).closest<HTMLElement>(
+    const rowEl = (event.target as HTMLElement).closest<HTMLElement>(
       '[role="treeitem"]',
     );
-    if (!container || !row) return;
+    const currentPath = rowEl?.dataset.path;
+    if (!currentPath) return;
 
-    const rows = Array.from(
-      container.querySelectorAll<HTMLElement>('[role="treeitem"]'),
-    );
-    const index = rows.indexOf(row);
+    const index = flattenedRows.findIndex((r) => r.node.path === currentPath);
     if (index === -1) return;
+    const current = flattenedRows[index]!;
 
-    const moveTo = (next: HTMLElement | undefined) => {
-      if (!next) return;
-      event.preventDefault();
-      setActivePath(next.dataset.path ?? null);
-      next.focus();
-    };
-    const step = (delta: number) =>
-      moveTo(rows[Math.min(Math.max(index + delta, 0), rows.length - 1)]);
-    // The row's own button is the first one in the subtree, so this activates
-    // the row without descending into its children.
     const activate = () => {
       event.preventDefault();
-      row.querySelector("button")?.click();
+      if (current.node.type === "directory") {
+        toggleDirectory(current.node.path);
+      } else {
+        setActivePath(current.node.path);
+        onSelect(current.node.path);
+      }
     };
 
     switch (event.key) {
-      // `j`/`k`/`g`/`G` are aliases for the WAI-ARIA tree keys above, so a
-      // reader who lives in a terminal can drive the explorer the same way.
-      // They deliberately do nothing when a modifier is held: the viewer's
-      // own `⌘K` and the browser's chords own those.
       case "ArrowDown":
       case "j":
-        step(1);
+        event.preventDefault();
+        focusLogicalIndex(index + 1);
         break;
       case "ArrowUp":
       case "k":
-        step(-1);
+        event.preventDefault();
+        focusLogicalIndex(index - 1);
         break;
       case "Home":
       case "g":
-        moveTo(rows[0]);
+        event.preventDefault();
+        focusLogicalIndex(0);
         break;
       case "End":
       case "G":
-        moveTo(rows[rows.length - 1]);
+        event.preventDefault();
+        focusLogicalIndex(flattenedRows.length - 1);
         break;
       case "ArrowRight":
-        if (row.getAttribute("aria-expanded") === "false") activate();
-        else step(1);
-        break;
-      case "ArrowLeft": {
-        if (row.getAttribute("aria-expanded") === "true") {
-          activate();
-          break;
+        event.preventDefault();
+        if (current.node.type === "directory" && !current.isOpen) {
+          toggleDirectory(current.node.path);
+        } else {
+          focusLogicalIndex(index + 1);
         }
-        const parent =
-          row.parentElement?.closest<HTMLElement>('[role="treeitem"]');
-        moveTo(parent && rows.includes(parent) ? parent : undefined);
         break;
-      }
+      case "ArrowLeft":
+        event.preventDefault();
+        if (current.node.type === "directory" && current.isOpen) {
+          toggleDirectory(current.node.path);
+        } else if (current.parentPath) {
+          const parentIdx = flattenedRows.findIndex(
+            (r) => r.node.path === current.parentPath,
+          );
+          if (parentIdx !== -1) focusLogicalIndex(parentIdx);
+        }
+        break;
       case "Enter":
       case " ":
         activate();
@@ -441,26 +376,151 @@ function FileTree({
     }
   };
 
+  const virtualItems = shouldVirtualize ? virtualizer.getVirtualItems() : [];
+  const renderRows = shouldVirtualize
+    ? virtualItems.length > 0
+      ? virtualItems.map((item) => ({
+          index: item.index,
+          start: item.start,
+          absolute: true,
+        }))
+      : flattenedRows
+          .slice(0, VIRTUALIZE_THRESHOLD)
+          .map((_, index) => ({ index, start: index * ROW_HEIGHT, absolute: true }))
+    : flattenedRows.map((_, index) => ({ index, start: 0, absolute: false }));
+
   return (
     <div
-      ref={containerRef}
+      ref={scrollRef}
       role="tree"
       aria-label="Project files"
       onKeyDown={handleKeyDown}
-      className="space-y-0.5 py-2"
+      className="h-full overflow-x-hidden overflow-y-auto py-1"
     >
-      {tree.map((node) => (
-        <TreeNodeComponent
-          key={node.path}
-          node={node}
-          depth={0}
-          selectedPath={selectedPath}
-          activePath={tabStop}
-          onActivePath={setActivePath}
-          onSelect={onSelect}
-          indexStatus={indexStatus}
-        />
-      ))}
+      <div
+        className="relative w-full"
+        style={
+          shouldVirtualize ? { height: virtualizer.getTotalSize() } : undefined
+        }
+      >
+        {renderRows.map((entry) => {
+          const row = flattenedRows[entry.index];
+          if (!row) return null;
+          const { node, depth, isOpen, setSize, posInSet } = row;
+          const isDir = node.type === "directory";
+          const isSelected = !isDir && selectedPath === node.path;
+
+          const description = !isDir
+            ? describeFileIndex({
+                chunkCount: node.chunkCount ?? 0,
+                tokenCount: node.tokenCount ?? 0,
+                status: indexStatus,
+              })
+            : null;
+
+          return (
+            <div
+              key={node.path}
+              role="treeitem"
+              aria-level={depth + 1}
+              aria-setsize={setSize}
+              aria-posinset={posInSet}
+              aria-expanded={isDir ? isOpen : undefined}
+              aria-selected={isDir ? undefined : isSelected}
+              data-path={node.path}
+              tabIndex={tabStop === node.path ? 0 : -1}
+              className={cn(
+                ROW_CLASS,
+                entry.absolute ? "absolute top-0 left-0 w-full" : "relative w-full",
+              )}
+              style={
+                entry.absolute
+                  ? {
+                      height: ROW_HEIGHT,
+                      transform: `translateY(${entry.start}px)`,
+                    }
+                  : { height: ROW_HEIGHT }
+              }
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (isDir) {
+                    toggleDirectory(node.path);
+                  } else {
+                    setActivePath(node.path);
+                    onSelect(node.path);
+                  }
+                }}
+                className={cn(
+                  "flex h-full w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs transition-colors duration-150",
+                  isSelected
+                    ? "bg-accent text-foreground font-medium"
+                    : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                )}
+                style={{ paddingLeft: `${depth * 12 + 8}px` }}
+              >
+                {isDir ? (
+                  <>
+                    <ChevronRight
+                      aria-hidden="true"
+                      className={cn(
+                        "h-3.5 w-3.5 shrink-0 transition-transform duration-150",
+                        isOpen && "rotate-90",
+                      )}
+                    />
+                    {isOpen ? (
+                      <FolderOpen
+                        aria-hidden="true"
+                        className="text-muted-foreground h-3.5 w-3.5 shrink-0"
+                      />
+                    ) : (
+                      <Folder
+                        aria-hidden="true"
+                        className="text-muted-foreground h-3.5 w-3.5 shrink-0"
+                      />
+                    )}
+                    <span className="truncate font-medium">{node.name}</span>
+                    <span className="ml-auto flex shrink-0 items-center pl-2">
+                      <IndexDot
+                        state={node.indexState ?? "not-indexed"}
+                        status={indexStatus}
+                        dimmed
+                        title={directoryIndexTitle(node.indexState)}
+                      />
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="w-3.5 shrink-0" aria-hidden="true" />
+                    {getFileIcon(node)}
+                    <span className="truncate">{node.name}</span>
+                    {description && (
+                      <span className="sr-only">, {description.label}</span>
+                    )}
+                    <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
+                      {(node.lines ?? 0) > 0 && (
+                        <span
+                          className="text-muted-foreground/60 hidden font-mono text-[10px] tabular-nums sm:inline"
+                          title={`${formatCount(node.lines ?? 0)} lines`}
+                        >
+                          {formatCount(node.lines ?? 0)}
+                        </span>
+                      )}
+                      <IndexDot
+                        state={node.indexState ?? "not-indexed"}
+                        chunks={node.chunkCount}
+                        tokens={node.tokenCount}
+                        status={indexStatus}
+                      />
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

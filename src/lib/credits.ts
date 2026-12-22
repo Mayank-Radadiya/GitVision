@@ -57,21 +57,12 @@ import { creditTransactions, type CreditReason } from "@/db/schema";
 import { logger } from "@/src/lib/logger";
 import { sql, type SQL } from "drizzle-orm";
 
-/** Credits charged to create a project. */
-export const PROJECT_CREATION_COST = 10;
-
-/** Credits charged per chat turn. */
-export const CHAT_TURN_COST = 1;
-
-/** Credits charged per AI commit summary. */
-export const COMMIT_SUMMARY_COST = 1;
-
-/**
- * Credits a brand-new account starts with. Exported so the two places that
- * provision a user (the Clerk webhook, and the lazy provisioning in
- * `projectService`) cannot drift apart on the number.
- */
-export const SIGNUP_CREDIT_GRANT = 100;
+export {
+  PROJECT_CREATION_COST,
+  CHAT_TURN_COST,
+  COMMIT_SUMMARY_COST,
+  SIGNUP_CREDIT_GRANT,
+} from "./credits-constants";
 
 /**
  * The ceiling a free account's balance is topped up to.
