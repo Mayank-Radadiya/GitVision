@@ -65,34 +65,32 @@ export const APP_VERSION = "v2.2.0";
 // =============================================================================
 
 /**
- * Synchronized cubic-bezier curve for desktop sidebar collapse/expand.
- * Matches DashboardShell's CSS padding-left transition so the rail border
- * and main content move as a single unit without drift.
+ * Synchronized ease-out curve for sidebar width and main content padding
  */
-export const SIDEBAR_WIDTH_TRANSITION = {
-  duration: 0.2,
+export const SIDEBAR_TRANSITION = {
+  duration: 0.22,
   ease: [0.22, 1, 0.36, 1] as const,
 };
 
 /**
- * Spring animation config for mobile drawer slide-in/out
+ * Spring animation config for mobile drawer slide
  */
 export const SIDEBAR_SPRING_CONFIG = {
   type: "spring" as const,
   stiffness: 340,
-  damping: 34,
+  damping: 32,
 };
 
 /**
- * Animation config for label/content visibility transitions
+ * Animation config for label fade/slide transitions
  */
 export const FADE_TRANSITION = {
-  duration: 0.15,
-  ease: "easeOut" as const,
+  duration: 0.16,
+  ease: [0.22, 1, 0.36, 1] as const,
 };
 
 /**
- * Animation config for active indicator pill movement
+ * Animation config for active indicator movement
  */
 export const ACTIVE_INDICATOR_SPRING = {
   type: "spring" as const,

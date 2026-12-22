@@ -1,11 +1,23 @@
+/**
+ * =============================================================================
+ * SIDEBAR USER PROFILE COMPONENT
+ * =============================================================================
+ *
+ * Displays the current user's avatar, name, email, and sign-out action.
+ *
+ * @module Sidebar/components/SidebarUserProfile
+ */
+
 "use client";
 
 import Image from "next/image";
-import { AnimatePresence, motion } from "framer-motion";
-import { cn } from "@/shared/lib/utils";
-import { FADE_TRANSITION } from "../sidebar.constants";
+import { motion } from "framer-motion";
 import { SidebarSignOut } from "./SidebarSignOut";
 import { SidebarTooltip } from "./SidebarTooltip";
+
+// =============================================================================
+// TYPE DEFINITIONS
+// =============================================================================
 
 interface UserData {
   /** User's full name */
@@ -25,30 +37,33 @@ interface SidebarUserProfileProps {
   isCollapsed: boolean;
 }
 
+// =============================================================================
+// COMPONENT
+// =============================================================================
+
 /**
- * Cohesive footer user row with crisp avatar, clear name/email hierarchy,
- * subtle online status indicator, and low-profile sign-out action.
+ * Compact user profile row with interactive hover state and email truncation
  */
 export function SidebarUserProfile({
   user,
   isCollapsed,
 }: SidebarUserProfileProps) {
   const displayName = user.fullName || "Account";
-  const email = user.primaryEmailAddress?.emailAddress;
+  const email = user.primaryEmailAddress?.emailAddress ?? "";
 
   const avatar = (
     <div className="relative shrink-0">
-      <div className="border-border/80 bg-muted h-8 w-8 overflow-hidden rounded-full border">
+      <div className="ring-border/80 group-hover/profile:ring-primary/40 h-9 w-9 overflow-hidden rounded-full ring-1 transition-all duration-200 dark:ring-white/15">
         <Image
           src={user.imageUrl}
           alt={displayName}
-          className="h-full w-full object-cover"
-          width={32}
-          height={32}
+          className="h-full w-full object-cover transition-transform duration-200 group-hover/profile:scale-105 motion-reduce:transform-none"
+          width={36}
+          height={36}
         />
       </div>
       <span
-        className="ring-sidebar absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2"
+        className="border-sidebar absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 bg-emerald-500"
         title="Online"
         aria-label="Online"
       />
@@ -57,55 +72,42 @@ export function SidebarUserProfile({
 
   if (isCollapsed) {
     return (
-      <div className="flex flex-col items-center gap-1.5">
+      <div className="flex flex-col items-center gap-2 py-0.5">
         <SidebarTooltip
-          content={
-            <div className="flex flex-col">
-              <span className="font-medium">{displayName}</span>
-              {email && (
-                <span className="text-muted-foreground text-[11px] font-normal">
-                  {email}
-                </span>
-              )}
-            </div>
-          }
+          label={email ? `${displayName} (${email})` : displayName}
           side="right"
         >
-          <div className="flex h-8 w-8 items-center justify-center">
+          <motion.div
+            whileHover={{ scale: 1.06 }}
+            tabIndex={0}
+            aria-label={displayName}
+            className="group/profile focus-visible:ring-ring rounded-full outline-none focus-visible:ring-2"
+          >
             {avatar}
-          </div>
+          </motion.div>
         </SidebarTooltip>
-        <SidebarSignOut isCollapsed={true} />
+        <SidebarSignOut isCollapsed />
       </div>
     );
   }
 
   return (
-    <div
-      className={cn(
-        "hover:bg-sidebar-accent/40 flex items-center gap-2.5 px-3 py-2.5 transition-colors duration-150",
-      )}
-    >
+    <div className="group/profile hover:bg-sidebar-accent flex items-center gap-3 rounded-xl px-2.5 py-2 transition-colors duration-150">
       {avatar}
 
-      <AnimatePresence initial={false}>
-        <motion.div
-          initial={{ opacity: 0, x: -4 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: -4 }}
-          transition={FADE_TRANSITION}
-          className="min-w-0 flex-1"
-        >
-          <p className="text-foreground truncate text-[13px] leading-tight font-medium">
-            {displayName}
+      <div className="min-w-0 flex-1">
+        <p className="text-foreground truncate text-sm leading-tight font-medium">
+          {displayName}
+        </p>
+        {email && (
+          <p
+            className="text-muted-foreground/80 truncate text-xs leading-tight"
+            title={email}
+          >
+            {email}
           </p>
-          {email && (
-            <p className="text-muted-foreground mt-0.5 truncate text-[11px] leading-tight">
-              {email}
-            </p>
-          )}
-        </motion.div>
-      </AnimatePresence>
+        )}
+      </div>
 
       <SidebarSignOut isCollapsed={false} />
     </div>

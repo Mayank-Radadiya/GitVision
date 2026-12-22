@@ -1,16 +1,30 @@
+/**
+ * =============================================================================
+ * SIDEBAR COMPONENT
+ * =============================================================================
+ *
+ * Main sidebar component for the GitVision dashboard.
+ *
+ * @module Sidebar
+ */
+
 "use client";
 
+import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { LayoutGroup, motion } from "framer-motion";
 import { useUser } from "@clerk/nextjs";
+import { cn } from "@/shared/lib/utils";
+
 import {
   SidebarProps,
   PRIMARY_NAVIGATION,
   SECONDARY_NAVIGATION,
   SIDEBAR_WIDTH_COLLAPSED,
   SIDEBAR_WIDTH_EXPANDED,
-  SIDEBAR_WIDTH_TRANSITION,
+  SIDEBAR_TRANSITION,
 } from "./sidebar.constants";
 import { useMobileSidebar } from "./sidebar.hooks";
+
 import {
   SidebarLogo,
   SidebarNavSection,
@@ -20,88 +34,107 @@ import {
   MobileDrawer,
 } from "./components";
 
+// =============================================================================
+// SIDEBAR CONTENT COMPONENT
+// =============================================================================
+
 interface SidebarContentProps {
   isCollapsed: boolean;
   onToggle: () => void;
-  layoutGroupId: string;
+  instanceId: string;
 }
 
 function SidebarContent({
   isCollapsed,
   onToggle,
-  layoutGroupId,
+  instanceId,
 }: SidebarContentProps) {
   const { user } = useUser();
 
   return (
-    <LayoutGroup id={layoutGroupId}>
-      <div className="flex h-full flex-col">
-        {/* Brand Header & Collapse/Expand Control */}
-        <SidebarLogo isCollapsed={isCollapsed} onToggle={onToggle} />
+    <TooltipPrimitive.Provider delayDuration={150} skipDelayDuration={250}>
+      <LayoutGroup id={`sidebar-nav-${instanceId}`}>
+        <div className="flex h-full flex-col">
+          {/* Header: Brand & Collapse/Expand Control */}
+          <SidebarLogo isCollapsed={isCollapsed} onToggle={onToggle} />
 
-        {/* Navigation Sections */}
-        <nav
-          aria-label="Sidebar navigation"
-          className="scrollbar-none flex-1 space-y-5 overflow-y-auto py-4"
-        >
-          <SidebarNavSection
-            label="Menu"
-            items={PRIMARY_NAVIGATION}
-            isCollapsed={isCollapsed}
-          />
+          {/* Navigation Sections */}
+          <nav
+            aria-label="Sidebar navigation"
+            className="flex flex-1 flex-col justify-between overflow-x-hidden overflow-y-auto py-3.5"
+          >
+            <SidebarNavSection
+              label="Menu"
+              items={PRIMARY_NAVIGATION}
+              isCollapsed={isCollapsed}
+              instanceId={instanceId}
+            />
 
-          <SidebarNavSection
-            label="Settings"
-            items={SECONDARY_NAVIGATION}
-            isCollapsed={isCollapsed}
-            showCollapsedDivider
-          />
-        </nav>
+            <div className="mt-4">
+              {isCollapsed && (
+                <div
+                  aria-hidden="true"
+                  className="border-sidebar-border mx-auto mb-2.5 w-6 border-t"
+                />
+              )}
+              <SidebarNavSection
+                label="Settings"
+                items={SECONDARY_NAVIGATION}
+                isCollapsed={isCollapsed}
+                instanceId={instanceId}
+              />
+            </div>
+          </nav>
 
-        {/* AI Credits, Profile & Theme Footer */}
-        <SidebarFooter user={user} isCollapsed={isCollapsed} />
-      </div>
-    </LayoutGroup>
+          {/* Footer: AI Credits, User Profile, Version & Theme */}
+          <SidebarFooter user={user} isCollapsed={isCollapsed} />
+        </div>
+      </LayoutGroup>
+    </TooltipPrimitive.Provider>
   );
 }
 
+// =============================================================================
+// MAIN SIDEBAR COMPONENT
+// =============================================================================
+
 /**
- * Responsive GitVision dashboard sidebar with synchronized desktop rail
- * collapse/expand and modal mobile drawer.
+ * Responsive sidebar with collapsible desktop rail and mobile drawer
  */
 export default function Sidebar({ isCollapsed, onToggle }: SidebarProps) {
   const { isMobileOpen, openMobile, closeMobile } = useMobileSidebar();
 
   return (
     <>
-      {/* Mobile Navigation */}
+      {/* Mobile Drawer & Trigger */}
       <MobileMenuButton onClick={openMobile} />
       <MobileOverlay isOpen={isMobileOpen} onClose={closeMobile} />
       <MobileDrawer isOpen={isMobileOpen} onClose={closeMobile}>
         <SidebarContent
           isCollapsed={false}
           onToggle={onToggle}
-          layoutGroupId="mobile-sidebar"
+          instanceId="mobile"
         />
       </MobileDrawer>
 
-      {/* Desktop Navigation Rail */}
+      {/* Desktop Rail */}
       <motion.aside
         aria-label="Primary sidebar"
         initial={false}
         animate={{
           width: isCollapsed ? SIDEBAR_WIDTH_COLLAPSED : SIDEBAR_WIDTH_EXPANDED,
         }}
-        transition={SIDEBAR_WIDTH_TRANSITION}
-        className="hidden h-screen md:fixed md:inset-y-0 md:left-0 md:z-50 md:block"
+        transition={SIDEBAR_TRANSITION}
+        className={cn(
+          "bg-sidebar text-sidebar-foreground border-sidebar-border hidden h-screen overflow-hidden border-r md:fixed md:inset-y-0 md:left-0 md:z-50 md:block",
+          "shadow-[1px_0_0_0_rgba(0,0,0,0.03)] dark:shadow-[4px_0_24px_-12px_rgba(0,0,0,0.65)]",
+        )}
       >
-        <div className="sidebar-rail relative h-full overflow-hidden">
-          <SidebarContent
-            isCollapsed={isCollapsed}
-            onToggle={onToggle}
-            layoutGroupId="desktop-sidebar"
-          />
-        </div>
+        <SidebarContent
+          isCollapsed={isCollapsed}
+          onToggle={onToggle}
+          instanceId="desktop"
+        />
       </motion.aside>
     </>
   );

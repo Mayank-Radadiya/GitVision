@@ -1,14 +1,29 @@
+/**
+ * =============================================================================
+ * SIDEBAR NAVIGATION ITEM COMPONENT
+ * =============================================================================
+ *
+ * Individual navigation link with an animated active indicator, responsive
+ * hover micro-interactions, and larger, legible typography/icons.
+ *
+ * @module Sidebar/components/SidebarNavItem
+ */
+
 "use client";
 
 import Link from "next/link";
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 import { cn } from "@/shared/lib/utils";
 import {
   NavItem,
-  FADE_TRANSITION,
   ACTIVE_INDICATOR_SPRING,
+  FADE_TRANSITION,
 } from "../sidebar.constants";
 import { SidebarTooltip } from "./SidebarTooltip";
+
+// =============================================================================
+// TYPE DEFINITIONS
+// =============================================================================
 
 interface SidebarNavItemProps {
   /** Navigation item configuration */
@@ -17,74 +32,97 @@ interface SidebarNavItemProps {
   isActive: boolean;
   /** Whether sidebar is collapsed */
   isCollapsed: boolean;
+  /** Layout group identifier */
+  instanceId: string;
 }
 
+// =============================================================================
+// COMPONENT
+// =============================================================================
+
 /**
- * Single cohesive navigation item with animated active rail indicator and collapsed tooltip.
+ * Single navigation item with animated active rail and interactive micro-motion
  */
 export function SidebarNavItem({
   item,
   isActive,
   isCollapsed,
+  instanceId,
 }: SidebarNavItemProps) {
   const Icon = item.icon;
 
-  const linkContent = (
+  const linkElement = (
     <Link
       href={item.href}
       aria-current={isActive ? "page" : undefined}
       aria-label={isCollapsed ? item.name : undefined}
       className={cn(
-        "group focus-visible:ring-sidebar-ring focus-visible:ring-offset-sidebar relative flex h-9 items-center rounded-lg text-[13.5px] font-medium transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-offset-1 active:scale-[0.99]",
-        isCollapsed ? "mx-auto w-9 justify-center px-0" : "gap-2.5 px-2.5",
+        "group focus-visible:ring-ring relative flex h-10.5 items-center overflow-hidden rounded-xl text-[15px] font-medium transition-colors duration-150 outline-none focus-visible:ring-2",
+        isCollapsed ? "justify-center px-0" : "gap-3 px-3",
         isActive
-          ? "bg-primary/[0.09] text-foreground ring-primary/15 dark:bg-primary/[0.13] dark:ring-primary/20 ring-1 ring-inset"
-          : "text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground dark:hover:bg-white/[0.04]",
+          ? "text-foreground"
+          : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
       )}
     >
-      {/* Active Indicator Bar */}
+      {/* Animated Active Surface */}
       {isActive && (
         <motion.span
-          layoutId="sidebarActiveIndicator"
-          aria-hidden="true"
+          layoutId={`sidebar-active-surface-${instanceId}`}
           transition={ACTIVE_INDICATOR_SPRING}
-          className="bg-primary absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r-full"
+          aria-hidden="true"
+          className="bg-primary/[0.11] absolute inset-0 rounded-xl dark:bg-white/[0.07]"
         />
       )}
 
-      {/* Icon */}
-      <Icon
-        aria-hidden="true"
-        strokeWidth={isActive ? 2 : 1.75}
-        className={cn(
-          "h-4 w-4 shrink-0 transition-transform duration-150",
-          isActive
-            ? "text-primary"
-            : "text-muted-foreground group-hover:text-foreground group-hover:scale-[1.04]",
-        )}
-      />
+      {/* Subtle Animated Active Rail */}
+      {isActive && (
+        <motion.span
+          layoutId={`sidebar-active-indicator-${instanceId}`}
+          transition={ACTIVE_INDICATOR_SPRING}
+          aria-hidden="true"
+          className="bg-primary absolute top-1/2 left-0 h-5 w-[3px] -translate-y-1/2 rounded-full"
+        />
+      )}
 
-      {/* Label */}
-      <AnimatePresence initial={false}>
+      {/* Interactive Content Wrapper */}
+      <motion.span
+        whileHover={{ x: isCollapsed ? 0 : 2 }}
+        whileTap={{ scale: 0.97 }}
+        transition={{ type: "spring", stiffness: 450, damping: 30 }}
+        className={cn(
+          "relative z-10 flex w-full items-center",
+          isCollapsed ? "justify-center" : "gap-3",
+        )}
+      >
+        <Icon
+          aria-hidden="true"
+          strokeWidth={isActive ? 2.1 : 1.85}
+          className={cn(
+            "h-5 w-5 shrink-0 transition-all duration-200 group-hover:scale-110 motion-reduce:transform-none",
+            isActive
+              ? "text-primary"
+              : "text-muted-foreground group-hover:text-primary/90",
+          )}
+        />
+
         {!isCollapsed && (
           <motion.span
-            initial={{ opacity: 0, x: -4 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -4 }}
+            initial={false}
+            animate={{ opacity: 1 }}
             transition={FADE_TRANSITION}
-            className="truncate whitespace-nowrap"
+            className="truncate tracking-[-0.01em] whitespace-nowrap"
           >
             {item.name}
           </motion.span>
         )}
-      </AnimatePresence>
+      </motion.span>
     </Link>
   );
 
   return (
     <li>
-      <SidebarTooltip content={item.name} enabled={isCollapsed} side="right">
-        {linkContent}
+      <SidebarTooltip label={item.name} enabled={isCollapsed}>
+        {linkElement}
       </SidebarTooltip>
     </li>
   );

@@ -1,3 +1,13 @@
+/**
+ * =============================================================================
+ * SIDEBAR NAVIGATION SECTION COMPONENT
+ * =============================================================================
+ *
+ * Groups navigation items under a semantic section and list.
+ *
+ * @module Sidebar/components/SidebarNavSection
+ */
+
 "use client";
 
 import { useId } from "react";
@@ -6,6 +16,10 @@ import { cn } from "@/shared/lib/utils";
 import { NavItem } from "../sidebar.constants";
 import { SidebarNavItem } from "./SidebarNavItem";
 
+// =============================================================================
+// TYPE DEFINITIONS
+// =============================================================================
+
 interface SidebarNavSectionProps {
   /** Section label (e.g., "Menu", "Settings") */
   label: string;
@@ -13,61 +27,56 @@ interface SidebarNavSectionProps {
   items: NavItem[];
   /** Whether sidebar is collapsed */
   isCollapsed: boolean;
-  /** Show a subtle divider above the section when collapsed */
-  showCollapsedDivider?: boolean;
+  /** Unique layout scope so desktop and mobile active indicators never collide */
+  instanceId?: string;
 }
 
+// =============================================================================
+// COMPONENT
+// =============================================================================
+
 /**
- * Grouped navigation section with accessible list semantics and readable section label.
+ * Navigation section with accessible label and semantic list
  */
 export function SidebarNavSection({
   label,
   items,
   isCollapsed,
-  showCollapsedDivider = false,
+  instanceId = "desktop",
 }: SidebarNavSectionProps) {
   const pathname = usePathname();
   const headingId = useId();
 
   return (
-    <div
-      className={cn(isCollapsed ? "px-2" : "px-3")}
-      role="group"
+    <section
       aria-labelledby={!isCollapsed ? headingId : undefined}
       aria-label={isCollapsed ? label : undefined}
+      className={cn(isCollapsed ? "px-2" : "px-3")}
     >
-      {/* Section Label (expanded) or subtle divider (collapsed) */}
-      {!isCollapsed ? (
+      {/* Section Label - Hidden when collapsed */}
+      {!isCollapsed && (
         <h2
           id={headingId}
-          className="text-muted-foreground mb-1.5 px-2.5 text-[11px] font-medium tracking-[0.06em] uppercase select-none"
+          className="text-muted-foreground/65 mb-2 px-3 text-xs font-semibold tracking-wide select-none"
         >
           {label}
         </h2>
-      ) : (
-        showCollapsedDivider && (
-          <div
-            className="bg-sidebar-border mx-auto mb-2.5 h-px w-5"
-            aria-hidden="true"
-          />
-        )
       )}
 
       {/* Navigation Items */}
-      <ul className="space-y-0.5">
-        {items.map((item) => {
-          const isActive =
-            pathname === item.href || pathname.startsWith(`${item.href}/`);
-          return (
-            <SidebarNavItem
-              key={item.href}
-              item={item}
-              isActive={isActive}
-              isCollapsed={isCollapsed}
-            />
-          );
-        })}
+      <ul className="space-y-1">
+        {items.map((item) => (
+          <SidebarNavItem
+            key={item.name}
+            item={item}
+            isActive={
+              pathname === item.href || pathname.startsWith(`${item.href}/`)
+            }
+            isCollapsed={isCollapsed}
+            instanceId={instanceId}
+          />
+        ))}
       </ul>
-    </div>
+    </section>
   );
 }

@@ -160,13 +160,13 @@ body {
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.985 0 0);
+  --sidebar: oklch(0.982 0.002 285);
   --sidebar-foreground: oklch(0.141 0.005 285.823);
   --sidebar-primary: oklch(0.623 0.214 259.815);
   --sidebar-primary-foreground: oklch(0.97 0.014 254.604);
-  --sidebar-accent: oklch(0.967 0.001 286.375);
+  --sidebar-accent: oklch(0.955 0.003 286.375);
   --sidebar-accent-foreground: oklch(0.21 0.006 285.885);
-  --sidebar-border: oklch(0.92 0.004 286.32);
+  --sidebar-border: oklch(0.91 0.004 286.32);
   --sidebar-ring: oklch(0.623 0.214 259.815);
 }
 
@@ -194,11 +194,11 @@ body {
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.145 0.005 285.8);
-  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar: oklch(0.148 0.007 285.8);
+  --sidebar-foreground: oklch(0.965 0.003 285);
   --sidebar-primary: oklch(0.623 0.214 259.815);
-  --sidebar-primary-foreground: oklch(0.97 0.014 254.604);
-  --sidebar-accent: oklch(0.22 0.007 285.8);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(1 0 0 / 5%);
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 8%);
   --sidebar-ring: oklch(0.623 0.214 259.815);
@@ -448,22 +448,29 @@ body {
   background-size: 150px;
 }
 
-/* Layered Sidebar Rail Surface */
-.sidebar-rail {
-  background-color: var(--sidebar);
-  color: var(--sidebar-foreground);
-  box-shadow: 1px 0 0 0 var(--sidebar-border);
-}
-
-.dark .sidebar-rail {
+/* Glass Sidebar Effect */
+.glass-sidebar {
   background: linear-gradient(
-    180deg,
-    oklch(0.155 0.006 285.8) 0%,
-    var(--sidebar) 100%
+    135deg,
+    oklch(from var(--background) l c h / 0.9) 0%,
+    oklch(from var(--background) l c h / 0.95) 100%
   );
   box-shadow:
-    inset -1px 0 0 0 oklch(1 0 0 / 4%),
-    1px 0 0 0 var(--sidebar-border);
+    0 4px 6px -1px rgb(0 0 0 / 0.05),
+    0 2px 4px -2px rgb(0 0 0 / 0.05),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.05);
+}
+
+.dark .glass-sidebar {
+  background: linear-gradient(
+    135deg,
+    oklch(from var(--background) l c h / 0.85) 0%,
+    oklch(from var(--background) l c h / 0.9) 100%
+  );
+  box-shadow:
+    0 4px 6px -1px rgb(0 0 0 / 0.2),
+    0 2px 4px -2px rgb(0 0 0 / 0.15),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.03);
 }
 
 /* Hero headline shimmer */

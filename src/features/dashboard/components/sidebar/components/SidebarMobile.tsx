@@ -1,3 +1,16 @@
+/**
+ * =============================================================================
+ * SIDEBAR MOBILE COMPONENTS
+ * =============================================================================
+ *
+ * Mobile-specific sidebar components:
+ * - Mobile menu trigger button
+ * - Mobile overlay backdrop
+ * - Mobile drawer container
+ *
+ * @module Sidebar/components/SidebarMobile
+ */
+
 "use client";
 
 import { Menu, X } from "lucide-react";
@@ -6,28 +19,35 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Button } from "@/shared/components/ui/button";
 import { SIDEBAR_SPRING_CONFIG } from "../sidebar.constants";
 
+// =============================================================================
+// MOBILE MENU BUTTON
+// =============================================================================
+
 interface MobileMenuButtonProps {
   /** Callback when menu button is clicked */
   onClick: () => void;
 }
 
 /**
- * Compact menu trigger button for mobile viewports.
+ * Floating menu button for mobile viewport
  */
 export function MobileMenuButton({ onClick }: MobileMenuButtonProps) {
   return (
     <Button
-      type="button"
       variant="ghost"
       size="icon"
       onClick={onClick}
       aria-label="Open navigation menu"
-      className="border-border/80 bg-background/90 hover:bg-accent fixed top-3.5 left-3.5 z-50 h-9 w-9 rounded-lg border shadow-md backdrop-blur-md md:hidden"
+      className="bg-sidebar/95 border-sidebar-border fixed top-3.5 left-3.5 z-50 h-9 w-9 rounded-lg border shadow-sm backdrop-blur-sm md:hidden"
     >
-      <Menu className="h-4.5 w-4.5" strokeWidth={1.75} />
+      <Menu className="h-4.5 w-4.5" aria-hidden="true" />
     </Button>
   );
 }
+
+// =============================================================================
+// MOBILE OVERLAY
+// =============================================================================
 
 interface MobileOverlayProps {
   /** Whether overlay is visible */
@@ -37,7 +57,7 @@ interface MobileOverlayProps {
 }
 
 /**
- * Semi-transparent backdrop behind the mobile navigation drawer.
+ * Semi-transparent backdrop behind mobile sidebar
  */
 export function MobileOverlay({ isOpen, onClose }: MobileOverlayProps) {
   return (
@@ -50,12 +70,16 @@ export function MobileOverlay({ isOpen, onClose }: MobileOverlayProps) {
           transition={{ duration: 0.18 }}
           onClick={onClose}
           aria-hidden="true"
-          className="fixed inset-0 z-90 bg-black/60 backdrop-blur-[2px] md:hidden"
+          className="bg-background/75 fixed inset-0 z-90 backdrop-blur-xs md:hidden"
         />
       )}
     </AnimatePresence>
   );
 }
+
+// =============================================================================
+// MOBILE DRAWER
+// =============================================================================
 
 interface MobileDrawerProps {
   /** Whether drawer is visible */
@@ -67,7 +91,7 @@ interface MobileDrawerProps {
 }
 
 /**
- * Slide-in modal navigation drawer for mobile viewports.
+ * Slide-in drawer container for mobile sidebar
  */
 export function MobileDrawer({ isOpen, onClose, children }: MobileDrawerProps) {
   return (
@@ -93,16 +117,16 @@ export function MobileDrawer({ isOpen, onClose, children }: MobileDrawerProps) {
                 <DialogPrimitive.Title className="sr-only">
                   Navigation menu
                 </DialogPrimitive.Title>
-                <div className="sidebar-rail border-sidebar-border relative h-full overflow-hidden border-r shadow-2xl">
+                <div className="bg-sidebar text-sidebar-foreground border-sidebar-border relative h-full border-r shadow-2xl">
+                  {/* Close Button */}
                   <Button
-                    type="button"
                     variant="ghost"
                     size="icon"
                     onClick={onClose}
                     aria-label="Close navigation menu"
-                    className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground absolute top-3.5 right-3 z-20 h-7 w-7 rounded-md"
+                    className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground absolute top-3.5 right-3 z-10 h-8 w-8 rounded-lg"
                   >
-                    <X className="h-4 w-4" strokeWidth={1.75} />
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </Button>
                   {children}
                 </div>
