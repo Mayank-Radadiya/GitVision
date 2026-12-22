@@ -39,6 +39,7 @@ import {
   type IndexingStateInfo,
 } from "./indexing-status-banner";
 import {
+  CHAT_ERROR_META,
   parseChatError,
   type ChatErrorInfo,
 } from "@/src/shared/lib/chat-errors";
@@ -287,6 +288,7 @@ export function ChatRoom({
 
   const { messages, setMessages, sendMessage, regenerate, stop, status } =
     useChat({
+      id: chatId,
       transport,
       messages: initialMessages.map((m) => ({
         id: m.id,
@@ -300,15 +302,57 @@ export function ChatRoom({
         pendingSourcesRef.current = [];
         setLiveSources([]);
       },
-      onFinish({ message, isAbort, isError }) {
+      onFinish({ message, isAbort, isError, isDisconnect, finishReason }) {
         hasFirstTokenRef.current = false;
         setHasFirstToken(false);
 
         const finishedSources = [...pendingSourcesRef.current];
         pendingSourcesRef.current = [];
 
+        // Refresh sidebar counts/timestamps even on aborted/failed turns
+        // because the user message is already persisted server-side.
+        void utils.chat.getAll.invalidate();
+
         if (isAbort || isError) {
           setLiveSources([]);
+          return;
+        }
+
+        const isIncomplete =
+          isDisconnect ||
+          !finishReason ||
+          (finishReason !== "stop" && finishReason !== "length");
+
+        if (isIncomplete) {
+          setLiveSources([]);
+          setChatError((prev) => {
+            if (prev) return prev;
+            if (finishReason === "content-filter") {
+              return {
+                code: "model_error",
+                title: "Response stopped",
+                message:
+                  "The AI stopped this response due to a content filter before finishing. Try rephrasing your question.",
+                retryable: true,
+              };
+            }
+            if (finishReason === "error") {
+              return {
+                code: "model_error",
+                title: CHAT_ERROR_META.model_error.title,
+                message:
+                  "The AI response was interrupted before finishing and was not saved. Your credit was refunded — please try again.",
+                retryable: true,
+              };
+            }
+            return {
+              code: "network",
+              title: "Response interrupted",
+              message:
+                "The AI response ended before completing and was not saved. Your credit was refunded — please try again.",
+              retryable: true,
+            };
+          });
           return;
         }
 
@@ -321,8 +365,7 @@ export function ChatRoom({
           }));
         }
 
-        // Refresh sidebar list and auto-generated chat title.
-        void utils.chat.getAll.invalidate();
+        // Refresh auto-generated chat title after first completed turn.
         if (
           displayTitle === "General Chat" ||
           displayTitle === "Project Chat"

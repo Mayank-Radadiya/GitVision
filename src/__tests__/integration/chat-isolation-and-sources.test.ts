@@ -115,7 +115,15 @@ vi.mock("@ai-sdk/google", () => ({
 vi.mock("ai", () => ({
   streamText: () => {
     calls.push("streamText");
-    return { stream: {}, usage: {} };
+    return {
+      stream: new ReadableStream({
+        start(controller) {
+          controller.enqueue({ type: "finish" });
+          controller.close();
+        },
+      }),
+      usage: {},
+    };
   },
   generateText: async () => ({ text: "standalone" }),
   createUIMessageStream: (opts: {

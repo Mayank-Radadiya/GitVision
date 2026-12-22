@@ -6,8 +6,11 @@ const nextConfig: NextConfig = {
   reactStrictMode: true, // Helps catch issues early (dev only)
   experimental: {
     staleTimes: {
-      static: 30 * 1000,
-      dynamic: 10 * 1000,
+      // Values are in SECONDS (not milliseconds). `dynamic: 0` ensures
+      // revisiting a chat or dashboard route always fetches fresh DB state
+      // instead of serving a stale empty RSC snapshot from the router cache.
+      static: 30,
+      dynamic: 0,
     },
     serverActions: {
       bodySizeLimit: 1024 * 1024, // 1MB limit (example)

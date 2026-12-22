@@ -24,7 +24,7 @@ export const LLM_SETTINGS = {
     model: PINNED_GEMINI_FLASH,
     maxRetries: 2,
     maxOutputTokens: 4096,
-    timeout: { totalMs: 120_000, firstChunkMs: 30_000, chunkMs: 15_000 },
+    timeout: { totalMs: 180_000, firstChunkMs: 45_000, chunkMs: 30_000 },
   },
   /**
    * Best-effort standalone-query rewrite. Falls back to the raw message on

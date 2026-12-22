@@ -45,6 +45,7 @@ import {
   extractMessageText,
   normalizeMessagesForModel,
 } from "@/src/shared/lib/message-extractor";
+import { guardModelStream } from "@/src/features/chat/lib/stream-guard";
 
 const google = createGoogleGenerativeAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -713,6 +714,8 @@ export async function POST(req: Request) {
           });
         }
 
+        let serverAbortReason: unknown;
+
         const result = streamText({
           model: google(LLM_SETTINGS.chat.model),
           maxRetries: LLM_SETTINGS.chat.maxRetries,
@@ -721,6 +724,19 @@ export async function POST(req: Request) {
           abortSignal: req.signal,
           system: systemPrompt,
           messages: normalizedMessages,
+          onAbort: async (event) => {
+            // AI SDK v7 passes `reason` at runtime even though its d.ts omits it.
+            const reason = (event as { reason?: unknown }).reason;
+            serverAbortReason = reason;
+            await charge.refund();
+            if (!req.signal.aborted) {
+              logger.warn("[Chat] Stream aborted before completion", {
+                chatId,
+                projectId,
+                reason,
+              });
+            }
+          },
           onFinish: async ({ text, finishReason }) => {
             // `onFinish` also fires when the stream aborts or errors, in which
             // case `text` holds a truncated fragment. Persisting that as a
@@ -732,58 +748,74 @@ export async function POST(req: Request) {
               return;
             }
             if (chatId) {
-              await Promise.all([
-                db.insert(chatMessages).values({
-                  chatId,
-                  role: "assistant",
-                  content: text,
-                  relatedFiles,
-                  createdAt: new Date(),
-                }),
-                db
-                  .update(projectChats)
-                  .set({ updatedAt: new Date() })
-                  .where(eq(projectChats.id, chatId)),
-              ]);
-
-              const [chat] = await db
-                .select({ title: projectChats.title })
-                .from(projectChats)
-                .where(eq(projectChats.id, chatId))
-                .limit(1);
-
-              // Only the placeholders this app actually writes. `chat.create`
-              // (src/features/chat/server/router/chat.ts:58) supplies one of
-              // these two whenever the caller supplies no title, and it is the
-              // only insert into `project_chats` — so they identify "never
-              // named" exactly. Matching the `"New Chat"` column default as
-              // well was a false positive: it is unreachable from any code
-              // path, and a user who deliberately named their chat "New Chat"
-              // had it overwritten on their first turn. A row that somehow
-              // arrives on the column default simply keeps that title.
-              if (
-                chat?.title === "General Chat" ||
-                chat?.title === "Project Chat"
-              ) {
-                const autoTitle = userMessage
-                  .replace(/\s+/g, " ")
-                  .trim()
-                  .slice(0, 80);
-                if (autoTitle) {
-                  await db
+              try {
+                await Promise.all([
+                  db.insert(chatMessages).values({
+                    chatId,
+                    role: "assistant",
+                    content: text,
+                    relatedFiles,
+                    createdAt: new Date(),
+                  }),
+                  db
                     .update(projectChats)
-                    .set({ title: autoTitle })
-                    .where(
-                      and(
-                        eq(projectChats.id, chatId),
-                        eq(projectChats.userId, userId),
-                        inArray(projectChats.title, [
-                          "General Chat",
-                          "Project Chat",
-                        ]),
-                      ),
-                    );
+                    .set({ updatedAt: new Date() })
+                    .where(eq(projectChats.id, chatId)),
+                ]);
+              } catch (persistError) {
+                logger.error(
+                  "[Chat] Failed to persist assistant message",
+                  persistError,
+                );
+                await charge.refund();
+                return;
+              }
+
+              try {
+                const [chat] = await db
+                  .select({ title: projectChats.title })
+                  .from(projectChats)
+                  .where(eq(projectChats.id, chatId))
+                  .limit(1);
+
+                // Only the placeholders this app actually writes. `chat.create`
+                // (src/features/chat/server/router/chat.ts:58) supplies one of
+                // these two whenever the caller supplies no title, and it is the
+                // only insert into `project_chats` — so they identify "never
+                // named" exactly. Matching the `"New Chat"` column default as
+                // well was a false positive: it is unreachable from any code
+                // path, and a user who deliberately named their chat "New Chat"
+                // had it overwritten on their first turn. A row that somehow
+                // arrives on the column default simply keeps that title.
+                if (
+                  chat?.title === "General Chat" ||
+                  chat?.title === "Project Chat"
+                ) {
+                  const autoTitle = userMessage
+                    .replace(/\s+/g, " ")
+                    .trim()
+                    .slice(0, 80);
+                  if (autoTitle) {
+                    await db
+                      .update(projectChats)
+                      .set({ title: autoTitle })
+                      .where(
+                        and(
+                          eq(projectChats.id, chatId),
+                          eq(projectChats.userId, userId),
+                          inArray(projectChats.title, [
+                            "General Chat",
+                            "Project Chat",
+                          ]),
+                        ),
+                      );
+                  }
                 }
+              } catch (titleError) {
+                logger.warn("[Chat] Auto-rename failed after persist", {
+                  chatId,
+                  error: titleError,
+                });
               }
             }
 
@@ -802,12 +834,22 @@ export async function POST(req: Request) {
           },
         });
 
+        // Guard `result.stream` so server-side aborts (e.g. chunk/firstChunk/
+        // total timeouts) and abrupt EOFs await `charge.refund()` and surface
+        // as structured `{ code, message }` errors instead of silently freezing
+        // partial text.
+        const guardedStream = guardModelStream(result.stream, {
+          requestSignal: req.signal,
+          onRefund: () => charge.refund(),
+          getAbortReason: () => serverAbortReason,
+        });
+
         // Forward the shared error handler so provider errors emitted inside
         // `result.stream` refund the credit AND reach the client as structured
         // `{ code, message }` JSON instead of AI SDK's default "An error occurred.".
         writer.merge(
           toUIMessageStream({
-            stream: result.stream,
+            stream: guardedStream as typeof result.stream,
             onError: handleStreamError,
           }),
         );

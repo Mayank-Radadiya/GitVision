@@ -13,8 +13,15 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 const calls: string[] = [];
 const refunds: number[] = [];
 
-/** Captured `streamText` options, so a test can invoke the onFinish hook. */
-let streamTextOptions: { onFinish?: (e: unknown) => Promise<void> } = {};
+/** Captured `streamText` options, so a test can invoke `onFinish` / `onAbort`. */
+let streamTextOptions: {
+  onFinish?: (e: unknown) => Promise<void>;
+  onAbort?: (e: unknown) => Promise<void>;
+} = {};
+let mockInsertError: Error | null = null;
+let mockStreamParts: Array<{ type: string; reason?: string; error?: unknown }> = [
+  { type: "finish" },
+];
 
 /** Captured `onError` from `createUIMessageStream`, so a test can report a failure. */
 let streamOnError: ((e: unknown) => unknown) | undefined;
@@ -78,6 +85,9 @@ vi.mock("@/db", async () => {
         },
       }),
       insert: () => {
+        if (mockInsertError) {
+          throw mockInsertError;
+        }
         calls.push("insert");
         return chain();
       },
@@ -136,7 +146,16 @@ vi.mock("ai", () => ({
   streamText: (options: typeof streamTextOptions) => {
     streamTextRuns += 1;
     streamTextOptions = options;
-    return { stream: {}, usage: {} };
+    const parts = [...mockStreamParts];
+    return {
+      stream: new ReadableStream({
+        start(controller) {
+          for (const part of parts) controller.enqueue(part);
+          controller.close();
+        },
+      }),
+      usage: {},
+    };
   },
   generateText: () => ({}),
   createUIMessageStream: (opts: {
@@ -252,6 +271,8 @@ beforeEach(() => {
   streamTextRuns = 0;
   streamSettled = Promise.resolve();
   streamOnError = undefined;
+  mockInsertError = null;
+  mockStreamParts = [{ type: "finish" }];
   searchSimilarCodeImpl = async () => [];
 });
 
@@ -333,5 +354,25 @@ describe("chat credit accounting", () => {
 
     expect(streamTextRuns).toBe(1);
     expect(refunds).toHaveLength(0);
+  });
+
+  it("refunds the credit when streamText invokes onAbort (e.g. chunk timeout)", async () => {
+    await post();
+    await streamSettled;
+    await streamTextOptions.onAbort?.({
+      reason: new DOMException("Chunk timeout of 30000ms exceeded", "TimeoutError"),
+    });
+
+    expect(refunds).toEqual([1]);
+  });
+
+  it("refunds the credit when persisting the completed assistant message fails", async () => {
+    await post();
+    await streamSettled;
+    mockInsertError = new Error("DB write failed");
+
+    await finishStream("stop", "complete answer");
+
+    expect(refunds).toEqual([1]);
   });
 });
