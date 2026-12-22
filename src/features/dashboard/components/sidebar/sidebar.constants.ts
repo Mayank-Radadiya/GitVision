@@ -65,21 +65,28 @@ export const APP_VERSION = "v2.2.0";
 // =============================================================================
 
 /**
- * Spring animation config for smooth expand/collapse transitions
- * Used by Framer Motion for sidebar width changes
+ * Synchronized ease-out curve for sidebar width and main content padding
  */
-export const SIDEBAR_SPRING_CONFIG = {
-  type: "spring" as const,
-  stiffness: 300,
-  damping: 30,
+export const SIDEBAR_TRANSITION = {
+  duration: 0.22,
+  ease: [0.22, 1, 0.36, 1] as const,
 };
 
 /**
- * Animation config for fade/slide transitions
- * Used for text labels appearing/disappearing
+ * Spring animation config for mobile drawer slide
+ */
+export const SIDEBAR_SPRING_CONFIG = {
+  type: "spring" as const,
+  stiffness: 340,
+  damping: 32,
+};
+
+/**
+ * Animation config for label fade/slide transitions
  */
 export const FADE_TRANSITION = {
-  duration: 0.2,
+  duration: 0.16,
+  ease: [0.22, 1, 0.36, 1] as const,
 };
 
 /**
@@ -87,8 +94,8 @@ export const FADE_TRANSITION = {
  */
 export const ACTIVE_INDICATOR_SPRING = {
   type: "spring" as const,
-  stiffness: 350,
-  damping: 30,
+  stiffness: 420,
+  damping: 34,
 };
 
 // =============================================================================

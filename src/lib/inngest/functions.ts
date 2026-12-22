@@ -5,7 +5,7 @@ import {
   codeEmbeddings,
   rateLimitsTable,
 } from "@/db/schema";
-import { eq, and, ne, sql, sum, lt, asc, isNull, or, gt, inArray } from "drizzle-orm";
+import { eq, and, ne, sql, sum, lt, asc, isNull, or, gt, inArray, count } from "drizzle-orm";
 import {
   getRepositoryFiles,
   syncIssuesAndComments,
@@ -14,16 +14,31 @@ import {
 import { parseGitHubUrl } from "../github/utils";
 import { inngest } from "./client";
 import pLimit from "p-limit";
+import { computeHash } from "@/src/features/rag/services/code-chunker";
 import { processFileForRag } from "@/src/features/rag/services/rag-ingestion";
 import { generateRepoBriefing } from "@/src/features/rag/services/rag/briefing-generator";
 import { logger } from "@/src/lib/logger";
 import { grantDailyCredits, DAILY_CREDIT_GRANT } from "../credits";
+import {
+  claimIndexing,
+  completeIndexing,
+  failAbandonedIndexing,
+  failIndexing,
+  partiallyCompleteIndexing,
+  publishIndexingProgress,
+  publishIndexingScope,
+} from "@/src/lib/indexing-state";
+import { isIndexingInFlight } from "@/src/lib/indexing-status";
 
 // Ceilings for the embedding pipeline's file load. The SQL LIMIT bounds how much
 // of the repo enters memory (and the Inngest step payload); the per-file cap
 // bounds what one minified bundle can do to a single ingestion call.
 const MAX_EMBEDDING_FILES = 500;
 const MAX_EMBEDDING_FILE_CHARS = 50_000;
+// Characters matching JS `String.prototype.trim()` for blank-file checks so
+// empty/whitespace-only files (which legitimately produce 0 chunks) do not
+// falsely mark a re-synced repository as "partial".
+const BLANK_TRIM_CHARS = " \t\n\r\f\v\u00a0\ufeff";
 
 // Batching knobs. Each batch is its own durable step, so a single bad file
 // cannot lose the whole run; running several batches at once shortens wall-clock
@@ -61,15 +76,10 @@ export const projectCreated = inngest.createFunction(
       logger.error(
         `[Inngest] projectCreated exhausted retries for ${failedProjectId}: ${error.message}`,
       );
-      await db
-        .update(projectTables)
-        .set({
-          embeddingStatus: "failed",
-          embeddingError: `Project setup failed after all retries: ${error.message}`,
-          lastEmbeddingAttempt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(projectTables.id, failedProjectId));
+      await failAbandonedIndexing(
+        failedProjectId,
+        `Project setup failed after all retries: ${error.message}`,
+      );
     },
   },
   async ({ event, step }) => {
@@ -145,45 +155,22 @@ export const generateEmbeddings = inngest.createFunction(
         `[Inngest] generateEmbeddings exhausted retries for ${failedProjectId}: ${error.message}`,
       );
 
-      await db
-        .update(projectTables)
-        .set({
-          embeddingStatus: "failed",
-          embeddingError: `Embedding job failed after all retries: ${error.message}`,
-          lastEmbeddingAttempt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(projectTables.id, failedProjectId));
+      await failAbandonedIndexing(
+        failedProjectId,
+        `Embedding job failed after all retries: ${error.message}`,
+      );
     },
   },
   async ({ event, step }) => {
     const { projectId } = event.data;
 
-    // Step 1: Atomically claim the "processing" state and load files.
-    // UPDATE ... WHERE status != 'processing' RETURNING is atomic, so two
-    // concurrent embeddings/generate events can't both pass the old
-    // check-then-set race (TOCTOU) — the loser gets `claimed: false`.
+    // Step 1: Claim the pipeline and load files.
+    //
+    // `claimIndexing` is a single conditional UPDATE, so two concurrent
+    // embeddings/generate events can't both pass an old check-then-set race
+    // (TOCTOU) — the loser gets `false` and returns without touching anything.
     const prepared = await step.run("Prepare", async () => {
-      const [claimed] = await db
-        .update(projectTables)
-        .set({
-          embeddingStatus: "processing",
-          embeddingProgress: 0,
-          embeddingError: null,
-          // Zero the counters up front: a re-run must never show the previous
-          // run's counts while the new run is still discovering its files.
-          indexedFileCount: 0,
-          totalFileCount: 0,
-          lastEmbeddingAttempt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(projectTables.id, projectId),
-            ne(projectTables.embeddingStatus, "processing"),
-          ),
-        )
-        .returning({ id: projectTables.id });
+      const claimed = await claimIndexing(projectId);
 
       if (!claimed) {
         logger.info(
@@ -208,11 +195,16 @@ export const generateEmbeddings = inngest.createFunction(
         .orderBy(asc(sql<number>`length(${projectFiles.code})`))
         .limit(MAX_EMBEDDING_FILES);
 
-      const allFiles = rows.map((f) =>
-        f.code.length > MAX_EMBEDDING_FILE_CHARS
-          ? { ...f, code: `${f.code.slice(0, MAX_EMBEDDING_FILE_CHARS)}\n// ... truncated` }
-          : f,
-      );
+      const allFiles = rows.map((f) => {
+        const isTruncated = f.code.length > MAX_EMBEDDING_FILE_CHARS;
+        return isTruncated
+          ? {
+              ...f,
+              code: `${f.code.slice(0, MAX_EMBEDDING_FILE_CHARS)}\n// ... truncated`,
+              sourceHash: computeHash(f.code),
+            }
+          : { ...f, sourceHash: computeHash(f.code) };
+      });
 
       logger.info(
         `[Inngest] Found ${allFiles.length} files for embedding in project ${projectId}`,
@@ -221,7 +213,7 @@ export const generateEmbeddings = inngest.createFunction(
       // The bounded read above hides how many files the project actually has.
       // Count them so Finalize can tell a complete index from a capped one.
       const [countRow] = await db
-        .select({ total: sql<number>`count(*)` })
+        .select({ total: count().mapWith(Number) })
         .from(projectFiles)
         .where(eq(projectFiles.projectId, projectId));
 
@@ -231,10 +223,7 @@ export const generateEmbeddings = inngest.createFunction(
       // the batches are still running. `totalFileCount` is the uncapped
       // project file count — the same number Finalize uses to decide whether
       // the run was capped.
-      await db
-        .update(projectTables)
-        .set({ totalFileCount: total, updatedAt: new Date() })
-        .where(eq(projectTables.id, projectId));
+      await publishIndexingScope(projectId, total);
 
       return { claimed: true, files: allFiles, total };
     });
@@ -247,15 +236,10 @@ export const generateEmbeddings = inngest.createFunction(
       // We claimed the pipeline but found no files — mark failed so the
       // project isn't left stuck in "processing" forever.
       await step.run("Handle Empty", async () => {
-        await db
-          .update(projectTables)
-          .set({
-            embeddingStatus: "failed",
-            embeddingError:
-              "No source files found. Ensure the project has been synced from GitHub.",
-            updatedAt: new Date(),
-          })
-          .where(eq(projectTables.id, projectId));
+        await failIndexing(
+          projectId,
+          "No source files found. Ensure the project has been synced from GitHub.",
+        );
       });
 
       return { success: false, projectId, reason: "no-files" };
@@ -285,7 +269,9 @@ export const generateEmbeddings = inngest.createFunction(
               // Process files concurrently within the batch
               const results = await Promise.all(
                 batch.map((file) =>
-                  processFileForRag(file.id, file.fileName, file.code, projectId),
+                  processFileForRag(file.id, file.fileName, file.code, projectId, {
+                    sourceHash: file.sourceHash,
+                  }),
                 ),
               );
 
@@ -322,14 +308,7 @@ export const generateEmbeddings = inngest.createFunction(
           );
           const indexed = Math.max(0, attempted - errors.length);
 
-          await db
-            .update(projectTables)
-            .set({
-              embeddingProgress: progress,
-              indexedFileCount: indexed,
-              updatedAt: new Date(),
-            })
-            .where(eq(projectTables.id, projectId));
+          await publishIndexingProgress(projectId, { percent: progress, indexedFileCount: indexed });
 
           logger.info(
             `[Inngest] Batch ${batchIndex + 1}: ${attempted}/${files.length} files (${progress}%)`,
@@ -340,13 +319,14 @@ export const generateEmbeddings = inngest.createFunction(
 
     // Step 3: Verify and finalize
     const finalResult = await step.run("Finalize", async () => {
-      // Verify embeddings were stored
+      // Verify embeddings were stored (mapWith(Number) + Number() because
+      // neon-http returns raw bigint COUNT(*) values as strings like "0").
       const [countResult] = await db
-        .select({ count: sql<number>`count(*)` })
+        .select({ count: count().mapWith(Number) })
         .from(codeEmbeddings)
         .where(eq(codeEmbeddings.projectId, projectId));
 
-      const actualCount = countResult?.count ?? 0;
+      const actualCount = Number(countResult?.count ?? 0);
       const selectedFiles = files.length;
       // Authoritative final count. The batch loop publishes a running estimate;
       // this is the number the UI keeps once the run ends.
@@ -359,16 +339,11 @@ export const generateEmbeddings = inngest.createFunction(
             : "Files may be empty or unsupported."
         }`;
 
-        await db
-          .update(projectTables)
-          .set({
-            embeddingStatus: "failed",
-            embeddingError: errorMsg,
-            embeddingProgress: 0,
-            indexedFileCount: 0,
-            updatedAt: new Date(),
-          })
-          .where(eq(projectTables.id, projectId));
+        await failIndexing(projectId, errorMsg, {
+          progress: 0,
+          indexedFileCount: 0,
+          estimatedTokens: 0,
+        });
 
         return { success: false, error: errorMsg, truncated: false };
       }
@@ -390,17 +365,11 @@ export const generateEmbeddings = inngest.createFunction(
           .slice(0, 3)
           .join("; ")}`;
 
-        await db
-          .update(projectTables)
-          .set({
-            embeddingStatus: "failed",
-            embeddingError: errorMsg,
-            embeddingProgress: 100,
-            indexedFileCount: indexedFiles,
-            estimatedTokens,
-            updatedAt: new Date(),
-          })
-          .where(eq(projectTables.id, projectId));
+        await failIndexing(projectId, errorMsg, {
+          progress: 100,
+          indexedFileCount: indexedFiles,
+          estimatedTokens,
+        });
 
         logger.error(`[Inngest] ⚠️ Embeddings incomplete for ${projectId}: ${errors.length} file error(s)`);
 
@@ -418,17 +387,11 @@ export const generateEmbeddings = inngest.createFunction(
           prepared.total - selectedFiles
         } files are not searchable.`;
 
-        await db
-          .update(projectTables)
-          .set({
-            embeddingStatus: "partial",
-            embeddingProgress: 100,
-            embeddingError: truncatedMsg,
-            indexedFileCount: indexedFiles,
-            estimatedTokens,
-            updatedAt: new Date(),
-          })
-          .where(eq(projectTables.id, projectId));
+        await partiallyCompleteIndexing(
+          projectId,
+          { indexedFileCount: indexedFiles, estimatedTokens },
+          truncatedMsg,
+        );
 
         logger.warn(
           `[Inngest] ⚠️ Partial index for ${projectId}: ${selectedFiles}/${prepared.total} files embedded`,
@@ -438,17 +401,10 @@ export const generateEmbeddings = inngest.createFunction(
       }
 
       // Mark as completed
-      await db
-        .update(projectTables)
-        .set({
-          embeddingStatus: "completed",
-          embeddingProgress: 100,
-          embeddingError: null,
-          indexedFileCount: indexedFiles,
-          estimatedTokens,
-          updatedAt: new Date(),
-        })
-        .where(eq(projectTables.id, projectId));
+      await completeIndexing(projectId, {
+        indexedFileCount: indexedFiles,
+        estimatedTokens,
+      });
 
       logger.info(
         `[Inngest] ✅ Embeddings complete for ${projectId}: ${actualCount} embeddings, ${totalChunks} chunks`,
@@ -699,7 +655,7 @@ export const resyncProject = inngest.createFunction(
         .where(eq(projectTables.id, projectId))
         .limit(1);
 
-      if (state?.embeddingStatus === "processing") {
+      if (state && isIndexingInFlight(state.embeddingStatus)) {
         logger.warn(
           `[Inngest] resyncProject deferred for ${projectId}: embeddings already processing`,
         );
@@ -734,9 +690,19 @@ export const resyncProject = inngest.createFunction(
                 );
 
               const results = await Promise.all(
-                rows.map((file) =>
-                  processFileForRag(file.id, file.fileName, file.code, projectId),
-                ),
+                rows.map((file) => {
+                  const boundedCode =
+                    file.code.length > MAX_EMBEDDING_FILE_CHARS
+                      ? `${file.code.slice(0, MAX_EMBEDDING_FILE_CHARS)}\n// ... truncated`
+                      : file.code;
+                  return processFileForRag(
+                    file.id,
+                    file.fileName,
+                    boundedCode,
+                    projectId,
+                    { force: true, sourceHash: computeHash(file.code) },
+                  );
+                }),
               );
 
               return {
@@ -755,6 +721,54 @@ export const resyncProject = inngest.createFunction(
     );
 
     await step.run("Finalize", async () => {
+      const [tokenRow] = await db
+        .select({ total: sum(codeEmbeddings.tokenCount) })
+        .from(codeEmbeddings)
+        .where(eq(codeEmbeddings.projectId, projectId));
+
+      const [indexedFilesRow] = await db
+        .select({
+          total: sql<number>`count(distinct ${codeEmbeddings.fileId})`.mapWith(
+            Number,
+          ),
+        })
+        .from(codeEmbeddings)
+        .where(eq(codeEmbeddings.projectId, projectId));
+
+      const [missingFilesRow] = await db
+        .select({
+          total: count().mapWith(Number),
+        })
+        .from(projectFiles)
+        .where(
+          and(
+            eq(projectFiles.projectId, projectId),
+            sql`btrim(${projectFiles.code}, ${BLANK_TRIM_CHARS}) <> ''`,
+            sql`NOT EXISTS (
+              SELECT 1 FROM ${codeEmbeddings}
+              WHERE ${codeEmbeddings.fileId} = ${projectFiles.id}
+            )`,
+          ),
+        );
+
+      const hasAggregates =
+        tokenRow !== undefined && indexedFilesRow !== undefined;
+      const estimatedTokens = hasAggregates ? Number(tokenRow?.total ?? 0) : undefined;
+      const indexedFileCount = hasAggregates
+        ? Number(indexedFilesRow?.total ?? 0)
+        : undefined;
+      const missingFileCount =
+        missingFilesRow !== undefined
+          ? Number(missingFilesRow.total ?? 0)
+          : indexedFileCount !== undefined
+            ? Math.max(0, diff.totalSeen - indexedFileCount)
+            : 0;
+      const isPartialAfterResync = diff.truncated || missingFileCount > 0;
+      const indexableTotal =
+        indexedFileCount !== undefined
+          ? indexedFileCount + missingFileCount
+          : diff.totalSeen;
+
       await db
         .update(projectTables)
         .set({
@@ -762,6 +776,31 @@ export const resyncProject = inngest.createFunction(
           // The tarball pass is authoritative for how many files the repo has,
           // same as the initial import writes it.
           totalFiles: diff.totalSeen,
+          totalFileCount: diff.totalSeen,
+          ...(estimatedTokens !== undefined ? { estimatedTokens } : {}),
+          ...(indexedFileCount !== undefined ? { indexedFileCount } : {}),
+          ...(errors.length === 0 &&
+          indexedFileCount !== undefined &&
+          indexedFileCount > 0
+            ? {
+                embeddingStatus: isPartialAfterResync ? "partial" : "completed",
+                embeddingProgress: 100,
+                embeddingError: isPartialAfterResync
+                  ? `Indexed ${indexedFileCount} of ${
+                      diff.truncated ? diff.totalSeen : indexableTotal
+                    } files after re-sync.`
+                  : null,
+              }
+            : errors.length === 0 &&
+                indexedFileCount === 0 &&
+                missingFilesRow !== undefined &&
+                missingFileCount === 0
+              ? {
+                  embeddingStatus: "pending",
+                  embeddingProgress: 0,
+                  embeddingError: null,
+                }
+              : {}),
           updatedAt: new Date(),
         })
         .where(eq(projectTables.id, projectId));

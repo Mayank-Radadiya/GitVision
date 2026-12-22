@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import ReactMarkdown from "react-markdown";
-import { User, Bot, Copy, Check, FileText } from "lucide-react";
+import ReactMarkdown, { type Components } from "react-markdown";
+import { User, Bot, Copy, Check, FileText, ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/shared/lib/utils";
 import { CodeBlock } from "./code-block";
@@ -19,29 +19,171 @@ interface ChatMessageProps {
   content: string;
   relatedFiles?: string[];
   isStreaming?: boolean;
-  // Project the cited files belong to. Absent for general chats, where
-  // badges stay inert text because there is no viewer to link into.
+  /** Project the cited files belong to. Absent for general chats. */
   projectId?: string | null;
+}
+
+const INITIAL_VISIBLE_CITATIONS = 6;
+
+// Hoisted to module scope so re-renders during streaming (or typing in the
+// composer) keep component identities stable and never unmount/remount CodeBlock
+// — preserving Shiki tokens, wrap toggle, and post-click "Copied" feedback.
+const MARKDOWN_COMPONENTS: Components = {
+  code({ className, children, ...props }) {
+    const match = /language-([\w.+#-]+)/.exec(className || "");
+    const hasNewline = typeof children === "string" && children.includes("\n");
+    const isInline = !match && !className && !hasNewline;
+
+    if (isInline) {
+      return (
+        <code
+          className="border-border bg-muted text-foreground rounded-md border px-1.5 py-0.5 font-mono text-[12.5px]"
+          {...props}
+        >
+          {children}
+        </code>
+      );
+    }
+
+    return (
+      <CodeBlock language={match?.[1]} className={className}>
+        {children}
+      </CodeBlock>
+    );
+  },
+  pre({ children }) {
+    return <>{children}</>;
+  },
+  p({ children }) {
+    return (
+      <p className="text-foreground/90 mb-3 leading-[1.7] last:mb-0">
+        {children}
+      </p>
+    );
+  },
+  ul({ children }) {
+    return (
+      <ul className="text-foreground/90 marker:text-primary/70 mb-3 list-disc space-y-1.5 pl-5">
+        {children}
+      </ul>
+    );
+  },
+  ol({ children }) {
+    return (
+      <ol className="text-foreground/90 marker:text-primary/70 mb-3 list-decimal space-y-1.5 pl-5">
+        {children}
+      </ol>
+    );
+  },
+  li({ children }) {
+    return <li className="leading-[1.65]">{children}</li>;
+  },
+  h1({ children }) {
+    return (
+      <h1 className="text-foreground border-border mt-5 mb-3 border-b pb-2 text-lg font-semibold first:mt-0">
+        {children}
+      </h1>
+    );
+  },
+  h2({ children }) {
+    return (
+      <h2 className="text-foreground mt-4 mb-2 text-base font-semibold first:mt-0">
+        {children}
+      </h2>
+    );
+  },
+  h3({ children }) {
+    return (
+      <h3 className="text-foreground mt-3 mb-1.5 text-sm font-semibold first:mt-0">
+        {children}
+      </h3>
+    );
+  },
+  blockquote({ children }) {
+    return (
+      <blockquote className="border-primary/40 text-muted-foreground bg-muted/30 my-3 rounded-r-md border-l-2 py-1.5 pr-3 pl-4 italic">
+        {children}
+      </blockquote>
+    );
+  },
+  strong({ children }) {
+    return (
+      <strong className="text-foreground font-semibold">{children}</strong>
+    );
+  },
+  a({ children, href }) {
+    if (!isSafeHref(href)) {
+      return <span className="underline">{children}</span>;
+    }
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-primary decoration-primary/40 hover:decoration-primary underline underline-offset-2 transition-colors"
+      >
+        {children}
+      </a>
+    );
+  },
+  hr() {
+    return <hr className="border-border my-4" />;
+  },
+  table({ children }) {
+    return (
+      <div className="border-border my-3 overflow-x-auto rounded-lg border">
+        <table className="w-full text-sm">{children}</table>
+      </div>
+    );
+  },
+  th({ children }) {
+    return (
+      <th className="border-border bg-muted/50 text-foreground border-b px-3 py-2 text-left text-xs font-semibold">
+        {children}
+      </th>
+    );
+  },
+  td({ children }) {
+    return (
+      <td className="border-border/60 text-foreground/85 border-b px-3 py-2">
+        {children}
+      </td>
+    );
+  },
+};
+
+function isSafeHref(href: string | undefined): href is string {
+  if (!href) return false;
+  try {
+    const parsed = new URL(href, "https://example.com");
+    return (
+      parsed.protocol === "http:" ||
+      parsed.protocol === "https:" ||
+      parsed.protocol === "mailto:"
+    );
+  } catch {
+    return false;
+  }
 }
 
 function ThinkingIndicator() {
   return (
-    <div className="flex items-center gap-3 px-1 py-2">
+    <div className="flex items-center gap-3 py-1">
       <div className="flex items-center gap-1.5">
         <span
-          className="h-2 w-2 animate-bounce rounded-full bg-emerald-400"
+          className="bg-primary/70 h-1.5 w-1.5 animate-bounce rounded-full"
           style={{ animationDelay: "0ms", animationDuration: "1.2s" }}
         />
         <span
-          className="h-2 w-2 animate-bounce rounded-full bg-emerald-400"
+          className="bg-primary/70 h-1.5 w-1.5 animate-bounce rounded-full"
           style={{ animationDelay: "150ms", animationDuration: "1.2s" }}
         />
         <span
-          className="h-2 w-2 animate-bounce rounded-full bg-emerald-400"
+          className="bg-primary/70 h-1.5 w-1.5 animate-bounce rounded-full"
           style={{ animationDelay: "300ms", animationDuration: "1.2s" }}
         />
       </div>
-      <span className="text-muted-foreground/60 animate-pulse text-xs">
+      <span className="text-muted-foreground animate-pulse text-xs">
         Thinking...
       </span>
     </div>
@@ -49,15 +191,8 @@ function ThinkingIndicator() {
 }
 
 /**
- * Citation badge — a cited file from `relatedFiles`.
- *
- * Links into the code viewer when the chat belongs to a project. General
- * chats carry no projectId, so the badge stays inert text: there is no
- * viewer route it could point at.
- *
- * The RAG payload is paths only (no line numbers), so the link carries
- * `?file=` alone. The viewer already reads `&line=` for when T-070 starts
- * producing typed citations with line numbers.
+ * Citation badge — links into the code viewer when scoped to a project.
+ * General chats render inert text because no viewer route exists for them.
  */
 function CitationBadge({
   file,
@@ -70,12 +205,14 @@ function CitationBadge({
     <Badge
       variant="outline"
       className={cn(
-        "border-border/50 bg-muted/30 text-muted-foreground gap-1 font-mono text-[10px]",
-        projectId ? "cursor-pointer hover:text-foreground" : "cursor-default",
+        "border-border bg-muted/40 text-muted-foreground gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-normal transition-colors",
+        projectId
+          ? "hover:border-primary/40 hover:bg-primary/5 hover:text-foreground cursor-pointer"
+          : "cursor-default",
       )}
     >
-      <FileText className="h-2.5 w-2.5" />
-      {file.split("/").pop()}
+      <FileText className="h-3 w-3 shrink-0" />
+      <span className="max-w-[180px] truncate">{file.split("/").pop()}</span>
     </Badge>
   );
 
@@ -108,22 +245,34 @@ export function ChatMessage({
   projectId,
 }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
+  const [showAllCitations, setShowAllCitations] = useState(false);
   const isUser = role === "user";
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
   };
+
+  if (!isUser && !isStreaming && !content) {
+    return null;
+  }
 
   if (!isUser && isStreaming && !content) {
     return (
       <div className="group flex gap-3 px-4 py-5">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-500">
+        <div className="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
           <Bot className="h-4 w-4" />
         </div>
-        <div className="flex max-w-[85%] flex-col items-start gap-2">
-          <div className="bg-muted/40 border-border/30 rounded-2xl rounded-tl-md border px-4 py-3">
+        <div className="flex max-w-[88%] flex-col items-start gap-2 sm:max-w-[85%]">
+          <span className="text-muted-foreground text-xs font-medium">
+            GitVision AI
+          </span>
+          <div className="border-border bg-card rounded-2xl rounded-tl-sm border px-4 py-3 shadow-xs">
             <ThinkingIndicator />
           </div>
         </div>
@@ -131,206 +280,119 @@ export function ChatMessage({
     );
   }
 
+  const dedupedFiles = relatedFiles ? [...new Set(relatedFiles)] : [];
+  const visibleFiles = showAllCitations
+    ? dedupedFiles
+    : dedupedFiles.slice(0, INITIAL_VISIBLE_CITATIONS);
+  const hiddenCount = dedupedFiles.length - visibleFiles.length;
+
   return (
     <div
-      className={cn("group flex gap-3 px-4 py-5", isUser && "flex-row-reverse")}
+      className={cn(
+        "group flex gap-3 px-4 py-4 sm:py-5",
+        isUser && "flex-row-reverse",
+      )}
     >
       {/* Avatar */}
       <div
         className={cn(
-          "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
+          "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border",
           isUser
-            ? "bg-primary/10 text-primary"
-            : "bg-emerald-500/10 text-emerald-500",
+            ? "border-border bg-muted text-foreground"
+            : "border-primary/20 bg-primary/10 text-primary",
         )}
       >
         {isUser ? <User className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
       </div>
 
-      {/* Message content */}
+      {/* Content */}
       <div
         className={cn(
-          "flex max-w-[85%] flex-col gap-2",
-          isUser ? "items-end" : "items-start",
+          "flex min-w-0 max-w-[88%] flex-col gap-1.5 sm:max-w-[85%]",
+          isUser ? "items-end" : "items-start flex-1",
         )}
       >
         <div
           className={cn(
-            "relative rounded-2xl px-4 py-3",
+            "flex items-center gap-2 px-1",
+            isUser && "flex-row-reverse",
+          )}
+        >
+          <span className="text-muted-foreground text-xs font-medium">
+            {isUser ? "You" : "GitVision AI"}
+          </span>
+          {content && (
+            <button
+              type="button"
+              onClick={handleCopy}
+              aria-label={
+                copied ? "Message copied to clipboard" : "Copy message content"
+              }
+              className="text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+            >
+              {copied ? (
+                <>
+                  <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    Copied
+                  </span>
+                </>
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+            </button>
+          )}
+        </div>
+
+        <div
+          className={cn(
+            "relative min-w-0 rounded-2xl px-4 py-3 text-sm",
             isUser
-              ? "bg-primary text-primary-foreground rounded-tr-md"
-              : "bg-muted/40 border-border/30 rounded-tl-md border",
+              ? "bg-primary text-primary-foreground rounded-tr-sm shadow-xs"
+              : "border-border bg-card text-card-foreground w-full rounded-tl-sm border shadow-xs",
           )}
         >
           {isUser ? (
-            <p className="text-sm whitespace-pre-wrap">{content}</p>
+            <p className="leading-relaxed break-words whitespace-pre-wrap">
+              {content}
+            </p>
           ) : (
-            <div className="chat-markdown prose prose-sm dark:prose-invert max-w-none">
-              <ReactMarkdown
-                components={{
-                  code({ className, children, ...props }) {
-                    const match = /language-(\w+)/.exec(className || "");
-                    const isInline = !match && !className;
-
-                    if (isInline) {
-                      return (
-                        <code
-                          className="rounded-md border border-white/6 bg-white/6 px-1.5 py-0.5 font-mono text-[13px] text-emerald-300/90"
-                          {...props}
-                        >
-                          {children}
-                        </code>
-                      );
-                    }
-
-                    return (
-                      <CodeBlock language={match?.[1]} className={className}>
-                        {children}
-                      </CodeBlock>
-                    );
-                  },
-                  pre({ children }) {
-                    return <>{children}</>;
-                  },
-                  p({ children }) {
-                    return (
-                      <p className="text-foreground/90 mb-3 leading-[1.75] last:mb-0">
-                        {children}
-                      </p>
-                    );
-                  },
-                  ul({ children }) {
-                    return (
-                      <ul className="text-foreground/85 mb-3 list-disc space-y-1.5 pl-5 marker:text-emerald-500/50">
-                        {children}
-                      </ul>
-                    );
-                  },
-                  ol({ children }) {
-                    return (
-                      <ol className="text-foreground/85 mb-3 list-decimal space-y-1.5 pl-5 marker:text-emerald-500/50">
-                        {children}
-                      </ol>
-                    );
-                  },
-                  li({ children }) {
-                    return <li className="leading-[1.65]">{children}</li>;
-                  },
-                  h1({ children }) {
-                    return (
-                      <h1 className="text-foreground border-border/30 mt-5 mb-3 border-b pb-2 text-lg font-bold first:mt-0">
-                        {children}
-                      </h1>
-                    );
-                  },
-                  h2({ children }) {
-                    return (
-                      <h2 className="text-foreground mt-4 mb-2 text-base font-semibold first:mt-0">
-                        {children}
-                      </h2>
-                    );
-                  },
-                  h3({ children }) {
-                    return (
-                      <h3 className="text-foreground mt-3 mb-1.5 text-sm font-semibold first:mt-0">
-                        {children}
-                      </h3>
-                    );
-                  },
-                  blockquote({ children }) {
-                    return (
-                      <blockquote className="text-muted-foreground my-3 border-l-2 border-emerald-500/30 pl-4 italic">
-                        {children}
-                      </blockquote>
-                    );
-                  },
-                  strong({ children }) {
-                    return (
-                      <strong className="text-foreground font-semibold">
-                        {children}
-                      </strong>
-                    );
-                  },
-                  a({ children, href }) {
-                    return (
-                      <a
-                        href={href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-emerald-400 underline decoration-emerald-400/30 underline-offset-2 transition-colors hover:text-emerald-300 hover:decoration-emerald-400/60"
-                      >
-                        {children}
-                      </a>
-                    );
-                  },
-                  hr() {
-                    return <hr className="border-border/30 my-4" />;
-                  },
-                  table({ children }) {
-                    return (
-                      <div className="border-border/30 my-3 overflow-x-auto rounded-lg border">
-                        <table className="w-full text-sm">{children}</table>
-                      </div>
-                    );
-                  },
-                  th({ children }) {
-                    return (
-                      <th className="border-border/30 bg-muted/30 text-foreground border-b px-3 py-2 text-left text-xs font-semibold">
-                        {children}
-                      </th>
-                    );
-                  },
-                  td({ children }) {
-                    return (
-                      <td className="border-border/10 text-foreground/80 border-b px-3 py-2">
-                        {children}
-                      </td>
-                    );
-                  },
-                }}
-              >
+            <div className="chat-markdown max-w-none min-w-0">
+              <ReactMarkdown components={MARKDOWN_COMPONENTS}>
                 {content}
               </ReactMarkdown>
               {isStreaming && (
-                <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse rounded-full bg-emerald-400/80 align-middle" />
+                <span
+                  aria-hidden="true"
+                  className="bg-primary ml-0.5 inline-block h-4 w-0.5 animate-pulse rounded-full align-middle"
+                />
               )}
             </div>
           )}
         </div>
 
-        {/* Actions + Related Files */}
-        <div
-          className={cn(
-            "flex flex-wrap items-center gap-2 px-1",
-            isUser && "flex-row-reverse",
-          )}
-        >
-          {/* Copy button */}
-          <button
-            onClick={handleCopy}
-            aria-label={
-              copied ? "Message copied to clipboard" : "Copy message content"
-            }
-            className="text-muted-foreground hover:text-foreground cursor-pointer opacity-0 transition-opacity group-hover:opacity-100"
-          >
-            {copied ? (
-              <Check className="h-3.5 w-3.5 text-emerald-400" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" />
-            )}
-          </button>
-
-          {/* Related file badges */}
-          {relatedFiles && relatedFiles.length > 0 && (
-            <TooltipProvider>
-              <div className="flex flex-wrap gap-1">
-                {relatedFiles.map((file) => (
-                  <CitationBadge key={file} file={file} projectId={projectId} />
-                ))}
-              </div>
-            </TooltipProvider>
-          )}
-        </div>
+        {/* Sources */}
+        {dedupedFiles.length > 0 && (
+          <TooltipProvider>
+            <div className="flex flex-wrap items-center gap-1.5 px-1 pt-0.5">
+              <span className="text-muted-foreground text-[11px] font-medium">
+                Sources:
+              </span>
+              {visibleFiles.map((file) => (
+                <CitationBadge key={file} file={file} projectId={projectId} />
+              ))}
+              {hiddenCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllCitations(true)}
+                  className="text-muted-foreground hover:text-foreground inline-flex cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] transition-colors"
+                >
+                  <ChevronDown className="h-3 w-3" />+{hiddenCount} more
+                </button>
+              )}
+            </div>
+          </TooltipProvider>
+        )}
       </div>
     </div>
   );

@@ -39,7 +39,6 @@ const geistMono = Geist_Mono({
 const gvDisplay = Bricolage_Grotesque({
   variable: "--font-gv-display",
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
   display: "swap",
   // It appears once, on a heading well below the fold. Preloading it would
   // spend the connection the body face needs to paint.

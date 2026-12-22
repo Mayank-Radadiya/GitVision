@@ -147,7 +147,9 @@ describe("getAllProjectFilesForContext", () => {
 
     expect(captured).toHaveLength(1);
     expect(captured[0].query).toMatch(/order by length\("project_files"\."code"\)/i);
-    expect(captured[0].params.at(-1)).toBe(500);
+    // Reads maxContextFiles + 1 (501) strictly as a lookahead so the caller
+    // knows when the 500-file cap truncated the repo and can fall back to RAG.
+    expect(captured[0].params.at(-1)).toBe(501);
   });
 
   it("truncates a single oversized file instead of handing back its whole body", async () => {

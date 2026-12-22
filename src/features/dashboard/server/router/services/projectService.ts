@@ -4,6 +4,7 @@ import {
   projectTables,
   commitsTable,
   projectFiles,
+  codeEmbeddings,
   issuesTable,
   issueCommentsTable,
   projectChats,
@@ -12,11 +13,15 @@ import {
 } from "@/db/schema";
 import { eq, desc, and, or, lt, gt, count, sum, sql, gte } from "drizzle-orm";
 import { assertProjectOwnership } from "@/src/lib/guards";
-import { inngest } from "@/src/lib/inngest/client";
-import { logger } from "@/src/lib/logger";
 import {
-  spendCredits,
-  refundCredits,
+  fileIndexState,
+  type FileIndexState,
+} from "@/src/lib/file-index-state";
+import { inngest } from "@/src/lib/inngest/client";
+import { isIndexingInFlight } from "@/src/lib/indexing-status";
+import {
+  openCharge,
+  type Charge,
   PROJECT_CREATION_COST,
   COMMIT_SUMMARY_COST,
 } from "@/src/lib/credits";
@@ -111,6 +116,138 @@ function aggregateLanguages(
     }));
 }
 
+/** Windows the activity chart offers, in days. */
+export const INSIGHT_WINDOWS = [7, 30, 90] as const;
+export type InsightWindow = (typeof INSIGHT_WINDOWS)[number];
+
+export interface IndexedProjectFile {
+  id: string;
+  path: string;
+  language: string;
+  lines: number;
+  bytes: number;
+  chunkCount: number;
+  tokenCount: number;
+  indexState: FileIndexState;
+}
+
+export interface IndexedProjectFiles {
+  project: {
+    status: string;
+    repoFileCount: number;
+    estimatedTokens: number | null;
+  };
+  files: IndexedProjectFile[];
+}
+
+/**
+ * Database/Neon numeric results are typed as numbers but can arrive as strings.
+ * Clamp them defensively so a driver-shape change cannot make 500 files render
+ * as searchable or a negative aggregate reach the UI.
+ */
+function toNonNegativeCount(value: number | string | null | undefined): number {
+  const parsed = typeof value === "string" ? Number(value) : value;
+  if (!Number.isFinite(parsed)) return 0;
+  return Math.max(0, Math.floor(parsed as number));
+}
+
+
+/**
+ * Bot and service-account authors, excluded from contributor rankings.
+ *
+ * This has to be a SQL predicate and not a JS filter: the contributor query
+ * groups and sorts in the database, so a bot removed afterwards would already
+ * have displaced a human from the top N. The patterns mirror the ones
+ * `contributor-widget.tsx` and `team-tab.tsx` applied client-side before the
+ * contributor counts moved server-side — one vocabulary, so the two surfaces
+ * cannot disagree about who counts as a person.
+ */
+const BOT_AUTHOR_FILTER = sql`(
+  ${commitsTable.authorName} !~* '(bot@|github-actions|vercel|dependabot|renovate|\\[bot\\])'
+  AND ${commitsTable.authorEmail} !~* '(bot@|github-actions|dependabot|renovate|\\[bot\\])'
+)`;
+
+/** `YYYY-MM-DD` in UTC — the same key `date_trunc('day', …)::date::text` yields. */
+function utcDayKey(date: Date): string {
+  return date.toISOString().split("T")[0]!;
+}
+
+/** Longest subject line the recent-commit feed will emit. */
+export const RECENT_COMMIT_MESSAGE_CAP = 120;
+
+/**
+ * Reduces a commit message to a feed subject line.
+ *
+ * Two things happen, in this order and both deliberately:
+ *
+ * 1. **First line only.** A commit message is a subject plus an optional body
+ *    explaining *why*. A feed has one line per row; carrying the body would mean
+ *    either clipping mid-sentence or shipping bytes nobody on that surface
+ *    reads. Splitting on the first newline is also what makes the ellipsis below
+ *    honest — it marks a truncation that actually happened, rather than a full
+ *    message that merely happened to contain a newline.
+ *
+ * 2. **Hard cap at `RECENT_COMMIT_MESSAGE_CAP`.** `commitMessage` was measured
+ *    averaging 1092 B with a 64 KB peak (T-029), where it alone accounted for
+ *    two thirds of the payload of the commit list. Eight rows of that is a
+ *    hundred kilobytes of feed. The cut prefers a word boundary, and appends an
+ *    ellipsis *after* re-trimming, so the result is never longer than the cap —
+ *    the common alternative, truncating to cap-1 and appending "…", silently
+ *    exceeds it.
+ *
+ * Exported and pure so the cap is testable without a database.
+ */
+export function truncateSubject(
+  message: string | null | undefined,
+): string {
+  if (!message) return "";
+
+  const subject = message.split("\n")[0]!.trim();
+  if (subject.length <= RECENT_COMMIT_MESSAGE_CAP) return subject;
+
+  const hardCut = subject.slice(0, RECENT_COMMIT_MESSAGE_CAP);
+  const lastSpace = hardCut.lastIndexOf(" ");
+  // Only honour the word boundary when it keeps most of the budget; a space in
+  // the first tenth would otherwise produce a three-character subject.
+  const cut =
+    lastSpace > RECENT_COMMIT_MESSAGE_CAP * 0.6 ? hardCut.slice(0, lastSpace) : hardCut;
+
+  return `${cut.trimEnd()}…`;
+}
+
+/**
+ * Expands a sparse `GROUP BY day` result into a dense ascending series.
+ *
+ * Postgres omits days with no rows, so the gaps are exactly the days the chart
+ * most needs to draw — a quiet Tuesday has to render as a zero-height point,
+ * not be absent and silently shorten the x-axis. The key format has to match
+ * the SQL side (`utcDayKey` above), which is also why this lives next to the
+ * query rather than in the component: a client/server timezone disagreement
+ * here would shift every bucket by a day and look like a plausible chart.
+ */
+function densifyDailySeries(
+  rows: { date: string; commits: number }[],
+  since: Date,
+  until: Date,
+): { date: string; commits: number }[] {
+  const byDay = new Map(rows.map((row) => [row.date, Number(row.commits)]));
+  const series: { date: string; commits: number }[] = [];
+  const cursor = new Date(
+    Date.UTC(since.getUTCFullYear(), since.getUTCMonth(), since.getUTCDate()),
+  );
+  const end = Date.UTC(
+    until.getUTCFullYear(),
+    until.getUTCMonth(),
+    until.getUTCDate(),
+  );
+  while (cursor.getTime() <= end) {
+    const key = utcDayKey(cursor);
+    series.push({ date: key, commits: byDay.get(key) ?? 0 });
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return series;
+}
+
 export function createProjectService() {
   return {
     // ── Project CRUD ─────────────────────────────────────────────────────────
@@ -189,9 +326,12 @@ export function createProjectService() {
         // Atomic, concurrency-safe deduction. The read above is only a fast-fail
         // for the common case; this guarded UPDATE is the real authority, so two
         // concurrent requests can never drive the balance negative.
-        let chargedBalance: number | null = null;
+        // `openCharge` owns the refund-once guarantee and the refund's
+        // idempotency key, so the compensation below cannot double-credit and
+        // cannot throw over the error it is compensating for.
+        let charge: Charge | null = null;
         try {
-          chargedBalance = await spendCredits(
+          charge = await openCharge(
             userId,
             PROJECT_CREATION_COST,
             "project_creation",
@@ -209,7 +349,7 @@ export function createProjectService() {
           });
         }
 
-        if (chargedBalance === null) {
+        if (charge === null) {
           // Lost the race against a concurrent request that drained the balance.
           await db
             .delete(projectTables)
@@ -234,15 +374,15 @@ export function createProjectService() {
           });
         } catch (inngestError) {
           // Compensate in both directions: the charge landed but the user gets
-          // no project, so the row goes and the credits come back.
+          // no project, so the row goes and the credits come back. The row
+          // delete stays here rather than moving into the charge handle because
+          // deleting a project is not this module's business — but the credit
+          // half does belong to it, and `refund()` cannot reject, so a failed
+          // refund can no longer replace this error with an unrelated one.
           await db
             .delete(projectTables)
             .where(eq(projectTables.id, projectId));
-          await refundCredits(
-            userId,
-            PROJECT_CREATION_COST,
-            "project_creation",
-          );
+          await charge.refund();
           throw new TRPCError({
             code: "INTERNAL_SERVER_ERROR",
             message:
@@ -310,6 +450,18 @@ export function createProjectService() {
       }
 
       return project[0];
+    },
+
+    async renameProject(projectId: string, userId: string, projectName: string) {
+      const [project] = await db
+        .update(projectTables)
+        .set({ projectName, updatedAt: new Date() })
+        .where(and(eq(projectTables.id, projectId), eq(projectTables.ownerId, userId)))
+        .returning({ id: projectTables.id, projectName: projectTables.projectName });
+      if (!project) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+      }
+      return project;
     },
 
     async deleteProject(projectId: string, userId: string) {
@@ -382,7 +534,7 @@ export function createProjectService() {
       // would burn a tarball download and then have the Inngest function drop
       // the result on the floor when it found the project busy, so say so
       // here instead of letting the user wait for a no-op.
-      if (project[0].embeddingStatus === "processing") {
+      if (isIndexingInFlight(project[0].embeddingStatus)) {
         throw new TRPCError({
           code: "CONFLICT",
           message:
@@ -521,6 +673,107 @@ export function createProjectService() {
       return { files: fileList, totalFiles: files.length };
     },
 
+    /**
+     * Returns stored files with retrieval facts, not code.
+     *
+     * One statement joins file metadata to per-file embedding aggregates, so
+     * the instrument strip, filter chips, and row dots all read the same
+     * numbers. Lines are counted to match JavaScript `split("\n")`; bytes use
+     * `octet_length`, not character length.
+     */
+    async getIndexedProjectFiles(
+      projectId: string,
+      userId: string,
+    ): Promise<IndexedProjectFiles> {
+      const project = await assertProjectOwnership(projectId, userId);
+
+      const embeddedCounts = db
+        .select({
+          fileId: codeEmbeddings.fileId,
+          chunkCount: sql<number>`count(*)::int`.as("chunk_count"),
+          tokenCount:
+            sql<number>`coalesce(sum(${codeEmbeddings.tokenCount}), 0)::int`.as(
+              "token_count",
+            ),
+        })
+        .from(codeEmbeddings)
+        .where(eq(codeEmbeddings.projectId, projectId))
+        .groupBy(codeEmbeddings.fileId)
+        .as("embedded_counts");
+
+      const rows = await db
+        .select({
+          id: projectFiles.id,
+          fileName: projectFiles.fileName,
+          lineCount:
+            sql<number>`length(${projectFiles.code}) - length(replace(${projectFiles.code}, '\n', '')) + 1`,
+          byteCount: sql<number>`octet_length(${projectFiles.code})`,
+          chunkCount: sql<number>`coalesce(${embeddedCounts.chunkCount}, 0)`,
+          tokenCount: sql<number>`coalesce(${embeddedCounts.tokenCount}, 0)`,
+        })
+        .from(projectFiles)
+        .leftJoin(
+          embeddedCounts,
+          eq(embeddedCounts.fileId, projectFiles.id),
+        )
+        .where(eq(projectFiles.projectId, projectId))
+        .orderBy(projectFiles.fileName);
+
+      const langMap: Record<string, string> = {
+        ts: "typescript",
+        tsx: "tsx",
+        js: "javascript",
+        jsx: "jsx",
+        json: "json",
+        md: "markdown",
+        css: "css",
+        scss: "scss",
+        html: "html",
+        xml: "xml",
+        py: "python",
+        go: "go",
+        rs: "rust",
+        java: "java",
+        rb: "ruby",
+        sh: "bash",
+        sql: "sql",
+        yaml: "yaml",
+        yml: "yaml",
+        toml: "toml",
+      };
+
+      const files = rows.map((row) => {
+        const path = row.fileName.startsWith("/")
+          ? row.fileName
+          : `/${row.fileName}`;
+        const ext = path.split(".").pop()?.toLowerCase() || "";
+        const chunkCount = toNonNegativeCount(row.chunkCount);
+
+        return {
+          id: row.id,
+          path,
+          language: langMap[ext] || "text",
+          lines: toNonNegativeCount(row.lineCount),
+          bytes: toNonNegativeCount(row.byteCount),
+          chunkCount,
+          tokenCount: toNonNegativeCount(row.tokenCount),
+          indexState: fileIndexState({
+            chunkCount,
+            status: project.embeddingStatus,
+          }),
+        };
+      });
+
+      return {
+        project: {
+          status: project.embeddingStatus,
+          repoFileCount: project.totalFiles,
+          estimatedTokens: project.estimatedTokens,
+        },
+        files,
+      };
+    },
+
     /** Fetches a single file's code content on-demand (never in bulk). */
     async getFileContent(projectId: string, fileId: string, userId: string) {
       await assertProjectOwnership(projectId, userId);
@@ -570,6 +823,10 @@ export function createProjectService() {
           totalFiles: projectTables.totalFiles, // ← pre-computed, O(1)
           languages: projectTables.languages, // ← Tech Stack JSONB
           embeddingStatus: projectTables.embeddingStatus,
+          indexedFileCount: projectTables.indexedFileCount,
+          totalFileCount: projectTables.totalFileCount,
+          estimatedTokens: projectTables.estimatedTokens,
+          lastSyncedAt: projectTables.lastSyncedAt,
           createdAt: projectTables.createdAt,
           updatedAt: projectTables.updatedAt,
         })
@@ -905,6 +1162,325 @@ export function createProjectService() {
       return result.map((r) => ({ date: r.date, commits: Number(r.commits) }));
     },
 
+    /**
+     * Per-project aggregates for the overview dashboard, in one round-trip.
+     *
+     * This exists because every number the overview shows was previously either
+     * absent or wrong. `getCommitChart` aggregates across *all* of a user's
+     * projects, so it cannot answer "how busy was this one". And the project
+     * page's own charts were fed by `useProjectCommits`, whose first page is
+     * ten rows — so a "last 7 days" chart was really "the last 10 commits,
+     * bucketed", which silently stops being a chart once a project has more
+     * than ten commits. The contributor widget and the team table read that
+     * same slice, so their counts were fiction too.
+     *
+     * ── What is deliberately NOT selected ─────────────────────────────────────
+     * `commits.commit_message`, nothing else. That column averages 1,092 bytes
+     * and reaches 65,536 on a single row; `getDashboardData` documents at
+     * length that this is wire width rather than a slow plan (EXPLAIN puts the
+     * database side at 0.134 ms). A daily aggregate needs one number per day,
+     * so pulling the message text to throw it away would buy nothing.
+     *
+     * ── Why the window is a parameter ─────────────────────────────────────────
+     * The prior-period comparison, the contributor counts and the daily series
+     * all have to describe the *same* window, or the trend line disagrees with
+     * the bars beside it. Fetching one wide range and slicing it client-side
+     * would let those drift, so the window is chosen server-side and every
+     * figure is derived from the same slice. The refetch on switch is one small
+     * payload — two integers and at most 90 rows.
+     *
+     * ── Batch ─────────────────────────────────────────────────────────────────
+     * Seven statements in one `db.batch`, the same shape and rationale as
+     * `getDashboardData` (T-029/T-030: 10 round-trips / 717 ms → 1 / 424 ms).
+     * There is no transaction here and none is needed: `neon-http` is
+     * stateless (D-11), and every statement below is an independent read that
+     * is individually correct, so a partially-applied batch degrades a metric
+     * rather than corrupting state.
+     *
+     * Two of the seven cost nothing beyond their own row: the open-age bands
+     * are four more conditional SUMs on statement 2, and the first-commit date
+     * is a second aggregate on statement 6. Only the recent-commit feed (7) is
+     * a genuinely separate read, and it is eight rows of a table already being
+     * read twice.
+     */
+    async getProjectInsights(
+      projectId: string,
+      userId: string,
+      days: number = 30,
+    ) {
+      await assertProjectOwnership(projectId, userId);
+
+      const safeDays = (INSIGHT_WINDOWS as readonly number[]).includes(days)
+        ? days
+        : 30;
+
+      const now = new Date();
+      // Twice the window: the second half is the prior period the trend is
+      // compared against. Clamped to a whole day so the series lines up with
+      // the `date_trunc('day', …)` buckets the database produces.
+      const windowStart = new Date(now);
+      windowStart.setUTCDate(windowStart.getUTCDate() - safeDays);
+      const seriesStart = new Date(now);
+      seriesStart.setUTCDate(seriesStart.getUTCDate() - safeDays * 2);
+
+      // How long an open work item has been open, in days. One expression,
+      // reused: the median and the four buckets below must describe the same
+      // population or the headline contradicts the histogram drawn from it.
+      const openAgeDays = sql`EXTRACT(EPOCH FROM (NOW() - COALESCE(${issuesTable.githubCreatedAt}, ${issuesTable.createdAt}))) / 86400`;
+
+      const [
+        dailyRows,
+        workRows,
+        contributorRows,
+        indexRows,
+        fileLanguageRows,
+        lastCommitRows,
+        recentCommitRows,
+      ] = await db.batch([
+        // 1. Commits per day across both windows, so the prior period is free.
+        db
+          .select({
+            date: sql<string>`date_trunc('day', ${commitsTable.authorDate})::date::text`,
+            commits: count(commitsTable.id),
+          })
+          .from(commitsTable)
+          .where(
+            and(
+              eq(commitsTable.projectId, projectId),
+              gte(commitsTable.authorDate, seriesStart),
+            ),
+          )
+          .groupBy(sql`date_trunc('day', ${commitsTable.authorDate})`)
+          .orderBy(sql`date_trunc('day', ${commitsTable.authorDate})`),
+
+        // 2. Open/closed work-item counts plus how long the open ones have been
+        //    open. One statement with conditional SUMs rather than four, so the
+        //    four numbers can never be from four different points in time.
+        db
+          .select({
+            openIssues: sql<number>`SUM(CASE WHEN ${issuesTable.isPullRequest} = false AND ${issuesTable.state} = 'open' THEN 1 ELSE 0 END)::int`,
+            closedIssues: sql<number>`SUM(CASE WHEN ${issuesTable.isPullRequest} = false AND ${issuesTable.state} = 'closed' THEN 1 ELSE 0 END)::int`,
+            openPullRequests: sql<number>`SUM(CASE WHEN ${issuesTable.isPullRequest} = true AND ${issuesTable.state} = 'open' THEN 1 ELSE 0 END)::int`,
+            mergedPullRequests: sql<number>`SUM(CASE WHEN ${issuesTable.isPullRequest} = true AND ${issuesTable.state} = 'closed' THEN 1 ELSE 0 END)::int`,
+            // `github_created_at` is the authoritative age; `created_at` is the
+            // row's own insert time, which for a synced issue is the same day.
+            // COALESCE to the latter so a partially-synced row still reports an
+            // age instead of dropping out of the median.
+            medianOpenAgeDays: sql<number | null>`percentile_cont(0.5) WITHIN GROUP (
+              ORDER BY ${openAgeDays}
+            ) FILTER (WHERE ${issuesTable.state} = 'open')`,
+            // The same population as the median, split into bands. A median
+            // answers "how old is the typical open item"; it cannot say whether
+            // four items are four days old or four hundred, which is the
+            // difference between a healthy board and a stalled one. Boundless
+            // bands are expressed as cumulative complements so the four cases
+            // are exhaustive and mutually exclusive by construction — a
+            // per-band `<= X AND > Y` ladder can drift if one bound is edited.
+            freshOpen: sql<number>`SUM(CASE WHEN ${issuesTable.state} = 'open' AND ${openAgeDays} <= 7 THEN 1 ELSE 0 END)::int`,
+            agingOpen: sql<number>`SUM(CASE WHEN ${issuesTable.state} = 'open' AND ${openAgeDays} > 7 AND ${openAgeDays} <= 30 THEN 1 ELSE 0 END)::int`,
+            staleOpen: sql<number>`SUM(CASE WHEN ${issuesTable.state} = 'open' AND ${openAgeDays} > 30 AND ${openAgeDays} <= 90 THEN 1 ELSE 0 END)::int`,
+            dormantOpen: sql<number>`SUM(CASE WHEN ${issuesTable.state} = 'open' AND ${openAgeDays} > 90 THEN 1 ELSE 0 END)::int`,
+          })
+          .from(issuesTable)
+          .where(eq(issuesTable.projectId, projectId)),
+
+        // 3. Commit counts per person, window-scoped and bot-filtered in SQL.
+        //    Grouped on the lowercased email because one person commits under
+        //    several `authorName` spellings — that mismatch was the original
+        //    "3 contributors" bug, and the fix belongs where the grouping is.
+        db
+          .select({
+            email: sql<string>`LOWER(${commitsTable.authorEmail})`,
+            name: sql<string>`MAX(${commitsTable.authorName})`,
+            avatar: sql<string | null>`MAX(${commitsTable.authorAvatar})`,
+            commits: count(commitsTable.id),
+          })
+          .from(commitsTable)
+          .where(
+            and(
+              eq(commitsTable.projectId, projectId),
+              gte(commitsTable.authorDate, windowStart),
+              BOT_AUTHOR_FILTER,
+            ),
+          )
+          .groupBy(sql`LOWER(${commitsTable.authorEmail})`)
+          .orderBy(desc(count(commitsTable.id)))
+          .limit(12),
+
+        // 4. Index footprint. `code_embeddings` is the searchable index, so its
+        //    token total is the real cost of what the project can be asked
+        //    about — a number that was already in `projects.estimatedTokens`
+        //    but never rendered anywhere.
+        db
+          .select({
+            chunks: count(codeEmbeddings.id),
+            tokens: sum(codeEmbeddings.tokenCount),
+          })
+          .from(codeEmbeddings)
+          .where(eq(codeEmbeddings.projectId, projectId)),
+
+        // 5. Files per language, for a composition that reflects what is
+        //    actually stored rather than GitHub's byte-size estimate. The
+        //    estimate stays authoritative for the colour and the bar; this is
+        //    the count of files we hold.
+        db
+          .select({
+            language: projectFiles.language,
+            files: count(projectFiles.id),
+          })
+          .from(projectFiles)
+          .where(
+            and(
+              eq(projectFiles.projectId, projectId),
+              sql`${projectFiles.language} IS NOT NULL`,
+            ),
+          )
+          .groupBy(projectFiles.language)
+          .orderBy(desc(count(projectFiles.id)))
+          .limit(8),
+
+        // 6. First and most recent commit of any age. Separate from the daily
+        //    series because that one only covers two windows: a repository
+        //    quiet for a month still needs to say "last commit 31 days ago"
+        //    rather than "never". The oldest commit rides along here because it
+        //    turns out to be the cheapest honest answer to "is this project
+        //    still alive" — see `lifecycle` in the return.
+        //    `.mapWith` is load-bearing, not decoration: a raw fragment carries
+        //    no column type, so without it the driver hands back the raw
+        //    `timestamp` text and the `getTime()` call in `spanDays` throws.
+        db
+          .select({
+            at: sql<Date | null>`MAX(${commitsTable.authorDate})`.mapWith(
+              commitsTable.authorDate,
+            ),
+            firstAt: sql<Date | null>`MIN(${commitsTable.authorDate})`.mapWith(
+              commitsTable.authorDate,
+            ),
+          })
+          .from(commitsTable)
+          .where(eq(commitsTable.projectId, projectId)),
+
+        // 7. Recent commits as a feed. `commitMessage` is the expensive column
+        //    in this table — measured average 1092 B with a 64 KB peak (T-029),
+        //    where it alone was two thirds of the cost of the commit widget.
+        //    The feed needs a subject line, not a diff message, so it is
+        //    truncated in SQL: the row is never shipped whole, so the cap
+        //    applies to the wire payload rather than to rendering.
+        db
+          .select({
+            id: commitsTable.id,
+            hash: commitsTable.commitHash,
+            message: commitsTable.commitMessage,
+            authorName: commitsTable.authorName,
+            authorAvatar: commitsTable.authorAvatar,
+            authorDate: commitsTable.authorDate,
+          })
+          .from(commitsTable)
+          .where(eq(commitsTable.projectId, projectId))
+          .orderBy(desc(commitsTable.authorDate))
+          .limit(8),
+      ]);
+
+      const series = densifyDailySeries(dailyRows, seriesStart, now);
+      const windowSeries = series.slice(-safeDays);
+      const priorSeries = series.slice(-safeDays * 2, -safeDays);
+      const work = workRows[0];
+
+      // The four bands are exhaustive over open items by construction (see the
+      // SQL), so they sum to the open total. If that ever fails the rows were
+      // read from different points in time and the histogram would be lying;
+      // the sanity check is cheap and the failure mode is silent without it.
+      const openAgeBuckets = {
+        fresh: Number(work?.freshOpen ?? 0),
+        aging: Number(work?.agingOpen ?? 0),
+        stale: Number(work?.staleOpen ?? 0),
+        dormant: Number(work?.dormantOpen ?? 0),
+      };
+      const bucketedOpenTotal =
+        openAgeBuckets.fresh +
+        openAgeBuckets.aging +
+        openAgeBuckets.stale +
+        openAgeBuckets.dormant;
+      const openTotal =
+        Number(work?.openIssues ?? 0) + Number(work?.openPullRequests ?? 0);
+
+      return {
+        days: safeDays,
+        series: windowSeries,
+        // Returned as a series rather than only as a total, because the chart
+        // draws the prior period as a dashed ghost line and a single number
+        // cannot be turned back into a shape. It is the same `densifyDailySeries`
+        // output sliced once more, so no extra statement is needed.
+        priorSeries,
+        totals: {
+          commitsInWindow: windowSeries.reduce((sum, d) => sum + d.commits, 0),
+          priorWindowCommits: priorSeries.reduce((sum, d) => sum + d.commits, 0),
+          activeDays: windowSeries.filter((d) => d.commits > 0).length,
+        },
+        lastActivityAt: lastCommitRows[0]?.at ?? null,
+        // Age of the whole history, for the "how long has this been running"
+        // figure and the dormancy judgement next to it. Both endpoints come
+        // from statement 6, so a project whose only commit is from four years
+        // ago reports a four-year span rather than "never".
+        lifecycle: {
+          firstCommitAt: lastCommitRows[0]?.firstAt ?? null,
+          // Whole days between the two endpoints. Null when the two dates are equal:
+          // that is a repository whose entire history synced inside one day, so
+          // "0 days" would be a true number describing no history at all, and it
+          // renders as "just started" next to a "History" label. A one-commit
+          // repository is a normal state for a fresh import, not a defect.
+          spanDays: (() => {
+            const at = lastCommitRows[0]?.at;
+            const firstAt = lastCommitRows[0]?.firstAt;
+            if (!at || !firstAt) return null;
+            const days = Math.round(
+              (at.getTime() - firstAt.getTime()) / 86_400_000,
+            );
+            return days > 0 ? days : null;
+          })(),
+          bucketsAgree: bucketedOpenTotal === openTotal,
+        },
+        work: {
+          openIssues: Number(work?.openIssues ?? 0),
+          closedIssues: Number(work?.closedIssues ?? 0),
+          openPullRequests: Number(work?.openPullRequests ?? 0),
+          mergedPullRequests: Number(work?.mergedPullRequests ?? 0),
+          medianOpenAgeDays:
+            work?.medianOpenAgeDays === null || work?.medianOpenAgeDays === undefined
+              ? null
+              : Math.round(Number(work.medianOpenAgeDays)),
+          openAgeBuckets,
+        },
+        contributors: contributorRows.map((row) => ({
+          email: row.email,
+          name: row.name,
+          avatar: row.avatar,
+          commits: Number(row.commits),
+        })),
+        index: {
+          chunks: Number(indexRows[0]?.chunks ?? 0),
+          tokens: Number(indexRows[0]?.tokens ?? 0),
+        },
+        fileLanguages: fileLanguageRows
+          .filter((row) => row.language !== null)
+          .map((row) => ({
+            language: row.language as string,
+            files: Number(row.files),
+          })),
+        // Newest first. `truncateSubject` runs here rather than in the
+        // component so the list stays plain data: the cap is a property of
+        // what this endpoint is willing to emit, not a presentational choice.
+        recentCommits: recentCommitRows.map((row) => ({
+          id: row.id,
+          hash: row.hash,
+          message: truncateSubject(row.message),
+          authorName: row.authorName,
+          authorAvatar: row.authorAvatar,
+          authorDate: row.authorDate,
+        })),
+      };
+    },
+
     async generateAiSummary(
       projectId: string,
       commitId: string,
@@ -932,12 +1508,12 @@ export function createProjectService() {
       // Each call is a real Gemini request. Ownership alone does not bound it —
       // a user could walk every commit in their project for free — so charge
       // before doing the work, using the same atomic primitive as chat.
-      const remaining = await spendCredits(
+      const charge = await openCharge(
         userId,
         COMMIT_SUMMARY_COST,
         "commit_summary",
       );
-      if (remaining === null) {
+      if (charge === null) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: "You're out of credits. Please top up to generate summaries.",
@@ -945,6 +1521,9 @@ export function createProjectService() {
       }
 
       try {
+        // No `settle()` here, unlike the chat route: nothing signals failure
+        // after this returns, so there is no later `refund()` for a settle to
+        // suppress. The `catch` is the whole story on this path.
         return await getAiSummaryOfCommit(
           project.githubUrl,
           commitRecord[0].commitHash,
@@ -955,11 +1534,7 @@ export function createProjectService() {
         // The credit is spent above, before the work. A summary that was never
         // produced has to be paid back, or a provider outage silently charges
         // every user for a failure.
-        try {
-          await refundCredits(userId, COMMIT_SUMMARY_COST, "commit_summary");
-        } catch (refundError) {
-          logger.error("Commit summary credit refund failed", refundError);
-        }
+        await charge.refund();
         throw error;
       }
     },

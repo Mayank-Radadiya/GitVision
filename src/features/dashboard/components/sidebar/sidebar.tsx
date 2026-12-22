@@ -4,63 +4,27 @@
  * =============================================================================
  *
  * Main sidebar component for the GitVision dashboard.
- * This is the primary export that composes all sub-components.
- *
- * ARCHITECTURE OVERVIEW:
- * ----------------------
- * This sidebar follows a modular architecture for scalability:
- *
- * sidebar.tsx (this file)     - Main component, composes sub-components
- * sidebar.constants.ts        - Static configuration (nav items, dimensions)
- * sidebar.hooks.ts            - Business logic and state management
- * components/                 - UI sub-components
- *   ├── SidebarLogo.tsx       - Brand logo with collapse toggle
- *   ├── SidebarNavItem.tsx    - Individual navigation link
- *   ├── SidebarNavSection.tsx - Grouped navigation section
- *   ├── SidebarUserProfile.tsx - User avatar and details
- *   ├── SidebarFooter.tsx     - Version, theme toggle, expand button
- *   ├── SidebarSignOut.tsx    - Clerk sign out button
- *   └── SidebarMobile.tsx     - Mobile-specific components
- *
- * USAGE:
- * ------
- * The sidebar state (collapsed/expanded) is managed by the parent layout.
- * This allows the main content area to sync with sidebar width.
- *
- * ```tsx
- * // In layout.tsx
- * const [isCollapsed, setIsCollapsed] = useState(false);
- *
- * <Sidebar
- *   isCollapsed={isCollapsed}
- *   onToggle={() => setIsCollapsed(!isCollapsed)}
- * />
- * ```
- *
- * KEYBOARD SHORTCUTS:
- * -------------------
- * - Cmd/Ctrl + B: Toggle sidebar collapse (handled in layout)
  *
  * @module Sidebar
  */
 
 "use client";
 
-import { motion } from "framer-motion";
+import * as TooltipPrimitive from "@radix-ui/react-tooltip";
+import { LayoutGroup, motion } from "framer-motion";
 import { useUser } from "@clerk/nextjs";
+import { cn } from "@/shared/lib/utils";
 
-// Local imports - constants and hooks
 import {
   SidebarProps,
   PRIMARY_NAVIGATION,
   SECONDARY_NAVIGATION,
   SIDEBAR_WIDTH_COLLAPSED,
   SIDEBAR_WIDTH_EXPANDED,
-  SIDEBAR_SPRING_CONFIG,
+  SIDEBAR_TRANSITION,
 } from "./sidebar.constants";
 import { useMobileSidebar } from "./sidebar.hooks";
 
-// Local imports - UI components
 import {
   SidebarLogo,
   SidebarNavSection,
@@ -74,49 +38,59 @@ import {
 // SIDEBAR CONTENT COMPONENT
 // =============================================================================
 
-/**
- * Inner content of the sidebar (used in both desktop and mobile views)
- * Extracted to avoid duplication
- */
 interface SidebarContentProps {
   isCollapsed: boolean;
   onToggle: () => void;
+  instanceId: string;
 }
 
-function SidebarContent({ isCollapsed, onToggle }: SidebarContentProps) {
+function SidebarContent({
+  isCollapsed,
+  onToggle,
+  instanceId,
+}: SidebarContentProps) {
   const { user } = useUser();
 
   return (
-    <div className="flex h-full flex-col">
-      {/* Header: Logo & Collapse Toggle */}
-      <SidebarLogo isCollapsed={isCollapsed} onToggle={onToggle} />
+    <TooltipPrimitive.Provider delayDuration={150} skipDelayDuration={250}>
+      <LayoutGroup id={`sidebar-nav-${instanceId}`}>
+        <div className="flex h-full flex-col">
+          {/* Header: Brand & Collapse/Expand Control */}
+          <SidebarLogo isCollapsed={isCollapsed} onToggle={onToggle} />
 
-      {/* Navigation Sections */}
-      <div className="flex flex-1 flex-col justify-between overflow-y-auto py-4">
-        {/* Primary Navigation */}
-        <SidebarNavSection
-          label="Menu"
-          items={PRIMARY_NAVIGATION}
-          isCollapsed={isCollapsed}
-        />
+          {/* Navigation Sections */}
+          <nav
+            aria-label="Sidebar navigation"
+            className="flex flex-1 flex-col justify-between overflow-x-hidden overflow-y-auto py-3.5"
+          >
+            <SidebarNavSection
+              label="Menu"
+              items={PRIMARY_NAVIGATION}
+              isCollapsed={isCollapsed}
+              instanceId={instanceId}
+            />
 
-        {/* Secondary Navigation & Sign Out */}
-        <div>
-          <SidebarNavSection
-            label="Settings"
-            items={SECONDARY_NAVIGATION}
-            isCollapsed={isCollapsed}
-          />
+            <div className="mt-4">
+              {isCollapsed && (
+                <div
+                  aria-hidden="true"
+                  className="border-sidebar-border mx-auto mb-2.5 w-6 border-t"
+                />
+              )}
+              <SidebarNavSection
+                label="Settings"
+                items={SECONDARY_NAVIGATION}
+                isCollapsed={isCollapsed}
+                instanceId={instanceId}
+              />
+            </div>
+          </nav>
+
+          {/* Footer: AI Credits, User Profile, Version & Theme */}
+          <SidebarFooter user={user} isCollapsed={isCollapsed} />
         </div>
-      </div>
-
-      {/* Footer: User Profile, Version, Theme Toggle */}
-      <SidebarFooter
-        user={user}
-        isCollapsed={isCollapsed}
-        onExpand={onToggle}
-      />
-    </div>
+      </LayoutGroup>
+    </TooltipPrimitive.Provider>
   );
 }
 
@@ -125,58 +99,43 @@ function SidebarContent({ isCollapsed, onToggle }: SidebarContentProps) {
 // =============================================================================
 
 /**
- * Sidebar component with responsive behavior
- *
- * Features:
- * - Collapsible desktop sidebar (72px ↔ 256px)
- * - Mobile drawer with overlay
- * - Glassmorphism styling
- * - Smooth animations via Framer Motion
- *
- * @param props - Sidebar props from parent layout
- * @param props.isCollapsed - Whether sidebar is in collapsed state
- * @param props.onToggle - Callback to toggle collapsed state
+ * Responsive sidebar with collapsible desktop rail and mobile drawer
  */
 export default function Sidebar({ isCollapsed, onToggle }: SidebarProps) {
-  // Mobile state management
   const { isMobileOpen, openMobile, closeMobile } = useMobileSidebar();
 
   return (
     <>
-      {/* ===== MOBILE COMPONENTS ===== */}
-
-      {/* Hamburger Menu Button (mobile only) */}
+      {/* Mobile Drawer & Trigger */}
       <MobileMenuButton onClick={openMobile} />
-
-      {/* Backdrop Overlay (mobile only) */}
       <MobileOverlay isOpen={isMobileOpen} onClose={closeMobile} />
-
-      {/* Drawer Container (mobile only) */}
       <MobileDrawer isOpen={isMobileOpen} onClose={closeMobile}>
-        <SidebarContent isCollapsed={false} onToggle={onToggle} />
+        <SidebarContent
+          isCollapsed={false}
+          onToggle={onToggle}
+          instanceId="mobile"
+        />
       </MobileDrawer>
 
-      {/* ===== DESKTOP SIDEBAR ===== */}
-
-      <motion.div
+      {/* Desktop Rail */}
+      <motion.aside
+        aria-label="Primary sidebar"
         initial={false}
         animate={{
           width: isCollapsed ? SIDEBAR_WIDTH_COLLAPSED : SIDEBAR_WIDTH_EXPANDED,
         }}
-        transition={SIDEBAR_SPRING_CONFIG}
-        className="hidden h-screen md:fixed md:inset-y-0 md:left-0 md:z-50 md:block"
+        transition={SIDEBAR_TRANSITION}
+        className={cn(
+          "bg-sidebar text-sidebar-foreground border-sidebar-border hidden h-screen overflow-hidden border-r md:fixed md:inset-y-0 md:left-0 md:z-50 md:block",
+          "shadow-[1px_0_0_0_rgba(0,0,0,0.03)] dark:shadow-[4px_0_24px_-12px_rgba(0,0,0,0.65)]",
+        )}
       >
-        {/* Glass Effect Container */}
-        <div className="glass-sidebar border-border/40 bg-background/80 relative h-full border-r backdrop-blur-xl">
-          {/* Subtle Gradient Overlay */}
-          <div className="from-primary/2 to-primary/2 pointer-events-none absolute inset-0 bg-linear-to-b via-transparent" />
-
-          {/* Sidebar Content */}
-          <div className="relative h-full">
-            <SidebarContent isCollapsed={isCollapsed} onToggle={onToggle} />
-          </div>
-        </div>
-      </motion.div>
+        <SidebarContent
+          isCollapsed={isCollapsed}
+          onToggle={onToggle}
+          instanceId="desktop"
+        />
+      </motion.aside>
     </>
   );
 }

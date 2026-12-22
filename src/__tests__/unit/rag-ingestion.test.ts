@@ -7,7 +7,7 @@ const chain = (rows: unknown[] = []) => {
   const builder: Record<string, unknown> = {
     then: (resolve: (value: unknown[]) => unknown) => Promise.resolve(rows).then(resolve),
   };
-  for (const method of ["select", "from", "where", "limit", "orderBy", "values", "insert", "update", "delete", "set", "returning"]) {
+  for (const method of ["select", "from", "where", "limit", "orderBy", "values", "onConflictDoUpdate", "insert", "update", "delete", "set", "returning"]) {
     builder[method] = () => builder;
   }
   return builder;

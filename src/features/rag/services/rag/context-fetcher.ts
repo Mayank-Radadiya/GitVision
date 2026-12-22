@@ -2,18 +2,17 @@
  * Context Fetcher - Retrieves appropriate code context based on query intent
  */
 
-import { Octokit } from "octokit";
 import { db } from "@/db";
 import { projectTables, projectFiles } from "@/db/schema";
-import { eq, like, or, and } from "drizzle-orm";
+import { eq, ilike, or, and, sql, asc } from "drizzle-orm";
 import type { ClassifiedQuery } from "./query-classifier";
 import { estimateTokens, fitToBudget } from "@/src/lib/llm/budget";
 import { logger } from "@/src/lib/logger";
 
-// Initialize Octokit
-const octokit = new Octokit({
-  auth: process.env.GITHUB_TOKEN,
-});
+/** Escape SQL LIKE metacharacters so user-provided filenames match literally. */
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
 
 export interface FileContent {
   path: string;
@@ -27,10 +26,14 @@ export interface CodeContext {
   metadata: {
     totalFiles: number;
     folders?: string[];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    dependencies?: Record<string, any>;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    stats?: any;
+    dependencies?: Record<string, unknown>;
+    stats?: {
+      stars?: number;
+      forks?: number;
+      commits?: number;
+      contributors?: number;
+      fileTypes?: Record<string, number>;
+    };
   };
 }
 
@@ -72,9 +75,22 @@ async function fetchFileContext(
   projectId: string,
   fileNames: string[],
 ): Promise<CodeContext> {
+  if (fileNames.length === 0) {
+    return { type: "file", files: [], metadata: { totalFiles: 0 } };
+  }
+
   // One query for every target. A per-target query gave each of N targets its
   // own 5-file budget, so asking about 4 filenames pulled 20 files into the
   // prompt. `limit` is the whole answer's budget, not a per-target allowance.
+  const rankClauses = fileNames.flatMap((fileName) => {
+    const safe = escapeLike(fileName);
+    return [
+      sql`WHEN lower(${projectFiles.fileName}) = lower(${fileName}) THEN 0`,
+      sql`WHEN lower(${projectFiles.fileName}) LIKE lower(${`%/${safe}`}) ESCAPE '\\' THEN 1`,
+    ];
+  });
+  const matchRank = sql<number>`CASE ${sql.join(rankClauses, sql` `)} ELSE 2 END`;
+
   const results = await db
     .select({
       fileName: projectFiles.fileName,
@@ -84,9 +100,19 @@ async function fetchFileContext(
     .where(
       and(
         eq(projectFiles.projectId, projectId),
-        or(...fileNames.map((fileName) => like(projectFiles.fileName, `%${fileName}%`))),
+        or(
+          ...fileNames.map((fileName) => {
+            const safe = escapeLike(fileName);
+            return or(
+              ilike(projectFiles.fileName, safe),
+              sql`${projectFiles.fileName} ILIKE ${`%/${safe}`} ESCAPE '\\'`,
+              sql`${projectFiles.fileName} ILIKE ${`%${safe}%`} ESCAPE '\\'`,
+            );
+          }),
+        ),
       ),
     )
+    .orderBy(asc(matchRank), asc(sql<number>`length(${projectFiles.fileName})`))
     .limit(5);
 
   const files: FileContent[] = results.map((r) => ({
@@ -104,18 +130,26 @@ async function fetchFileContext(
 }
 
 /**
- * Fetch files from specific folders
+ * Fetch files from specific folders using path-segment boundaries so e.g.
+ * `"ui"` matches `src/ui/button.tsx` and never `src/build/output.ts`.
  */
 async function fetchFolderContext(
   projectId: string,
   folderPatterns: string[],
 ): Promise<CodeContext> {
+  if (folderPatterns.length === 0) {
+    return { type: "folder", files: [], metadata: { totalFiles: 0, folders: [] } };
+  }
+
   const folders = new Set<string>();
 
-  // Build OR condition for multiple folder patterns
-  const conditions = folderPatterns.map((pattern) =>
-    like(projectFiles.fileName, `%${pattern}%`),
-  );
+  const conditions = folderPatterns.flatMap((pattern) => {
+    const safe = escapeLike(pattern.replace(/^\/+|\/+$/g, ""));
+    return [
+      sql`${projectFiles.fileName} ILIKE ${`${safe}/%`} ESCAPE '\\'`,
+      sql`${projectFiles.fileName} ILIKE ${`%/${safe}/%`} ESCAPE '\\'`,
+    ];
+  });
 
   const results = await db
     .select({
@@ -124,6 +158,7 @@ async function fetchFolderContext(
     })
     .from(projectFiles)
     .where(and(eq(projectFiles.projectId, projectId), or(...conditions)))
+    .orderBy(asc(sql<number>`length(${projectFiles.code})`))
     .limit(15); // Limit to avoid token overflow
 
   // Extract unique folders
@@ -134,9 +169,6 @@ async function fetchFolderContext(
     }
   });
 
-  // Full content for the 15 we kept. This used to hand back 30 rows, and above
-  // 15 swap every body for a `File: x (N lines)` summary — which is strictly
-  // worse to answer from than 15 real files, and now unreachable anyway.
   return {
     type: "folder",
     files: results.map((r) => ({
@@ -151,48 +183,46 @@ async function fetchFolderContext(
 }
 
 /**
- * Fetch and analyze dependencies
+ * Fetch and analyze dependencies directly from the indexed `project_files`
+ * table (root manifest wins in monorepos). Avoids external GitHub API calls
+ * that fail on rate limits or diverge from the indexed snapshot.
  */
 async function fetchDependencyContext(projectId: string): Promise<CodeContext> {
-  // Get project details
-  const project = await db.query.projectTables.findFirst({
-    where: eq(projectTables.id, projectId),
-  });
+  const [pkg] = await db
+    .select({
+      fileName: projectFiles.fileName,
+      code: projectFiles.code,
+    })
+    .from(projectFiles)
+    .where(
+      and(
+        eq(projectFiles.projectId, projectId),
+        or(
+          eq(projectFiles.fileName, "package.json"),
+          ilike(projectFiles.fileName, "%/package.json"),
+        ),
+      ),
+    )
+    .orderBy(asc(sql<number>`length(${projectFiles.fileName})`))
+    .limit(1);
 
-  if (!project) {
-    throw new Error("Project not found");
-  }
-
-  // Parse GitHub URL
-  const urlParts = project.githubUrl.split("/");
-  const owner = urlParts[urlParts.length - 2];
-  const repo = urlParts[urlParts.length - 1].replace(".git", "");
-
-  try {
-    // Fetch package.json from GitHub
-    const { data } = await octokit.rest.repos.getContent({
-      owner,
-      repo,
-      path: "package.json",
-    });
-
-    if ("content" in data) {
-      const content = Buffer.from(data.content, "base64").toString("utf-8");
-      const packageJson = JSON.parse(content);
-
+  if (pkg) {
+    try {
+      const packageJson = JSON.parse(pkg.code) as {
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+      };
       const dependencies = {
         ...packageJson.dependencies,
         ...packageJson.devDependencies,
       };
-
-      // Categorize dependencies
       const categorized = categorizeDependencies(dependencies);
 
       return {
         type: "dependency",
         files: [
           {
-            path: "package.json",
+            path: pkg.fileName,
             content: JSON.stringify(categorized, null, 2),
           },
         ],
@@ -201,9 +231,43 @@ async function fetchDependencyContext(projectId: string): Promise<CodeContext> {
           dependencies: categorized,
         },
       };
+    } catch (error) {
+      logger.warn("[RAG] Failed to parse indexed package.json", { error, projectId });
     }
-  } catch (error) {
-    logger.error("Error fetching package.json", error);
+  }
+
+  // Ecosystem fallbacks for non-JS repositories
+  const [manifest] = await db
+    .select({
+      fileName: projectFiles.fileName,
+      code: projectFiles.code,
+    })
+    .from(projectFiles)
+    .where(
+      and(
+        eq(projectFiles.projectId, projectId),
+        or(
+          eq(projectFiles.fileName, "pyproject.toml"),
+          eq(projectFiles.fileName, "go.mod"),
+          eq(projectFiles.fileName, "Cargo.toml"),
+          eq(projectFiles.fileName, "requirements.txt"),
+          ilike(projectFiles.fileName, "%/pyproject.toml"),
+          ilike(projectFiles.fileName, "%/go.mod"),
+          ilike(projectFiles.fileName, "%/Cargo.toml"),
+        ),
+      ),
+    )
+    .orderBy(asc(sql<number>`length(${projectFiles.fileName})`))
+    .limit(1);
+
+  if (manifest) {
+    return {
+      type: "dependency",
+      files: [{ path: manifest.fileName, content: manifest.code.slice(0, 8000) }],
+      metadata: {
+        totalFiles: 1,
+      },
+    };
   }
 
   return {
@@ -240,17 +304,33 @@ async function fetchProjectOverview(projectId: string): Promise<CodeContext> {
   const fileTypes = countFileTypes(allFiles.map((f) => f.fileName));
   const folders = extractFolderStructure(allFiles.map((f) => f.fileName));
 
-  // Try to fetch key files
-  const keyFileNames = ["README.md", "package.json", "tsconfig.json"];
+  // Try to fetch root-level key files first (shortest path wins in monorepos)
+  const keyFileNames = [
+    "README.md",
+    "package.json",
+    "tsconfig.json",
+    "pyproject.toml",
+    "go.mod",
+    "Cargo.toml",
+  ];
   const keyFiles: FileContent[] = [];
 
   for (const fileName of keyFileNames) {
-    const file = await db.query.projectFiles.findFirst({
-      where: and(
-        eq(projectFiles.projectId, projectId),
-        like(projectFiles.fileName, `%${fileName}%`),
-      ),
-    });
+    const safe = escapeLike(fileName);
+    const [file] = await db
+      .select({ fileName: projectFiles.fileName, code: projectFiles.code })
+      .from(projectFiles)
+      .where(
+        and(
+          eq(projectFiles.projectId, projectId),
+          or(
+            ilike(projectFiles.fileName, safe),
+            ilike(projectFiles.fileName, `%/${safe}`),
+          ),
+        ),
+      )
+      .orderBy(asc(sql<number>`length(${projectFiles.fileName})`))
+      .limit(1);
 
     if (file) {
       keyFiles.push({
@@ -400,13 +480,16 @@ export function formatCodeContext(
   ctx: CodeContext,
   maxTokens?: number,
 ): string {
-  if (ctx.files.length === 0) return "";
-
   if (ctx.type === "dependency") {
-    return `DEPENDENCY ANALYSIS:\n${JSON.stringify(ctx.metadata.dependencies, null, 2)}`;
+    if (ctx.files.length === 0) return "";
+    if (ctx.metadata.dependencies) {
+      return `DEPENDENCY ANALYSIS (${ctx.files[0].path}):\n${JSON.stringify(ctx.metadata.dependencies, null, 2)}`;
+    }
+    return `DEPENDENCY MANIFEST (${ctx.files[0].path}):\n\`\`\`\n${ctx.files[0].content}\n\`\`\``;
   }
 
   if (ctx.type === "overview") {
+    if (ctx.metadata.totalFiles === 0 && ctx.files.length === 0) return "";
     const stats = ctx.metadata.stats ?? {};
     const fileTypes = stats.fileTypes
       ? Object.entries(stats.fileTypes as Record<string, number>)
@@ -416,21 +499,33 @@ export function formatCodeContext(
           .join("\n")
       : "";
 
-    const keyFiles = ctx.files
-      .map((f) => `### ${f.path}\n\`\`\`\n${f.content.slice(0, 3000)}\n\`\`\``)
-      .join("\n\n");
-
-    return `PROJECT OVERVIEW:
+    const header = `PROJECT OVERVIEW:
 - Total files: ${ctx.metadata.totalFiles}
 - Stars: ${stats.stars ?? "?"} | Forks: ${stats.forks ?? "?"} | Commits: ${stats.commits ?? "?"}
 - Folders: ${(ctx.metadata.folders ?? []).join(", ")}
 
 FILE TYPE BREAKDOWN:
-${fileTypes}
+${fileTypes}`;
 
-KEY FILES:
-${keyFiles}`;
+    const fileSections = ctx.files.map(
+      (f) => `### ${f.path}\n\`\`\`\n${f.content.slice(0, 3000)}\n\`\`\``,
+    );
+
+    if (maxTokens !== undefined && maxTokens > 0) {
+      const remaining = Math.max(0, maxTokens - estimateTokens(header));
+      const { included } = fitToBudget(
+        fileSections.map((text) => ({ text, approxTokens: estimateTokens(text) })),
+        remaining,
+      );
+      if (included.length === 0) return header;
+      return `${header}\n\nKEY FILES:\n${included.map((i) => i.text).join("\n\n")}`;
+    }
+
+    if (fileSections.length === 0) return header;
+    return `${header}\n\nKEY FILES:\n${fileSections.join("\n\n")}`;
   }
+
+  if (ctx.files.length === 0) return "";
 
   // file | folder
   const parts = ctx.files.map((f) => {
@@ -440,10 +535,6 @@ ${keyFiles}`;
     return `\`\`\`\n// File: ${f.path}\n${f.content}\n\`\`\``;
   });
 
-  // Whole-file bodies are unbounded — a folder match can easily be hundreds of
-  // kB. Trim to the caller's context allowance instead of hoping the provider
-  // swallows the overflow. fitToBudget cuts on file boundaries, so a prompt
-  // never ends mid-fence.
   if (maxTokens === undefined || maxTokens <= 0) return parts.join("\n\n");
 
   const { included } = fitToBudget(

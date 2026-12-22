@@ -41,8 +41,12 @@ export function detectLanguage(filePath: string): string | null {
   const languageMap: Record<string, string> = {
     ts: "typescript",
     tsx: "typescript",
+    mts: "typescript",
+    cts: "typescript",
     js: "javascript",
     jsx: "javascript",
+    mjs: "javascript",
+    cjs: "javascript",
     py: "python",
     rs: "rust",
     go: "go",
@@ -59,6 +63,19 @@ export function detectLanguage(filePath: string): string | null {
     r: "r",
     m: "objective-c",
     mm: "objective-c",
+    sql: "sql",
+    json: "json",
+    md: "markdown",
+    yaml: "yaml",
+    yml: "yaml",
+    toml: "toml",
+    sh: "bash",
+    css: "css",
+    scss: "scss",
+    html: "html",
+    vue: "vue",
+    svelte: "svelte",
+    prisma: "prisma",
   };
   return ext ? languageMap[ext] || ext : null;
 }
@@ -81,28 +98,84 @@ function extractImportBlock(code: string, language: string | null): string {
   const importLines: string[] = [];
 
   if (language === "typescript" || language === "javascript") {
+    let inMultilineImport = false;
+    let braceDepth = 0;
+
     for (const line of lines) {
       const trimmed = line.trim();
-      // Collect import/require lines plus blank lines between them
+
+      // Skip leading module directives ("use client", "use server") and comments
+      if (importLines.length === 0) {
+        if (
+          trimmed === "" ||
+          trimmed === '"use client";' ||
+          trimmed === "'use client';" ||
+          trimmed === '"use client"' ||
+          trimmed === "'use client'" ||
+          trimmed === '"use server";' ||
+          trimmed === "'use server';" ||
+          trimmed === '"use server"' ||
+          trimmed === "'use server'" ||
+          trimmed.startsWith("//") ||
+          trimmed.startsWith("/*") ||
+          trimmed.startsWith("*")
+        ) {
+          continue;
+        }
+      }
+
+      if (inMultilineImport) {
+        importLines.push(line);
+        for (const ch of line) {
+          if (ch === "{") braceDepth++;
+          else if (ch === "}") braceDepth--;
+        }
+        if (braceDepth <= 0 && (trimmed.includes("from ") || trimmed.endsWith(";"))) {
+          inMultilineImport = false;
+          braceDepth = 0;
+        }
+        continue;
+      }
+
       if (
         trimmed.startsWith("import ") ||
-        (trimmed.startsWith("const ") && trimmed.includes("require(")) ||
-        (trimmed === "" && importLines.length > 0)
+        (trimmed.startsWith("const ") && trimmed.includes("require("))
       ) {
         importLines.push(line);
-      } else if (importLines.length > 0 && !trimmed.startsWith("import")) {
-        // First non-import non-blank line — stop
+        let lineDepth = 0;
+        for (const ch of line) {
+          if (ch === "{") lineDepth++;
+          else if (ch === "}") lineDepth--;
+        }
+        if (lineDepth > 0 || (trimmed.startsWith("import ") && !trimmed.includes("from ") && !trimmed.includes('import "') && !trimmed.includes("import '"))) {
+          inMultilineImport = true;
+          braceDepth = lineDepth;
+        }
+      } else if (trimmed === "" && importLines.length > 0) {
+        importLines.push(line);
+      } else if (importLines.length > 0) {
         break;
       }
     }
   } else if (language === "python") {
+    let parenDepth = 0;
     for (const line of lines) {
       const trimmed = line.trim();
-      if (
-        trimmed.startsWith("import ") ||
-        trimmed.startsWith("from ") ||
-        (trimmed === "" && importLines.length > 0)
-      ) {
+      if (parenDepth > 0) {
+        importLines.push(line);
+        for (const ch of line) {
+          if (ch === "(") parenDepth++;
+          else if (ch === ")") parenDepth--;
+        }
+        continue;
+      }
+      if (trimmed.startsWith("import ") || trimmed.startsWith("from ")) {
+        importLines.push(line);
+        for (const ch of line) {
+          if (ch === "(") parenDepth++;
+          else if (ch === ")") parenDepth--;
+        }
+      } else if (trimmed === "" && importLines.length > 0) {
         importLines.push(line);
       } else if (importLines.length > 0) {
         break;
@@ -189,6 +262,109 @@ interface Boundary {
   scopeLabel?: string;
 }
 
+function isEscaped(line: string, index: number): boolean {
+  let backslashes = 0;
+  for (let k = index - 1; k >= 0 && line[k] === "\\"; k--) {
+    backslashes++;
+  }
+  return backslashes % 2 === 1;
+}
+
+function updateDelimiters(
+  line: string,
+  state: {
+    braceDepth: number;
+    parenDepth: number;
+    bracketDepth: number;
+    sawOpener: boolean;
+    inBlockComment: boolean;
+    inTemplate: boolean;
+    templateExprBraceStack: number[];
+  },
+): void {
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let j = 0; j < line.length; j++) {
+    const ch = line[j];
+    const next = j + 1 < line.length ? line[j + 1] : "";
+
+    if (state.inBlockComment) {
+      if (ch === "*" && next === "/") {
+        state.inBlockComment = false;
+        j++;
+      }
+      continue;
+    }
+
+    if (inSingle) {
+      if (ch === "'" && !isEscaped(line, j)) inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '"' && !isEscaped(line, j)) inDouble = false;
+      continue;
+    }
+    if (state.inTemplate) {
+      if (ch === "`" && !isEscaped(line, j)) {
+        state.inTemplate = false;
+        continue;
+      }
+      if (ch === "$" && next === "{" && !isEscaped(line, j)) {
+        // Enter `${...}` expression inside a template literal; remember the
+        // outer brace depth so its matching `}` returns us to template mode.
+        state.templateExprBraceStack.push(state.braceDepth);
+        state.braceDepth++;
+        state.sawOpener = true;
+        state.inTemplate = false;
+        j++;
+      }
+      continue;
+    }
+
+    if (ch === "/" && next === "/") break; // line comment
+    if (ch === "/" && next === "*") {
+      state.inBlockComment = true;
+      j++;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      continue;
+    }
+    if (ch === "`") {
+      state.inTemplate = true;
+      continue;
+    }
+
+    if (ch === "{") {
+      state.braceDepth++;
+      state.sawOpener = true;
+    } else if (ch === "}") {
+      state.braceDepth = Math.max(0, state.braceDepth - 1);
+      const top = state.templateExprBraceStack[state.templateExprBraceStack.length - 1];
+      if (top !== undefined && state.braceDepth === top) {
+        state.templateExprBraceStack.pop();
+        state.inTemplate = true;
+      }
+    } else if (ch === "(") {
+      state.parenDepth++;
+      state.sawOpener = true;
+    } else if (ch === ")") {
+      state.parenDepth = Math.max(0, state.parenDepth - 1);
+    } else if (ch === "[") {
+      state.bracketDepth++;
+      state.sawOpener = true;
+    } else if (ch === "]") {
+      state.bracketDepth = Math.max(0, state.bracketDepth - 1);
+    }
+  }
+}
+
 function findTypeScriptBoundaries(code: string): Boundary[] {
   const boundaries: Boundary[] = [];
   const lines = code.split("\n");
@@ -205,18 +381,22 @@ function findTypeScriptBoundaries(code: string): Boundary[] {
     },
     {
       regex:
-        /^(export\s+)?(async\s+)?(const|let|var)\s+(\w+)\s*=\s*(async\s*)?\(/,
+        /^(export\s+)?(async\s+)?(const|let|var)\s+(\w+)\s*=\s*(async\s*)?(\(|function\b)/,
       type: "function",
       nameGroup: 4,
     },
-    { regex: /^(export\s+)?class\s+(\w+)/, type: "class", nameGroup: 2 },
+    {
+      regex: /^(export\s+)?(default\s+)?(abstract\s+)?class\s+(\w+)/,
+      type: "class",
+      nameGroup: 4,
+    },
     {
       regex: /^(export\s+)?interface\s+(\w+)/,
       type: "interface",
       nameGroup: 2,
     },
     { regex: /^(export\s+)?type\s+(\w+)/, type: "type", nameGroup: 2 },
-    { regex: /^(import|export)\s+/, type: "import" },
+    { regex: /^import\s+/, type: "import" },
     {
       regex: /^(export\s+)?(const|let|var)\s+(\w+)\s*[:=]/,
       type: "other",
@@ -229,60 +409,138 @@ function findTypeScriptBoundaries(code: string): Boundary[] {
     type: CodeChunk["type"];
     name?: string;
   } | null = null;
-  let braceCount = 0;
-  let inString = false;
-  let stringChar = "";
+  const delimState = {
+    braceDepth: 0,
+    parenDepth: 0,
+    bracketDepth: 0,
+    sawOpener: false,
+    inBlockComment: false,
+    inTemplate: false,
+    templateExprBraceStack: [] as number[],
+  };
+  let lastContentLine = 0;
+
+  const isBalanced = () =>
+    delimState.braceDepth === 0 &&
+    delimState.parenDepth === 0 &&
+    delimState.bracketDepth === 0 &&
+    !delimState.inBlockComment &&
+    !delimState.inTemplate &&
+    delimState.templateExprBraceStack.length === 0;
+
+  const matchTopLevel = (line: string, trimmed: string) => {
+    // Only treat unindented declarations as top-level boundaries.
+    if (/^\s/.test(line)) return null;
+    for (const pattern of patterns) {
+      const match = trimmed.match(pattern.regex);
+      if (match) {
+        return {
+          type: pattern.type,
+          name: pattern.nameGroup ? match[pattern.nameGroup] : undefined,
+        };
+      }
+    }
+    return null;
+  };
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const trimmedLine = line.trim();
+    const trimmed = line.trim();
 
-    if (
-      !trimmedLine ||
-      trimmedLine.startsWith("//") ||
-      trimmedLine.startsWith("/*") ||
-      trimmedLine.startsWith("*")
-    ) {
+    if (!currentBoundary) {
+      if (
+        !trimmed ||
+        trimmed.startsWith("//") ||
+        trimmed.startsWith("/*") ||
+        trimmed.startsWith("*")
+      ) {
+        if (delimState.inBlockComment || trimmed.startsWith("/*")) {
+          updateDelimiters(line, delimState);
+        }
+        continue;
+      }
+
+      const matched = matchTopLevel(line, trimmed);
+      if (matched) {
+        currentBoundary = {
+          start: i,
+          type: matched.type,
+          name: matched.name,
+        };
+        delimState.braceDepth = 0;
+        delimState.parenDepth = 0;
+        delimState.bracketDepth = 0;
+        delimState.sawOpener = false;
+        delimState.templateExprBraceStack.length = 0;
+        updateDelimiters(line, delimState);
+        lastContentLine = i;
+
+        // Single-line statement (e.g. `export type Foo = string;` or `import x from "y";`)
+        if (isBalanced() && (trimmed.endsWith(";") || (delimState.sawOpener && (trimmed.endsWith("}") || trimmed.endsWith(")") || trimmed.endsWith("]"))))) {
+          if (currentBoundary.type !== "import") {
+            boundaries.push({
+              start: currentBoundary.start,
+              end: i,
+              type: currentBoundary.type,
+              scopeLabel: currentBoundary.name,
+            });
+            currentBoundary = null;
+          }
+        }
+      }
       continue;
     }
 
-    if (!currentBoundary) {
-      for (const pattern of patterns) {
-        const match = trimmedLine.match(pattern.regex);
-        if (match) {
-          currentBoundary = {
-            start: i,
-            type: pattern.type,
-            name: pattern.nameGroup ? match[pattern.nameGroup] : undefined,
-          };
-          braceCount = 0;
-          break;
+    // Close an open import group before the first non-import top-level line.
+    if (currentBoundary.type === "import" && isBalanced()) {
+      if (!trimmed) {
+        continue;
+      }
+      const matched = matchTopLevel(line, trimmed);
+      if (matched?.type !== "import") {
+        boundaries.push({
+          start: currentBoundary.start,
+          end: lastContentLine,
+          type: "import",
+        });
+        currentBoundary = null;
+        if (matched) {
+          currentBoundary = { start: i, type: matched.type, name: matched.name };
+          delimState.braceDepth = 0;
+          delimState.parenDepth = 0;
+          delimState.bracketDepth = 0;
+          delimState.sawOpener = false;
+          delimState.templateExprBraceStack.length = 0;
+          updateDelimiters(line, delimState);
+          lastContentLine = i;
+          if (isBalanced() && (trimmed.endsWith(";") || (delimState.sawOpener && trimmed.endsWith("}")))) {
+            boundaries.push({
+              start: currentBoundary.start,
+              end: i,
+              type: currentBoundary.type,
+              scopeLabel: currentBoundary.name,
+            });
+            currentBoundary = null;
+          }
         }
+        continue;
       }
     }
 
-    if (currentBoundary) {
-      for (let j = 0; j < line.length; j++) {
-        const char = line[j];
-        const prevChar = j > 0 ? line[j - 1] : "";
+    if (trimmed) {
+      updateDelimiters(line, delimState);
+      lastContentLine = i;
+    }
 
-        if (!inString && (char === '"' || char === "'" || char === "`")) {
-          inString = true;
-          stringChar = char;
-        } else if (inString && char === stringChar && prevChar !== "\\") {
-          inString = false;
-        }
-
-        if (!inString) {
-          if (char === "{" || char === "(" || char === "[") braceCount++;
-          else if (char === "}" || char === ")" || char === "]") braceCount--;
-        }
-      }
-
-      if (braceCount === 0 && (trimmedLine === "" || i === lines.length - 1)) {
+    if (isBalanced() && currentBoundary.type !== "import") {
+      if (
+        (delimState.sawOpener && (trimmed.endsWith("}") || trimmed.endsWith("};") || trimmed.endsWith(");") || trimmed.endsWith("];"))) ||
+        (!trimmed && i > currentBoundary.start) ||
+        i === lines.length - 1
+      ) {
         boundaries.push({
           start: currentBoundary.start,
-          end: i,
+          end: lastContentLine,
           type: currentBoundary.type,
           scopeLabel: currentBoundary.name,
         });
@@ -294,13 +552,35 @@ function findTypeScriptBoundaries(code: string): Boundary[] {
   if (currentBoundary) {
     boundaries.push({
       start: currentBoundary.start,
-      end: lines.length - 1,
+      end: lastContentLine,
       type: currentBoundary.type,
       scopeLabel: currentBoundary.name,
     });
   }
 
-  return boundaries;
+  // Fill any non-whitespace gaps (directives, top-level expressions, trailing
+  // exports) so no source code in the file is silently dropped from the index.
+  if (boundaries.length === 0) return [];
+  const covered: Boundary[] = [];
+  let cursor = 0;
+  for (const b of boundaries) {
+    if (b.start > cursor) {
+      const gap = lines.slice(cursor, b.start).join("\n");
+      if (gap.trim()) {
+        covered.push({ start: cursor, end: b.start - 1, type: "other" });
+      }
+    }
+    covered.push(b);
+    cursor = b.end + 1;
+  }
+  if (cursor < lines.length) {
+    const tail = lines.slice(cursor).join("\n");
+    if (tail.trim()) {
+      covered.push({ start: cursor, end: lines.length - 1, type: "other" });
+    }
+  }
+
+  return covered;
 }
 
 // ---------------------------------------------------------------------------
@@ -580,9 +860,31 @@ function boundariesToChunks(
   maxTokens: number,
   overlapTokens: number,
 ): CodeChunk[] {
+  // Coalesce consecutive small `other` boundaries (e.g. runs of single-line
+  // `const`/`export const` declarations) so constant-heavy files don't shatter
+  // into hundreds of micro-chunks that each repeat the full import header.
+  const merged: Boundary[] = [];
+  for (const boundary of boundaries) {
+    const prev = merged[merged.length - 1];
+    if (
+      prev &&
+      prev.type === "other" &&
+      boundary.type === "other" &&
+      boundary.start - prev.end <= 3
+    ) {
+      const combinedText = lines.slice(prev.start, boundary.end + 1).join("\n");
+      if (estimateTokens(combinedText) <= maxTokens) {
+        prev.end = boundary.end;
+        prev.scopeLabel = undefined;
+        continue;
+      }
+    }
+    merged.push({ ...boundary });
+  }
+
   const chunks: CodeChunk[] = [];
 
-  for (const boundary of boundaries) {
+  for (const boundary of merged) {
     const chunkLines = lines.slice(boundary.start, boundary.end + 1);
     const content = chunkLines.join("\n");
     const tokenCount = estimateTokens(content);
@@ -634,8 +936,11 @@ export function chunkCode(
   maxTokens = 400,
   overlapTokens = 100, // increased from 50
 ): CodeChunk[] {
+  const normalized = code.replace(/\r\n?/g, "\n");
+  if (!normalized.trim()) return [];
+
   const language = detectLanguage(filePath);
-  const lines = code.split("\n");
+  const lines = normalized.split("\n");
 
   const boundaryDetectors: Record<string, (code: string) => Boundary[]> = {
     typescript: findTypeScriptBoundaries,
@@ -647,7 +952,7 @@ export function chunkCode(
 
   const boundaries =
     language && boundaryDetectors[language]
-      ? boundaryDetectors[language](code)
+      ? boundaryDetectors[language](normalized)
       : [];
 
   let rawChunks: CodeChunk[];
@@ -655,12 +960,12 @@ export function chunkCode(
   if (boundaries.length > 0) {
     rawChunks = boundariesToChunks(boundaries, lines, maxTokens, overlapTokens);
   } else {
-    rawChunks = simpleChunking(code, maxTokens, overlapTokens);
+    rawChunks = simpleChunking(normalized, maxTokens, overlapTokens);
   }
 
   if (rawChunks.length === 0) return [];
 
   // Enrich chunks: prepend import block + scope label
-  const importBlock = extractImportBlock(code, language);
+  const importBlock = extractImportBlock(normalized, language);
   return rawChunks.map((chunk) => enrichChunk(chunk, importBlock, filePath));
 }

@@ -19,7 +19,7 @@ export const validators = {
     .string()
     .url("Invalid URL format")
     .regex(
-      /^https:\/\/github\.com\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+(\.git)?$/,
+      /^https:\/\/github\.com\/[a-zA-Z0-9_-]+\/(?!\.+$)[a-zA-Z0-9_.-]+(\.git)?$/,
       "Invalid GitHub URL. Expected format: https://github.com/owner/repo",
     ),
 
@@ -62,6 +62,10 @@ export const projectCreateSchema = z.object({
  */
 export const projectIdSchema = z.object({
   projectId: validators.uuid,
+});
+
+export const projectRenameSchema = projectIdSchema.extend({
+  projectName: z.string().trim().pipe(projectCreateSchema.shape.projectName),
 });
 
 /**
@@ -132,6 +136,8 @@ export const chatRequestSchema = z
     chatId: z.uuid("Invalid chat id").optional(),
     projectId: validators.uuid.optional(),
     mode: z.enum(["general", "project"]).default("general"),
+    trigger: z.enum(["submit-message", "regenerate-message"]).optional(),
+    messageId: z.string().max(128).optional(),
   })
   .superRefine((value, ctx) => {
     // `mode` and `projectId` have to agree. The route gates every project

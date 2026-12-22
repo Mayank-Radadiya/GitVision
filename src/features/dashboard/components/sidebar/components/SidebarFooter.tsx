@@ -4,19 +4,16 @@
  * =============================================================================
  *
  * Bottom section of the sidebar containing:
- * - User profile (when signed in)
- * - App version
- * - Theme toggle
- * - Expand button (when collapsed)
+ * - AI Credits meter
+ * - User profile & sign out
+ * - App version & theme toggle
  *
  * @module Sidebar/components/SidebarFooter
  */
 
 "use client";
 
-import { ChevronLeft } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
-import { Button } from "@/shared/components/ui/button";
 import ModeToggle from "@/shared/components/theme/mode-toggle";
 import { APP_VERSION } from "../sidebar.constants";
 import { SidebarUserProfile, SidebarCredits } from "./";
@@ -38,8 +35,6 @@ interface SidebarFooterProps {
   user: UserData | null | undefined;
   /** Whether sidebar is collapsed */
   isCollapsed: boolean;
-  /** Callback to expand the sidebar */
-  onExpand: () => void;
 }
 
 // =============================================================================
@@ -47,22 +42,16 @@ interface SidebarFooterProps {
 // =============================================================================
 
 /**
- * Sidebar footer with user profile, version, and controls
- *
- * Features:
- * - AI Credits Display
- * - User profile section (when signed in)
- * - App version display (when expanded)
- * - Theme toggle button
- * - Expand button (when collapsed)
+ * Sidebar footer with aligned credits card, user profile, and compact utility row
  */
-export function SidebarFooter({
-  user,
-  isCollapsed,
-  onExpand,
-}: SidebarFooterProps) {
+export function SidebarFooter({ user, isCollapsed }: SidebarFooterProps) {
   return (
-    <div className="border-border/50 flex flex-col gap-2 border-t p-3">
+    <div
+      className={cn(
+        "border-sidebar-border flex shrink-0 flex-col gap-2.5 border-t pt-2.5 pb-3",
+        isCollapsed ? "px-2" : "px-3",
+      )}
+    >
       {/* AI Credits */}
       <SidebarCredits isCollapsed={isCollapsed} />
 
@@ -72,31 +61,17 @@ export function SidebarFooter({
       {/* Version & Theme Toggle Row */}
       <div
         className={cn(
-          "mt-3 flex items-center",
-          isCollapsed ? "justify-center" : "justify-between px-2",
+          "border-sidebar-border/60 flex items-center border-t pt-2",
+          isCollapsed ? "justify-center" : "justify-between px-1",
         )}
       >
-        {/* App Version - Hidden when collapsed */}
         {!isCollapsed && (
-          <span className="text-muted-foreground/60 text-[10px] font-medium">
+          <span className="text-muted-foreground/55 font-mono text-xs select-none">
             {APP_VERSION}
           </span>
         )}
-        <ModeToggle />
+        <ModeToggle className="border-border/70 hover:bg-sidebar-accent size-8 rounded-lg border bg-transparent ring-0 backdrop-blur-none dark:border-white/[0.08]" />
       </div>
-
-      {/* Expand Button - Shown only when collapsed */}
-      {isCollapsed && (
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={onExpand}
-          aria-label="Expand sidebar"
-          className="text-muted-foreground hover:bg-accent hover:text-foreground mt-2 h-8 w-full rounded-lg"
-        >
-          <ChevronLeft className="h-4 w-4 rotate-180" />
-        </Button>
-      )}
     </div>
   );
 }

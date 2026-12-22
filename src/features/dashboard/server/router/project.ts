@@ -8,13 +8,14 @@ import {
 import {
   projectCreateSchema,
   projectIdSchema,
+  projectRenameSchema,
   projectCommitsSchema,
   generateAiSummarySchema,
 } from "@/src/lib/validation/schemas";
 import { enforceLimits } from "@/src/lib/rate-limit";
 import { createProjectService } from "./services/projectService";
 import { db } from "@/db";
-import { count } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import { projectTables, commitsTable, chatMessages } from "@/db/schema";
 
 // Instantiate the service once, saving memory and CPU cycles
@@ -28,10 +29,7 @@ const projectService = createProjectService();
  */
 const cursorSchema = z
   .string()
-  .regex(
-    /^\d{4}-\d{2}-\d{2}T[\d:.]+Z\|[0-9a-fA-F-]{36}$/,
-    "Invalid cursor",
-  );
+  .regex(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z\|[0-9a-fA-F-]{36}$/, "Invalid cursor");
 
 export const projectRouter = createTRPCRouter({
   getAll: protectedProcedure.query(async ({ ctx }) => {
@@ -79,10 +77,29 @@ export const projectRouter = createTRPCRouter({
       return projectService.deleteProject(input.projectId, ctx.userId);
     }),
 
+  rename: protectedProcedure
+    .input(projectRenameSchema)
+    .mutation(async ({ input, ctx }) => {
+      return projectService.renameProject(
+        input.projectId,
+        ctx.userId,
+        input.projectName,
+      );
+    }),
+
   getFiles: protectedProcedure
     .input(projectIdSchema)
     .query(async ({ input, ctx }) => {
       return projectService.getProjectFiles(input.projectId, ctx.userId);
+    }),
+
+  getIndexedFiles: protectedProcedure
+    .input(projectIdSchema)
+    .query(async ({ input, ctx }) => {
+      return projectService.getIndexedProjectFiles(
+        input.projectId,
+        ctx.userId,
+      );
     }),
 
   getCommits: protectedProcedure
@@ -100,6 +117,31 @@ export const projectRouter = createTRPCRouter({
         ctx.userId,
         input.limit,
         input.cursor,
+      );
+    }),
+
+  /**
+   * Per-project aggregates for the overview dashboard.
+   *
+   * The window is an enum rather than a free number because the service derives
+   * a prior-period comparison, contributor counts and a daily series from it,
+   * all of which must describe the same range. The service clamps an
+   * unrecognised value to 30; the router rejects it instead, so a bad
+   * `days` is visible at the gate rather than silently answered with different
+   * data than the caller asked for.
+   */
+  getInsights: protectedProcedure
+    .input(
+      z.object({
+        projectId: z.uuid(),
+        days: z.union([z.literal(7), z.literal(30), z.literal(90)]).default(30),
+      }),
+    )
+    .query(async ({ input, ctx }) => {
+      return projectService.getProjectInsights(
+        input.projectId,
+        ctx.userId,
+        input.days,
       );
     }),
 
@@ -258,7 +300,9 @@ export const projectRouter = createTRPCRouter({
     const [projects, commits, messages] = await Promise.all([
       db.select({ count: count().mapWith(Number) }).from(projectTables),
       db.select({ count: count().mapWith(Number) }).from(commitsTable),
-      db.select({ count: count().mapWith(Number) }).from(chatMessages),
+      db.select({ count: count().mapWith(Number) })
+        .from(chatMessages)
+        .where(eq(chatMessages.role, "assistant")),
     ]);
 
     return {

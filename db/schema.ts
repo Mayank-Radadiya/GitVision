@@ -108,10 +108,15 @@ export const projectTables = pgTable(
      * `embeddingStatus` alongside this column to pick the right message.
      */
     briefing: jsonb("briefing").$type<RepoBriefing>(),
-    // Embedding status tracking for deferred RAG processing
+    // Embedding status tracking for deferred RAG processing.
+    // The legal values are declared once, in src/lib/indexing-status.ts, and
+    // constrained in the database by migration 0015. This column stays an
+    // untyped varchar deliberately: db/ is the bottom of the layering and cannot
+    // import lib/, so binding the type here would either duplicate the list or
+    // add a fourth documented layering exception.
     embeddingStatus: varchar("embedding_status", { length: 20 })
       .notNull()
-      .default("pending"), // Values: 'pending' | 'processing' | 'completed' | 'partial' | 'failed'
+      .default("pending"),
     embeddingError: text("embedding_error"), // Store error message if failed
     embeddingProgress: integer("embedding_progress").notNull().default(0), // Track progress (0-100)
     /**
@@ -239,6 +244,9 @@ export const codeEmbeddings = pgTable(
         table.projectId,
         table.filePath,
       ),
+      fileIdChunkIndexUnique: uniqueIndex(
+        "code_embeddings_file_id_chunk_index_unique",
+      ).on(table.fileId, table.chunkIndex),
     };
   },
 );
@@ -317,6 +325,14 @@ export const projectChats = pgTable(
         table.updatedAt,
       ),
       typeIdx: index("chats_type_idx").on(table.type),
+      typeCheck: check(
+        "project_chats_type_check",
+        sql`${table.type} IN ('project', 'general')`,
+      ),
+      typeProjectIdCheck: check(
+        "project_chats_type_project_id_check",
+        sql`(${table.type} = 'general' AND ${table.projectId} IS NULL) OR (${table.type} = 'project' AND ${table.projectId} IS NOT NULL)`,
+      ),
     };
   },
 );
@@ -339,6 +355,15 @@ export const chatMessages = pgTable(
     return {
       chatIdIdx: index("messages_chat_id_idx").on(table.chatId),
       createdAtIdx: index("messages_created_at_idx").on(table.createdAt),
+      chatIdCreatedAtIdIdx: index("messages_chat_id_created_at_id_idx").on(
+        table.chatId,
+        table.createdAt,
+        table.id,
+      ),
+      roleCheck: check(
+        "chat_messages_role_check",
+        sql`${table.role} IN ('user', 'assistant', 'system')`,
+      ),
     };
   },
 );

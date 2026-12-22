@@ -1,24 +1,20 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  MessageSquare,
   FolderGit2,
   Sparkles,
-  Zap,
   Loader2,
-  CheckCircle2,
-  XCircle,
-  Database,
-  X,
+  Plus,
+  MessageSquareText,
+  ArrowRight,
+  GitBranch,
+  SearchCode,
 } from "lucide-react";
+import toast from "react-hot-toast";
 import { Button } from "@/src/shared/components/ui/button";
-import { Badge } from "@/src/shared/components/ui/badge";
-import {
-  isTerminalStatus,
-  type IndexingProgressEvent,
-} from "@/src/lib/embedding-progress";
 import {
   Select,
   SelectContent,
@@ -26,10 +22,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/src/shared/components/ui/select";
+import {
+  isTerminalStatus,
+  type IndexingProgressEvent,
+} from "@/src/lib/embedding-progress";
 import { trpc } from "@/src/lib/trpc/client";
 import { logger } from "@/src/lib/logger";
-import { formatDistanceToNow } from "date-fns";
-import { ChatActionsMenu } from "./chat-actions-menu";
+import {
+  IndexingStatusBanner,
+  type IndexingStateInfo,
+} from "./indexing-status-banner";
+import { ChatHistoryList, type HistoryChatItem } from "./chat-history-list";
 
 interface Project {
   id: string;
@@ -37,166 +40,74 @@ interface Project {
   embeddingStatus: string | null;
 }
 
-interface Chat {
-  id: string;
-  title: string;
-  type: string;
-  projectId: string | null;
-  updatedAt: Date;
-}
-
 interface ChatLandingProps {
   projects: Project[];
-  chats: Chat[];
+  chats: HistoryChatItem[];
+  nextCursor?: string | null;
+  nextCursorId?: string | null;
 }
 
 function StatusDot({ status }: { status: string | null }) {
   const colors: Record<string, string> = {
     completed: "bg-emerald-500",
-    processing: "bg-blue-500 animate-pulse",
-    failed: "bg-red-500",
+    partial: "bg-amber-500",
+    processing: "bg-primary animate-pulse",
+    failed: "bg-destructive",
   };
   return (
     <span
-      className={`inline-block h-2 w-2 rounded-full ${colors[status ?? ""] ?? "bg-zinc-600"}`}
+      className={`inline-block h-2 w-2 shrink-0 rounded-full ${colors[status ?? ""] ?? "bg-muted-foreground/40"}`}
+      aria-hidden="true"
     />
   );
 }
 
-/**
- * One row of the Recent conversations list (F-07).
- *
- * A div with button semantics rather than a <button>: the row carries the
- * actions menu, and a button cannot contain the menu's button trigger.
- * Keyboard behavior matches: Enter/Space navigates, the menu trigger and
- * the inline rename form stop propagation so they never navigate.
- */
-function RecentChatRow({
-  chat,
-  projectName,
-}: {
-  chat: Chat;
-  projectName?: string;
-}) {
+export function ChatLanding({
+  projects,
+  chats,
+  nextCursor = null,
+  nextCursorId = null,
+}: ChatLandingProps) {
   const router = useRouter();
-  const [displayTitle, setDisplayTitle] = useState(chat.title);
-  const [deleted, setDeleted] = useState(false);
-
-  // The list is a static server prop, so a delete hides the row locally;
-  // the menu already invalidates getAll for every other reader.
-  if (deleted) return null;
-
-  const open = () => router.push(`/chat/${chat.id}`);
-
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      aria-label={`Open chat ${displayTitle}`}
-      onClick={open}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          open();
-        }
-      }}
-      className="group hover:bg-muted/50 flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors"
-    >
-      <MessageSquare className="text-muted-foreground/50 h-4 w-4 shrink-0" />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm">{displayTitle}</p>
-      </div>
-      {projectName && (
-        <Badge
-          variant="outline"
-          className="border-border/30 text-muted-foreground shrink-0 gap-1 font-mono text-[10px]"
-        >
-          <FolderGit2 className="h-2.5 w-2.5" />
-          {projectName}
-        </Badge>
-      )}
-      <span className="text-muted-foreground/50 shrink-0 text-[10px]">
-        {formatDistanceToNow(new Date(chat.updatedAt), {
-          addSuffix: true,
-        })}
-      </span>
-      <ChatActionsMenu
-        chatId={chat.id}
-        title={displayTitle}
-        variant="row"
-        onRenamed={setDisplayTitle}
-        onDeleted={() => setDeleted(true)}
-      />
-    </div>
-  );
-}
-
-export function ChatLanding({ projects, chats }: ChatLandingProps) {
-  const router = useRouter();
+  const utils = trpc.useUtils();
   const [selectedProject, setSelectedProject] = useState<string>("");
   const [embeddingStates, setEmbeddingStates] = useState<
-    Record<
-      string,
-      {
-        status: string;
-        progress: number;
-        error?: string | null;
-        indexedFileCount?: number;
-        totalFileCount?: number;
-      }
-    >
+    Record<string, IndexingStateInfo>
   >({});
   const [generatingFor, setGeneratingFor] = useState<string | null>(null);
 
-  const getProjectStatus = useCallback(
-    (projectId: string) => {
-      if (embeddingStates[projectId]) return embeddingStates[projectId].status;
+  const getProjectState = useCallback(
+    (projectId: string): IndexingStateInfo => {
+      if (embeddingStates[projectId]) return embeddingStates[projectId];
       const project = projects.find((p) => p.id === projectId);
-      return project?.embeddingStatus ?? "pending";
+      return {
+        status: project?.embeddingStatus ?? "pending",
+        progress: 0,
+      };
     },
     [embeddingStates, projects],
   );
 
-  const getProjectProgress = useCallback(
-    (projectId: string) => {
-      return embeddingStates[projectId]?.progress ?? 0;
-    },
-    [embeddingStates],
-  );
-
-  const getProjectCounts = useCallback(
-    (projectId: string) => ({
-      indexedFileCount: embeddingStates[projectId]?.indexedFileCount ?? 0,
-      totalFileCount: embeddingStates[projectId]?.totalFileCount ?? 0,
-    }),
-    [embeddingStates],
-  );
-
   const selectedProjectData = projects.find((p) => p.id === selectedProject);
-  const currentStatus = selectedProject
-    ? getProjectStatus(selectedProject)
+  const currentState = selectedProject
+    ? getProjectState(selectedProject)
     : null;
-  // "partial" is a working index that covers only the capped file set, so the
-  // project is ready for codebase chat — just not over every file.
+  const currentStatus = currentState?.status ?? null;
   const isEmbeddingReady =
     currentStatus === "completed" || currentStatus === "partial";
-  const isProcessing = currentStatus === "processing";
-  // Live counters for the selected project; 0/0 hides the "N of M" line until
-  // the pipeline has actually discovered a file set.
-  const counts = selectedProject
-    ? getProjectCounts(selectedProject)
-    : { indexedFileCount: 0, totalFileCount: 0 };
 
-  // Verify actual embedding status when a project is selected
-  // (catches stale "completed" status when DB is empty)
+  // Verify live embedding status when a project is selected (also repairs
+  // stale "completed" rows backed by zero embeddings on the server).
   useEffect(() => {
     if (!selectedProject) return;
+    let cancelled = false;
 
     const verifyStatus = async () => {
       try {
         const res = await fetch(`/api/embeddings?projectId=${selectedProject}`);
-        if (!res.ok) return;
+        if (!res.ok || cancelled) return;
         const data = await res.json();
+        if (cancelled) return;
 
         setEmbeddingStates((prev) => ({
           ...prev,
@@ -208,22 +119,22 @@ export function ChatLanding({ projects, chats }: ChatLandingProps) {
             totalFileCount: data.totalFileCount ?? 0,
           },
         }));
+
+        if (data.status === "processing") {
+          setGeneratingFor(selectedProject);
+        }
       } catch {
-        // Ignore verification errors
+        // Ignore transient status verification failures
       }
     };
 
-    verifyStatus();
+    void verifyStatus();
+    return () => {
+      cancelled = true;
+    };
   }, [selectedProject]);
 
-  // Live indexing progress over SSE.
-  //
-  // The server closes the stream on any terminal status (completed, partial or
-  // failed). On a transport error we read one snapshot so a truncated stream —
-  // a proxy timeout, or the platform's function-duration cap on a long run —
-  // never leaves a frozen bar behind. EventSource reconnects on its own by
-  // default, which would silently re-open a connection we already gave up on,
-  // so we close it ourselves in onerror instead.
+  // Live SSE indexing progress stream
   useEffect(() => {
     if (!generatingFor) return;
     const projectId = generatingFor;
@@ -245,7 +156,7 @@ export function ChatLanding({ projects, chats }: ChatLandingProps) {
           },
         }));
       } catch {
-        // Ignore — the Retry button covers a dead snapshot.
+        // Snapshot fallback is best-effort
       }
     };
 
@@ -301,8 +212,8 @@ export function ChatLanding({ projects, chats }: ChatLandingProps) {
       });
 
       if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || "Failed to start");
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to start indexing");
       }
     } catch (error) {
       setEmbeddingStates((prev) => ({
@@ -314,28 +225,39 @@ export function ChatLanding({ projects, chats }: ChatLandingProps) {
         },
       }));
       setGeneratingFor(null);
+      toast.error(
+        error instanceof Error ? error.message : "Could not start indexing",
+      );
     }
   };
 
   const cancelEmbeddingGeneration = async (projectId: string) => {
     try {
-      await fetch(`/api/embeddings?projectId=${projectId}`, {
+      const res = await fetch(`/api/embeddings?projectId=${projectId}`, {
         method: "DELETE",
       });
-
+      if (!res.ok) {
+        throw new Error("Failed to cancel indexing");
+      }
       setEmbeddingStates((prev) => ({
         ...prev,
         [projectId]: { status: "pending", progress: 0 },
       }));
       setGeneratingFor(null);
+      toast.success("Indexing cancelled");
     } catch (error) {
       logger.error("Failed to cancel embedding generation", error);
+      toast.error("Could not cancel indexing");
     }
   };
 
   const createChatMutation = trpc.chat.create.useMutation({
     onSuccess: (data) => {
+      void utils.chat.getAll.invalidate();
       router.push(`/chat/${data.id}`);
+    },
+    onError: (err) => {
+      toast.error(err.message || "Could not start conversation");
     },
   });
 
@@ -349,216 +271,203 @@ export function ChatLanding({ projects, chats }: ChatLandingProps) {
   };
 
   return (
-    <div className="flex h-[calc(100vh-2rem)] flex-col">
-      {/* Main content — centered */}
-      <div className="flex flex-1 flex-col items-center justify-center px-6">
-        <div className="w-full max-w-2xl space-y-10">
+    <div className="bg-background min-h-dvh lg:grid lg:h-dvh lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px]">
+      {/* Main launcher pane */}
+      <div className="flex flex-col overflow-y-auto px-4 pt-16 pb-10 sm:px-8 md:pt-10 lg:justify-center lg:px-12">
+        <div className="mx-auto w-full max-w-2xl space-y-8">
           {/* Header */}
-          <div className="text-center">
-            <h1 className="text-3xl font-semibold tracking-tight">
-              How can I help you?
+          <div className="space-y-3">
+            <div className="border-border bg-muted/40 text-muted-foreground inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium">
+              <SearchCode className="text-primary h-3.5 w-3.5" />
+              Project-aware AI workspace
+            </div>
+            <h1 className="text-foreground text-3xl font-semibold tracking-tight sm:text-4xl">
+              Chat with your codebase
             </h1>
-            <p className="text-muted-foreground mt-2 text-sm">
-              Ask general questions or select a project for codebase-aware chat.
+            <p className="text-muted-foreground max-w-xl text-sm leading-relaxed sm:text-base">
+              Ask questions grounded directly in indexed repository source code
+              with clickable file citations, or start a general engineering
+              conversation.
             </p>
           </div>
 
-          {/* Mode selection */}
-          <div className="space-y-4">
-            {/* Project selector */}
-            <div className="border-border/50 bg-card/50 rounded-xl border p-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-500/10">
-                  <FolderGit2 className="h-4 w-4 text-blue-500" />
+          {/* Primary mode cards */}
+          <div className="grid gap-4 sm:grid-cols-2">
+            {/* Codebase Chat Card */}
+            <div className="border-border bg-card flex flex-col justify-between gap-5 rounded-2xl border p-5 shadow-xs sm:col-span-2">
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="bg-primary/10 text-primary flex h-10 w-10 shrink-0 items-center justify-center rounded-xl">
+                      <FolderGit2 className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-foreground text-base font-semibold">
+                        Codebase Chat
+                      </h2>
+                      <p className="text-muted-foreground text-xs">
+                        Hybrid vector + keyword retrieval with file citations
+                      </p>
+                    </div>
+                  </div>
+                  <Link
+                    href="/create-project"
+                    className="text-muted-foreground hover:text-foreground hidden shrink-0 items-center gap-1 text-xs font-medium transition-colors sm:inline-flex"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add repo
+                  </Link>
                 </div>
-                <Select
-                  value={selectedProject}
-                  onValueChange={setSelectedProject}
-                >
-                  <SelectTrigger className="h-9 flex-1 border-0 bg-transparent p-0 text-sm shadow-none focus:ring-0">
-                    <SelectValue placeholder="Select a project for codebase chat..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {projects.map((project) => (
-                      <SelectItem key={project.id} value={project.id}>
-                        <div className="flex items-center gap-3">
-                          <StatusDot status={getProjectStatus(project.id)} />
-                          <span>{project.name}</span>
-                        </div>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+
+                {projects.length === 0 ? (
+                  <div className="border-border bg-muted/30 flex flex-col items-start justify-between gap-3 rounded-xl border border-dashed p-4 sm:flex-row sm:items-center">
+                    <div className="space-y-0.5">
+                      <p className="text-foreground text-sm font-medium">
+                        No repositories imported yet
+                      </p>
+                      <p className="text-muted-foreground text-xs">
+                        Connect a GitHub repository to index its source code and
+                        ask grounded questions.
+                      </p>
+                    </div>
+                    <Button asChild size="sm" className="shrink-0 gap-1.5">
+                      <Link href="/create-project">
+                        <GitBranch className="h-3.5 w-3.5" />
+                        Add Repository
+                      </Link>
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <Select
+                      value={selectedProject}
+                      onValueChange={setSelectedProject}
+                    >
+                      <SelectTrigger
+                        aria-label="Select project for codebase chat"
+                        className="border-border bg-background h-11 w-full rounded-xl text-sm"
+                      >
+                        <SelectValue placeholder="Select a project for codebase chat..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {projects.map((project) => (
+                          <SelectItem key={project.id} value={project.id}>
+                            <div className="flex items-center gap-2.5">
+                              <StatusDot
+                                status={getProjectState(project.id).status}
+                              />
+                              <span className="truncate">{project.name}</span>
+                            </div>
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+
+                    {selectedProject && currentState && (
+                      <IndexingStatusBanner
+                        projectName={selectedProjectData?.name}
+                        state={currentState}
+                        onGenerate={() =>
+                          void startEmbeddingGeneration(selectedProject)
+                        }
+                        onCancel={() =>
+                          void cancelEmbeddingGeneration(selectedProject)
+                        }
+                      />
+                    )}
+                  </>
+                )}
               </div>
 
-              {/* Embedding states — only shown when project selected */}
-              {selectedProject && (
-                <div className="border-border/30 mt-3 border-t pt-3">
-                  {/* Not indexed */}
-                  {!isEmbeddingReady &&
-                    !isProcessing &&
-                    currentStatus !== "failed" && (
-                      <div className="flex items-center justify-between">
-                        <div className="text-muted-foreground flex items-center gap-2 text-sm">
-                          <Database className="h-3.5 w-3.5" />
-                          <span>
-                            Embeddings required for{" "}
-                            <span className="text-foreground font-medium">
-                              {selectedProjectData?.name}
-                            </span>
-                          </span>
-                        </div>
-                        <Button
-                          onClick={() =>
-                            startEmbeddingGeneration(selectedProject)
-                          }
-                          size="sm"
-                          variant="outline"
-                          className="h-7 gap-1.5 text-xs"
-                        >
-                          <Zap className="h-3 w-3" />
-                          Generate
-                        </Button>
-                      </div>
-                    )}
-
-                  {/* Processing */}
-                  {isProcessing && (
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-sm">
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" />
-                          <span className="text-muted-foreground">
-                            Indexing{" "}
-                            <span className="text-foreground font-medium">
-                              {selectedProjectData?.name}
-                            </span>
-                          </span>
-                          <span className="text-muted-foreground font-mono text-xs">
-                            {getProjectProgress(selectedProject)}%
-                          </span>
-                        </div>
-                        <Button
-                          onClick={() =>
-                            cancelEmbeddingGeneration(selectedProject)
-                          }
-                          size="sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:text-destructive h-7 gap-1 text-xs"
-                        >
-                          <X className="h-3 w-3" />
-                          Cancel
-                        </Button>
-                      </div>
-                      <div className="bg-muted h-1 w-full overflow-hidden rounded-full">
-                        <div
-                          className="h-full rounded-full bg-blue-500 transition-all duration-500"
-                          style={{
-                            width: `${getProjectProgress(selectedProject)}%`,
-                          }}
-                        />
-                      </div>
-                      {counts.totalFileCount > 0 && (
-                        <p className="text-muted-foreground font-mono text-xs">
-                          {counts.indexedFileCount} of {counts.totalFileCount}{" "}
-                          files embedded
-                        </p>
-                      )}
-                    </div>
+              <div className="flex flex-col gap-2.5 sm:flex-row">
+                <Button
+                  onClick={() => createChat("project")}
+                  disabled={
+                    createChatMutation.isPending ||
+                    !selectedProject ||
+                    !isEmbeddingReady
+                  }
+                  className="h-11 flex-1 cursor-pointer gap-2 text-sm font-medium"
+                >
+                  {createChatMutation.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <FolderGit2 className="h-4 w-4" />
                   )}
-
-                  {/* Ready */}
-                  {isEmbeddingReady && (
-                    <div className="flex items-center gap-2 text-sm text-emerald-500">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      <span>Ready for codebase chat</span>
-                    </div>
+                  Codebase Chat
+                  <ArrowRight className="ml-0.5 h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  onClick={() => createChat("general")}
+                  disabled={createChatMutation.isPending}
+                  variant="outline"
+                  className="h-11 flex-1 cursor-pointer gap-2 text-sm font-medium"
+                >
+                  {createChatMutation.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-4 w-4" />
                   )}
-
-                  {/* Failed */}
-                  {currentStatus === "failed" && (
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2 text-sm text-red-500">
-                        <XCircle className="h-3.5 w-3.5" />
-                        <span>
-                          {embeddingStates[selectedProject]?.error ||
-                            "Indexing failed"}
-                        </span>
-                      </div>
-                      <Button
-                        onClick={() =>
-                          startEmbeddingGeneration(selectedProject)
-                        }
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 gap-1 text-xs"
-                      >
-                        Retry
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )}
+                  General Chat
+                </Button>
+              </div>
             </div>
+          </div>
 
-            {/* Action buttons */}
-            <div className="flex gap-3">
-              <Button
-                onClick={() => createChat("general")}
-                disabled={createChatMutation.isPending}
-                variant="outline"
-                className="h-11 flex-1 gap-2 text-sm"
-              >
-                {createChatMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Sparkles className="h-4 w-4" />
-                )}
-                General Chat
-              </Button>
-              <Button
-                onClick={() => createChat("project")}
-                disabled={
-                  createChatMutation.isPending ||
-                  !selectedProject ||
-                  !isEmbeddingReady
-                }
-                className="h-11 flex-1 gap-2 bg-emerald-600 text-sm hover:bg-emerald-700"
-              >
-                {createChatMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <FolderGit2 className="h-4 w-4" />
-                )}
-                Codebase Chat
-              </Button>
+          {/* Quick capability hints */}
+          <div className="text-muted-foreground grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
+            <div className="border-border/70 bg-muted/20 rounded-xl border p-3">
+              <p className="text-foreground font-medium">Deep citations</p>
+              <p className="mt-0.5 leading-relaxed">
+                Jump straight from any cited source badge into the code viewer.
+              </p>
+            </div>
+            <div className="border-border/70 bg-muted/20 rounded-xl border p-3">
+              <p className="text-foreground font-medium">Follow-up aware</p>
+              <p className="mt-0.5 leading-relaxed">
+                Queries rewrite with prior conversation context for continuity.
+              </p>
+            </div>
+            <div className="border-border/70 bg-muted/20 rounded-xl border p-3">
+              <p className="text-foreground font-medium">Full history</p>
+              <p className="mt-0.5 leading-relaxed">
+                Search, filter, rename, export Markdown, or resume any thread.
+              </p>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Recent conversations — bottom */}
-      {chats.length > 0 && (
-        <div className="border-border/40 border-t px-6 py-5">
-          <div className="mx-auto max-w-2xl">
-            <h2 className="text-muted-foreground mb-3 text-xs font-medium tracking-wider uppercase">
-              Recent conversations
-            </h2>
-            <div className="flex flex-col gap-1">
-              {chats.slice(0, 5).map((chat) => {
-                const project = projects.find((p) => p.id === chat.projectId);
-                return (
-                  <RecentChatRow
-                    key={chat.id}
-                    chat={chat}
-                    projectName={project?.name}
-                  />
-                );
-              })}
-            </div>
+      {/* Dedicated conversation history pane */}
+      <aside
+        aria-label="Conversation history"
+        className="border-border bg-card/50 flex min-h-[420px] flex-col border-t p-4 lg:h-dvh lg:min-h-0 lg:border-t-0 lg:border-l lg:p-5"
+      >
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <MessageSquareText className="text-muted-foreground h-4 w-4" />
+            <h2 className="text-foreground text-sm font-semibold">History</h2>
           </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => createChat("general")}
+            disabled={createChatMutation.isPending}
+            className="h-7 cursor-pointer gap-1 px-2 text-xs"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New
+          </Button>
         </div>
-      )}
+
+        <ChatHistoryList
+          initialChats={chats}
+          initialNextCursor={nextCursor}
+          initialNextCursorId={nextCursorId}
+          projects={projects.map((p) => ({ id: p.id, name: p.name }))}
+          className="min-h-0 flex-1"
+        />
+      </aside>
     </div>
   );
 }

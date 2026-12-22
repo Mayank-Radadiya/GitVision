@@ -48,6 +48,8 @@ body {
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
   /* GitVision add-repo identity — see brief. These used to load IBM Plex Sans
@@ -68,6 +70,7 @@ body {
   --color-gv-moss: var(--gv-moss);
   --color-gv-ember: var(--gv-ember);
   --color-gv-wire: var(--gv-wire);
+  --color-gv-amber-fg: var(--gv-amber-fg);
   --color-ink-950: var(--ink-950);
   --color-ink-900: var(--ink-900);
   --color-ink-800: var(--ink-800);
@@ -113,15 +116,15 @@ body {
 :root {
   --radius: 0.5rem;
   /* GitVision redesign palette — cold blue-violet dark tone (brief §2) */
-  --ink-950: #0A0B0F;
-  --ink-900: #14161F;
-  --ink-800: #1D2029;
-  --ember-500: #E8A33D;
-  --diff-add-500: #5FBF7A;
-  --diff-remove-500: #E2607A;
-  --wire-400: #4FD1D9;
-  --text-100: #F1EFE9;
-  --text-500: #8A8D98;
+  --ink-950: #0a0b0f;
+  --ink-900: #14161f;
+  --ink-800: #1d2029;
+  --ember-500: #e8a33d;
+  --diff-add-500: #5fbf7a;
+  --diff-remove-500: #e2607a;
+  --wire-400: #4fd1d9;
+  --text-100: #f1efe9;
+  --text-500: #8a8d98;
 
   /* Backwards-compatible mappings for existing components */
   --gv-void: var(--ink-950);
@@ -157,13 +160,13 @@ body {
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.985 0 0);
+  --sidebar: oklch(0.982 0.002 285);
   --sidebar-foreground: oklch(0.141 0.005 285.823);
   --sidebar-primary: oklch(0.623 0.214 259.815);
   --sidebar-primary-foreground: oklch(0.97 0.014 254.604);
-  --sidebar-accent: oklch(0.967 0.001 286.375);
+  --sidebar-accent: oklch(0.955 0.003 286.375);
   --sidebar-accent-foreground: oklch(0.21 0.006 285.885);
-  --sidebar-border: oklch(0.92 0.004 286.32);
+  --sidebar-border: oklch(0.91 0.004 286.32);
   --sidebar-ring: oklch(0.623 0.214 259.815);
 }
 
@@ -191,14 +194,14 @@ body {
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.21 0.006 285.885);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.546 0.245 262.881);
-  --sidebar-primary-foreground: oklch(0.379 0.146 265.522);
-  --sidebar-accent: oklch(0.274 0.006 286.033);
+  --sidebar: oklch(0.148 0.007 285.8);
+  --sidebar-foreground: oklch(0.965 0.003 285);
+  --sidebar-primary: oklch(0.623 0.214 259.815);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(1 0 0 / 5%);
   --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.488 0.243 264.376);
+  --sidebar-border: oklch(1 0 0 / 8%);
+  --sidebar-ring: oklch(0.623 0.214 259.815);
 }
 
 @layer base {
@@ -238,11 +241,42 @@ body {
 
 /* ─── GitVision add-repo page ───────────────────────────────────────────── */
 
-/* Dark-first identity page: force dark color-scheme regardless of theme */
+/* Identity page. The `gv-*` aliases are indirect pointers at the `ink-*` /
+   `text-*` primitives, so re-pointing the primitives here re-points all ten
+   aliases at once. `:root` keeps the dark defaults, so anything outside this
+   scope is untouched. */
 .gv-page {
-  color-scheme: dark;
+  --ink-950: #fbfbfd;
+  --ink-900: #ffffff;
+  --ink-800: #f4f5f8;
+  --text-100: #10131a;
+  --text-500: #5c6272;
+  --gv-hairline: #e3e6ed;
+  /* Bright amber reads ~2.2:1 on white — too weak for the focus label. */
+  --gv-amber: #9a6a12;
+  --gv-card-top: #ffffff;
+  --gv-card-inset: rgb(0 0 0 / 0.04);
+  --gv-card-glow: rgb(255 255 255 / 0);
+  /* Amber button label. --gv-void flips to near-white in light mode, which
+     would put white text on an amber fill, so it gets its own token. */
+  --gv-amber-fg: #14161f;
+  color-scheme: light;
   background: var(--ink-950);
   color: var(--text-100);
+}
+.dark .gv-page {
+  --ink-950: #0a0b0f;
+  --ink-900: #14161f;
+  --ink-800: #1d2029;
+  --text-100: #f1efe9;
+  --text-500: #8a8d98;
+  --gv-hairline: #262c36;
+  --gv-amber: #e8a33d;
+  --gv-card-top: #171b26;
+  --gv-card-inset: rgb(255 255 255 / 0.05);
+  --gv-card-glow: rgb(255 255 255 / 0.03);
+  --gv-amber-fg: #0a0b0f;
+  color-scheme: dark;
 }
 
 /* Premium raised surface — layered dark material (Linear/Vercel-style).
@@ -251,9 +285,9 @@ body {
   position: relative;
   border-radius: 1rem;
   border: 1px solid var(--gv-hairline);
-  background: linear-gradient(180deg, #171b26 0%, var(--ink-900) 100%);
+  background: linear-gradient(180deg, var(--gv-card-top) 0%, var(--ink-900) 100%);
   box-shadow:
-    inset 0 1px 0 0 rgb(255 255 255 / 0.05),
+    inset 0 1px 0 0 var(--gv-card-inset),
     0 24px 48px -28px rgb(0 0 0 / 0.7);
 }
 .gv-card::before {
@@ -264,7 +298,7 @@ body {
   pointer-events: none;
   background: radial-gradient(
     120% 60% at 50% 0%,
-    rgb(255 255 255 / 0.03),
+    var(--gv-card-glow),
     transparent 55%
   );
 }
@@ -306,7 +340,8 @@ body {
 
 /* Validation error single border pulse */
 @keyframes gv-error-border-pulse {
-  0%, 100% {
+  0%,
+  100% {
     border-color: var(--diff-remove-500);
     box-shadow: 0 0 0 2px rgba(226, 96, 122, 0.25);
   }
@@ -477,7 +512,6 @@ body {
   }
 }
 
-
 /* ── Utilities referenced by components but never defined ──────────────────
  * `bg-grid-small-black` and `bg-grid-small-white` are used by the landing
  * page, the auth layout and the dashboard hero to draw a faint grid backdrop.
@@ -506,4 +540,582 @@ body {
   &::-webkit-scrollbar {
     display: none;
   }
+}
+
+/* Project workspace tokens also travel with portalled menus and dialogs. */
+.project-workspace {
+  --background: #f8fafc;
+  --card: #ffffff;
+  --foreground: #182230;
+  --card-foreground: var(--foreground);
+  --muted: #eef1f5;
+  --border: #e2e7ee;
+  --input: var(--border);
+  --accent: #eef2f7;
+  --accent-foreground: var(--foreground);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --gv-moss: #187344;
+  --gv-amber: #885b0b;
+  --gv-ember: #b33450;
+  --gv-wire: #087582;
+  --destructive: #b42338;
+  --primary: #2456da;
+  --primary-foreground: #ffffff;
+  --ring: var(--primary);
+  --muted-foreground: #5c6879;
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), sans-serif;
+}
+.dark .project-workspace {
+  --background: #101318;
+  --card: #171b22;
+  --foreground: #edf1f7;
+  --muted: #232a34;
+  --border: #2c3441;
+  --accent: #232a34;
+  --gv-moss: #7cc99e;
+  --gv-amber: #e0bd79;
+  --gv-ember: #ee8d9e;
+  --gv-wire: #79ccd5;
+  --destructive: #ee8d9e;
+  --primary: #8aacff;
+  --primary-foreground: #111827;
+  --muted-foreground: #a4b0c0;
+}
+.project-workspace
+  :where(button, a, input, select, summary, [role="button"]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+.project-workspace [data-slot="button"] {
+  color: inherit;
+}
+.project-workspace [data-slot="button"].bg-primary {
+  color: var(--primary-foreground);
+}
+.project-workspace [data-slot="button"].bg-primary:hover {
+  background: color-mix(in srgb, var(--primary) 92%, var(--foreground));
+}
+.project-workspace [data-slot="button"].bg-destructive,
+.project-workspace [data-slot="alert-dialog-action"] {
+  color: #ffffff;
+}
+.dark .project-workspace [data-slot="alert-dialog-action"] {
+  color: #111827;
+}
+.project-workspace [data-slot="button"].text-destructive {
+  color: var(--destructive);
+}
+.project-workspace select {
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--foreground);
+  padding: 6px 12px;
+  font-size: 13px;
+}
+.project-content {
+  container-type: inline-size;
+}
+.overview-row,
+.overview-context {
+  display: grid;
+  gap: 24px;
+  align-items: start;
+}
+@container (min-width: 640px) {
+  .project-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .overview-context {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (min-width: 960px) {
+  .overview-row {
+    grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
+  }
+}
+.project-section:not([hidden]) {
+  animation: project-section-enter 120ms ease-out;
+}
+@keyframes project-section-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .project-workspace *,
+  .project-workspace *::before,
+  .project-workspace *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Landing hero: local semantic aliases preserve the rest of the application.
+ * Palette ratio: ~90% calm slate/paper · ~7% restrained light blue · ~3% semantic diff green/red. */
+.gitvision-hero {
+  --background: #f8fafc;
+  --hero-seam: #ffffff;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --muted: #eef2f7;
+  --muted-foreground: #475569;
+  --border: #dce3ee;
+  --hero-border-strong: #bac7da;
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --hero-surface-elevated: #f1f5f9;
+  --hero-surface-inset: #f4f7fb;
+  --hero-surface-glass: rgb(255 255 255 / 0.88);
+  --hero-accent: #0369a1;
+  --hero-accent-soft: #0284c7;
+  --hero-accent-muted: rgb(14 165 233 / 0.1);
+  --hero-accent-border: rgb(3 105 161 / 0.24);
+  --hero-cited-wash: rgb(14 165 233 / 0.1);
+  --hero-primary-top: #2563eb;
+  --hero-primary-bg: #1d4ed8;
+  --hero-primary-hover-bottom: #1e40af;
+  --hero-primary-disabled-bg: #e2e8f0;
+  --hero-primary-disabled-ink: #475569;
+  --hero-primary-border: rgb(255 255 255 / 0.18);
+  --hero-primary-border-hover: rgb(255 255 255 / 0.28);
+  --hero-primary-inset: rgb(191 219 254 / 0.45);
+  --hero-primary-shadow: rgb(15 23 42 / 0.16);
+  --hero-primary-glow: rgb(29 78 216 / 0.28);
+  --hero-primary-glow-hover: rgb(29 78 216 / 0.36);
+  --hero-add: #116329;
+  --hero-add-wash: rgb(17 99 41 / 0.06);
+  --hero-remove: #be123c;
+  --hero-remove-wash: rgb(190 18 60 / 0.06);
+  --hero-mod: #8a5300;
+  --hero-syntax-plain: #1f2328;
+  --hero-syntax-keyword: #0550ae;
+  --hero-syntax-function: #6639ba;
+  --hero-syntax-string: #0a3069;
+  --hero-syntax-comment: #57606a;
+  --hero-syntax-lineno: #57606a;
+  --hero-atmos-top: #eef6fd;
+  --hero-atmos-mid: #f8fafc;
+  --hero-dome: rgb(14 165 233 / 0.08);
+  --hero-dome-soft: rgb(56 189 248 / 0.05);
+  --hero-spotlight-wash: rgb(14 165 233 / 0.055);
+  --hero-grid-line: rgb(15 23 42 / 0.032);
+  --hero-noise-opacity: 0.02;
+  --hero-noise-blend: soft-light;
+  --hero-rim: rgb(255 255 255 / 0.92);
+  --hero-shadow: rgb(15 23 42 / 0.12);
+  --hero-bezel-edge: rgb(2 132 199 / 0.22);
+  --hero-dot-active: #0284c7;
+  --ring: var(--hero-accent);
+  color-scheme: light;
+}
+.dark .gitvision-hero {
+  --background: #0b0e14;
+  --hero-seam: #0f0f12;
+  --foreground: #f0f4f8;
+  --card: #10141c;
+  --card-foreground: #f0f4f8;
+  --muted: #18202d;
+  --muted-foreground: #93a1b5;
+  --border: #222a38;
+  --hero-border-strong: #313c4f;
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --hero-surface-elevated: #141923;
+  --hero-surface-inset: #0d1118;
+  --hero-surface-glass: rgb(16 20 28 / 0.86);
+  --hero-accent: #7cc0ff;
+  --hero-accent-soft: #7cc0ff;
+  --hero-accent-muted: rgb(124 192 255 / 0.12);
+  --hero-accent-border: rgb(124 192 255 / 0.3);
+  --hero-cited-wash: rgb(124 192 255 / 0.09);
+  --hero-primary-top: #2563eb;
+  --hero-primary-bg: #1d4ed8;
+  --hero-primary-hover-bottom: #1e40af;
+  --hero-primary-disabled-bg: #1c2432;
+  --hero-primary-disabled-ink: #8c9bb3;
+  --hero-primary-border: rgb(255 255 255 / 0.14);
+  --hero-primary-border-hover: rgb(255 255 255 / 0.24);
+  --hero-primary-inset: rgb(191 219 254 / 0.42);
+  --hero-primary-shadow: rgb(0 0 0 / 0.28);
+  --hero-primary-glow: rgb(37 99 235 / 0.38);
+  --hero-primary-glow-hover: rgb(29 78 216 / 0.46);
+  --hero-add: #3fb950;
+  --hero-add-wash: rgb(63 185 80 / 0.08);
+  --hero-remove: #f87171;
+  --hero-remove-wash: rgb(248 113 113 / 0.09);
+  --hero-mod: #d29922;
+  --hero-syntax-plain: #e6edf3;
+  --hero-syntax-keyword: #79c0ff;
+  --hero-syntax-function: #d2a8ff;
+  --hero-syntax-string: #a5d6ff;
+  --hero-syntax-comment: #8b949e;
+  --hero-syntax-lineno: #8b949e;
+  --hero-atmos-top: #101827;
+  --hero-atmos-mid: #0d121c;
+  --hero-dome: rgb(124 192 255 / 0.13);
+  --hero-dome-soft: rgb(56 189 248 / 0.06);
+  --hero-spotlight-wash: rgb(124 192 255 / 0.055);
+  --hero-grid-line: rgb(255 255 255 / 0.026);
+  --hero-noise-opacity: 0.028;
+  --hero-noise-blend: overlay;
+  --hero-rim: rgb(255 255 255 / 0.065);
+  --hero-shadow: rgb(0 0 0 / 0.62);
+  --hero-bezel-edge: rgb(124 192 255 / 0.28);
+  --hero-dot-active: #7cc0ff;
+  color-scheme: dark;
+}
+
+.gitvision-hero .hero-accent {
+  color: var(--hero-accent);
+}
+
+/* Realistic 4-layer atmosphere */
+.gitvision-hero .hero-atmosphere {
+  background: linear-gradient(
+    180deg,
+    var(--hero-atmos-top) 0%,
+    var(--hero-atmos-mid) 38%,
+    var(--background) 72%,
+    var(--hero-seam) 100%
+  );
+}
+.gitvision-hero .hero-horizon-dome {
+  background:
+    radial-gradient(
+      ellipse 46% 42% at 50% 44%,
+      var(--hero-dome) 0%,
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 34% 32% at 50% 20%,
+      var(--hero-dome-soft) 0%,
+      transparent 74%
+    );
+}
+.gitvision-hero .hero-grid {
+  background-image:
+    linear-gradient(to right, var(--hero-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--hero-grid-line) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: center top;
+  mask-image: radial-gradient(
+    ellipse 68% 52% at 50% 18%,
+    black 0%,
+    transparent 100%
+  );
+}
+.gitvision-hero .hero-grain {
+  opacity: var(--hero-noise-opacity);
+  mix-blend-mode: var(--hero-noise-blend);
+}
+.gitvision-hero .hero-spotlight {
+  background: none;
+}
+
+/* Command bar & keycap */
+.gitvision-hero .hero-badge-chip {
+  background: var(--hero-surface-glass);
+  box-shadow:
+    inset 0 1px 0 var(--hero-rim),
+    0 1px 2px rgb(0 0 0 / 0.06);
+  backdrop-filter: blur(10px);
+}
+.gitvision-hero .hero-search {
+  background: var(--hero-surface-glass);
+  box-shadow:
+    inset 0 1px 0 var(--hero-rim),
+    0 8px 28px -18px var(--hero-shadow);
+  backdrop-filter: blur(12px);
+  transition:
+    border-color var(--hero-feedback, 150ms) cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow var(--hero-feedback, 150ms) cubic-bezier(0.22, 1, 0.36, 1);
+}
+.gitvision-hero .hero-search:focus-within {
+  border-color: var(--hero-accent-border);
+  box-shadow:
+    inset 0 1px 0 var(--hero-rim),
+    0 0 0 3px color-mix(in srgb, var(--hero-accent) 18%, transparent),
+    0 12px 32px -18px var(--hero-shadow);
+}
+.gitvision-hero .hero-search[data-invalid="true"],
+.gitvision-hero .hero-search[data-invalid="true"]:focus-within {
+  border-color: var(--hero-remove);
+  box-shadow:
+    inset 0 1px 0 var(--hero-rim),
+    0 0 0 3px color-mix(in srgb, var(--hero-remove) 18%, transparent),
+    0 10px 26px -18px var(--hero-shadow);
+}
+.gitvision-hero .hero-keycap {
+  background: var(--hero-surface-elevated);
+  box-shadow:
+    inset 0 1px 0 var(--hero-rim),
+    0 1px 0 var(--hero-border-strong);
+}
+
+/* Tactile stats rail */
+.gitvision-hero .hero-stats-rail {
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Preview bezel: quiet single hairline highlight along the top edge */
+.gitvision-hero .hero-workbench-shell {
+  position: relative;
+  border-radius: 18px;
+  padding: 1px;
+  background: linear-gradient(
+    180deg,
+    var(--hero-border-strong) 0%,
+    var(--border) 42%,
+    color-mix(in srgb, var(--border) 55%, transparent) 100%
+  );
+  box-shadow:
+    0 32px 80px -36px var(--hero-shadow),
+    0 2px 10px -2px color-mix(in srgb, var(--hero-shadow) 45%, transparent);
+}
+.gitvision-hero .hero-workbench-shell::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  left: 16%;
+  right: 16%;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--hero-bezel-edge),
+    transparent
+  );
+}
+.gitvision-hero .hero-workbench {
+  box-shadow: inset 0 1px 0 var(--hero-rim);
+}
+
+/* Syntax & diff utilities (verified >= 4.5:1 across card, inset, cited & diff washes) */
+.gitvision-hero .hero-syntax-plain {
+  color: var(--hero-syntax-plain);
+}
+.gitvision-hero .hero-syntax-keyword {
+  color: var(--hero-syntax-keyword);
+}
+.gitvision-hero .hero-syntax-function {
+  color: var(--hero-syntax-function);
+}
+.gitvision-hero .hero-syntax-string {
+  color: var(--hero-syntax-string);
+}
+.gitvision-hero .hero-syntax-comment {
+  color: var(--hero-syntax-comment);
+}
+.gitvision-hero .hero-syntax-lineno {
+  color: var(--hero-syntax-lineno);
+}
+.gitvision-hero .hero-diff-add {
+  color: var(--hero-add);
+}
+.gitvision-hero .hero-diff-remove {
+  color: var(--hero-remove);
+}
+.gitvision-hero .hero-diff-mod {
+  color: var(--hero-mod);
+}
+.gitvision-hero .hero-line-add {
+  background: var(--hero-add-wash);
+}
+.gitvision-hero .hero-line-remove {
+  background: var(--hero-remove-wash);
+}
+.gitvision-hero .hero-line-cited {
+  background: color-mix(in srgb, var(--hero-cited-wash) 42%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--hero-accent) 60%, transparent);
+}
+.gitvision-hero .hero-line-cited-active {
+  background: var(--hero-cited-wash);
+  box-shadow: inset 2px 0 0 var(--hero-accent);
+}
+
+/* Tactile button system — GPU-friendly transform, opacity & matched 3-layer shadows */
+.gitvision-hero .hero-btn-primary,
+.gitvision-hero .hero-btn-secondary,
+.gitvision-hero .hero-btn-ghost {
+  position: relative;
+  cursor: pointer;
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-position 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.gitvision-hero .hero-btn-primary {
+  overflow: hidden;
+  border: 1px solid var(--hero-primary-border);
+  background-image: linear-gradient(
+    180deg,
+    var(--hero-primary-top) 0%,
+    var(--hero-primary-bg) 50%,
+    var(--hero-primary-hover-bottom) 100%
+  );
+  background-size: 100% 200%;
+  background-position: 0 0;
+  color: #ffffff;
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-position 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow:
+    inset 0 1px 0 var(--hero-primary-inset),
+    0 1px 2px var(--hero-primary-shadow),
+    0 6px 16px -6px var(--hero-primary-glow);
+}
+.gitvision-hero .hero-btn-primary:disabled {
+  background-image: none;
+  background-color: var(--hero-primary-disabled-bg);
+  border-color: var(--border);
+  color: var(--hero-primary-disabled-ink);
+  box-shadow: none;
+  transform: none;
+  cursor: not-allowed;
+}
+.gitvision-hero .hero-btn-sheen {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transform: translateX(-110%);
+  background: linear-gradient(
+    105deg,
+    transparent 20%,
+    rgb(255 255 255 / 0.16) 50%,
+    transparent 80%
+  );
+  transition: none;
+}
+
+.gitvision-hero .hero-btn-secondary {
+  border: 1px solid var(--border);
+  background: var(--hero-surface-elevated);
+  color: var(--foreground);
+  box-shadow:
+    inset 0 1px 0 var(--hero-rim),
+    0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+.gitvision-hero .hero-btn-ghost {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.gitvision-hero :where(a, button, input):focus-visible {
+  outline: 2px solid var(--hero-accent);
+  outline-offset: 3px;
+}
+.gitvision-hero .hero-search input:focus-visible {
+  outline: none;
+  outline-width: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .gitvision-hero .hero-spotlight {
+    background: radial-gradient(
+      600px circle at var(--spotlight-x, 50%) var(--spotlight-y, 20%),
+      var(--hero-spotlight-wash),
+      transparent 70%
+    );
+  }
+  .gitvision-hero .hero-btn-primary:hover:not(:disabled) {
+    background-position: 0 100%;
+    border-color: var(--hero-primary-border-hover);
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 1px 0 rgb(191 219 254 / 0.5),
+      0 2px 4px var(--hero-primary-shadow),
+      0 10px 22px -6px var(--hero-primary-glow-hover);
+  }
+  .gitvision-hero .hero-btn-primary:hover:not(:disabled) .hero-btn-sheen {
+    opacity: 1;
+    transform: translateX(110%);
+    transition:
+      transform 500ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 120ms ease-out;
+  }
+  .gitvision-hero .hero-btn-secondary:hover:not(:disabled) {
+    border-color: var(--hero-border-strong);
+    background: color-mix(in srgb, var(--hero-surface-elevated) 92%, var(--foreground));
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 1px 0 var(--hero-rim),
+      0 4px 10px -4px var(--hero-shadow);
+  }
+  .gitvision-hero .hero-btn-secondary:hover:not(:disabled) .hero-btn-icon {
+    color: var(--hero-accent);
+  }
+  .gitvision-hero .hero-btn-ghost:hover:not(:disabled) {
+    background: var(--hero-surface-elevated);
+    color: var(--foreground);
+  }
+  .gitvision-hero .hero-btn-ghost:hover:not(:disabled) .hero-btn-icon {
+    color: var(--hero-accent);
+  }
+}
+
+/* Keep :active after :hover (LVHA order) so press feedback overrides hover lift on fine pointers. */
+.gitvision-hero .hero-btn-primary:active:not(:disabled) {
+  transform: translateY(1px) scale(0.97);
+  transition-duration: 90ms;
+  transition-timing-function: ease-out;
+  box-shadow:
+    inset 0 2px 4px rgb(0 0 0 / 0.38),
+    0 0 0 rgb(0 0 0 / 0),
+    0 1px 2px rgb(0 0 0 / 0.18);
+}
+.gitvision-hero .hero-btn-secondary:active:not(:disabled) {
+  transform: translateY(1px) scale(0.97);
+  transition-duration: 90ms;
+  transition-timing-function: ease-out;
+  box-shadow:
+    inset 0 2px 4px rgb(0 0 0 / 0.16),
+    0 0 0 rgb(0 0 0 / 0);
+}
+.gitvision-hero .hero-btn-ghost:active:not(:disabled) {
+  transform: scale(0.98);
+  transition-duration: 90ms;
+  transition-timing-function: ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gitvision-hero *,
+  .gitvision-hero *::before,
+  .gitvision-hero *::after {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+  .gitvision-hero .hero-btn-sheen {
+    display: none;
+  }
+}
+
+/* Shiki dual-theme tokens for chat code blocks (light inline default, dark override). */
+.dark .chat-shiki-token {
+  color: var(--shiki-dark) !important;
 }

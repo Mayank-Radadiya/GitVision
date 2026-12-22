@@ -3,14 +3,14 @@
  * SIDEBAR NAVIGATION SECTION COMPONENT
  * =============================================================================
  *
- * Groups navigation items under a section label.
- * Renders a list of SidebarNavItem components.
+ * Groups navigation items under a semantic section and list.
  *
  * @module Sidebar/components/SidebarNavSection
  */
 
 "use client";
 
+import { useId } from "react";
 import { usePathname } from "next/navigation";
 import { cn } from "@/shared/lib/utils";
 import { NavItem } from "../sidebar.constants";
@@ -27,6 +27,8 @@ interface SidebarNavSectionProps {
   items: NavItem[];
   /** Whether sidebar is collapsed */
   isCollapsed: boolean;
+  /** Unique layout scope so desktop and mobile active indicators never collide */
+  instanceId?: string;
 }
 
 // =============================================================================
@@ -34,38 +36,47 @@ interface SidebarNavSectionProps {
 // =============================================================================
 
 /**
- * Navigation section with label and items
- *
- * Features:
- * - Section label hidden when collapsed
- * - Maps items to SidebarNavItem components
- * - Automatically determines active state
+ * Navigation section with accessible label and semantic list
  */
 export function SidebarNavSection({
   label,
   items,
   isCollapsed,
+  instanceId = "desktop",
 }: SidebarNavSectionProps) {
   const pathname = usePathname();
+  const headingId = useId();
 
   return (
-    <div className={cn("space-y-1", isCollapsed ? "px-2" : "px-3")}>
+    <section
+      aria-labelledby={!isCollapsed ? headingId : undefined}
+      aria-label={isCollapsed ? label : undefined}
+      className={cn(isCollapsed ? "px-2" : "px-3")}
+    >
       {/* Section Label - Hidden when collapsed */}
       {!isCollapsed && (
-        <p className="text-muted-foreground/70 mb-3 px-3 text-xs font-semibold tracking-wider uppercase">
+        <h2
+          id={headingId}
+          className="text-muted-foreground/65 mb-2 px-3 text-xs font-semibold tracking-wide select-none"
+        >
           {label}
-        </p>
+        </h2>
       )}
 
       {/* Navigation Items */}
-      {items.map((item) => (
-        <SidebarNavItem
-          key={item.name}
-          item={item}
-          isActive={pathname === item.href || pathname.startsWith(item.href)}
-          isCollapsed={isCollapsed}
-        />
-      ))}
-    </div>
+      <ul className="space-y-1">
+        {items.map((item) => (
+          <SidebarNavItem
+            key={item.name}
+            item={item}
+            isActive={
+              pathname === item.href || pathname.startsWith(`${item.href}/`)
+            }
+            isCollapsed={isCollapsed}
+            instanceId={instanceId}
+          />
+        ))}
+      </ul>
+    </section>
   );
 }

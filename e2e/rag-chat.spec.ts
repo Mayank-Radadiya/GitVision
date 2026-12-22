@@ -20,34 +20,19 @@ import { expect, test } from "@playwright/test";
  */
 
 // ─────────────────────────────────────────────────────────────────────────────
-// GATED: the assertion below is the right assertion, but nothing can currently
-// reach it. Two independent causes, both verified by reading the code and the
-// database, and neither is fixable from inside an E2E spec:
+// GATED: `app/api/chat/route.ts` now populates `relatedFiles` and emits
+// `data-sources` on both the small-project full-context dump path and the
+// hybrid RAG path, and stale `embedding_status = 'completed'` rows with zero
+// embeddings are repaired when queried. This spec remains gated because the
+// target database currently has no pre-indexed project with embeddings ready
+// for citation click-through.
 //
-// 1. `app/api/chat/route.ts:523` — the "small dump" fast path
-//    (`isSmallProject(projectInfo.estimatedTokens)`) never assigns to
-//    `relatedFiles`; it is declared `[]` at `route.ts:485` and only written on
-//    the RAG branch at `route.ts:568`. `route.ts:601-606` emits the
-//    `data-sources` part only `if (relatedFiles.length > 0)`, so
-//    `chat-room.tsx:233-247` never sets `relatedFiles` and
-//    `chat-message.tsx:326` renders zero `CitationBadge`s. The user sees a
-//    perfectly good answer with no citations at all, and no code path in the
-//    UI can tell the difference.
-//
-// 2. The data behind that gate is self-contradictory. Every project in the
-//    database reports `embedding_status = 'completed'` while
-//    `estimated_tokens = 0` and `code_embeddings` holds zero rows. With
-//    `estimated_tokens = 0`, `isSmallProject(0)` is `0 < 150_000` → true, so
-//    cause (1) fires for both "completed" projects. The status flag is a lie
-//    left behind by an ingest run that wrote `project_files` but neither
-//    `estimated_tokens` nor a single embedding row.
-//
-// Once the small-dump path either populates `relatedFiles` or real embeddings
-// exist, delete this call. Everything below it is written to pass as-is.
+// Once a repository is indexed in the database (e.g. via e2e/ingestion.spec.ts),
+// remove this call. Everything below it is written to pass as-is.
 // ─────────────────────────────────────────────────────────────────────────────
 test.fixme(
   true,
-  "citation click-through cannot run: route.ts:523 small-dump path never sets relatedFiles, and every 'completed' project has estimated_tokens=0 with an empty code_embeddings table",
+  "citation click-through requires a pre-indexed project with embeddings in the database",
 );
 
 // Streaming an answer plus an embedding lookup is slow; be patient rather than
@@ -63,12 +48,12 @@ test.describe("RAG chat", () => {
   }) => {
     await page.goto("/chat");
 
-    // No name filter on purpose. `SelectTrigger` carries no `aria-label`
-    // (chat-landing.tsx:308-310) — its accessible name comes from the
-    // `SelectValue` child, which is the placeholder text *until* a project is
-    // picked and the project name afterwards. A name-filtered locator resolves
-    // to nothing the second time the picker is re-opened in the loop below.
-    const projectSelector = page.getByRole("combobox");
+    // Scoped by `aria-label` so it never collides with the history pane's
+    // `<select aria-label="Filter by project">` combobox, and stays stable
+    // after a project is selected (when `SelectValue` changes text).
+    const projectSelector = page.getByRole("combobox", {
+      name: "Select project for codebase chat",
+    });
     await expect(projectSelector).toBeVisible();
     await projectSelector.click();
 
@@ -94,9 +79,14 @@ test.describe("RAG chat", () => {
       await projectSelector.click();
       await page.getByRole("option", { name }).click();
 
-      const ready = page.getByText("Ready for codebase chat");
-      const notReady = page.getByText(/Embeddings required for|Indexing /);
-      await expect(ready.or(notReady)).toBeVisible();
+      const ready = page.getByText(
+        /Ready for codebase chat|Partial index — codebase chat works/,
+      );
+      const notReady = page.getByText(
+        /Index required for |Indexing |Indexing failed for /,
+      );
+      const retryButton = page.getByRole("button", { name: "Retry" });
+      await expect(ready.or(notReady).or(retryButton).first()).toBeVisible();
 
       if (await ready.isVisible()) {
         readyProject = name;
@@ -152,28 +142,28 @@ test.describe("RAG chat", () => {
     // HTTP 200 and renders an in-page error instead. So a matching URL proves
     // nothing on its own; assert the two failure surfaces are absent.
     await expect(
-      page.getByRole("heading", { name: "Failed to load project" }),
+      page.getByRole("heading", { name: "Could not open this repository" }),
     ).toHaveCount(0);
     await expect(
       page.getByRole("heading", { name: "Resource Not Found" }),
     ).toHaveCount(0);
 
-    await expect(
-      page.getByRole("heading", { name: "Source Code", level: 2 }),
-    ).toBeVisible();
     await expect(page.getByRole("tree", { name: "Project files" })).toBeVisible();
     await expect(page.getByText(/^\d+ files$/)).toBeVisible();
 
     // The decisive assertion. The viewer silently falls back to a
     // README/first-file auto-selection when `?file=` matches nothing
-    // (code-viewer/index.tsx:66-72), so merely rendering the tree would pass
-    // on a citation pointing at a file that does not exist. `file-tree.tsx:
-    // 183-186` puts the real relative path in `data-path` on the selected
-    // row, so matching that attribute is what proves the citation resolved to
-    // the file it claimed — and it is a claim about the DOM, not about a
-    // breadcrumb string whose exact rendering is not pinned anywhere.
+    // (code-viewer/index.tsx), so merely rendering the tree would pass on a
+    // citation pointing at a file that does not exist. `file-tree.tsx` puts
+    // the leading-slash path in `data-path` on the selected row, so matching
+    // that attribute proves the citation resolved to the exact file it claimed.
+    const expectedViewerPath = citedFile
+      ? citedFile.startsWith("/")
+        ? citedFile
+        : `/${citedFile}`
+      : "";
     await expect(
       page.locator('[role="treeitem"][aria-selected="true"]'),
-    ).toHaveAttribute("data-path", citedFile ?? "");
+    ).toHaveAttribute("data-path", expectedViewerPath);
   });
 });

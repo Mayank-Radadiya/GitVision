@@ -121,6 +121,10 @@ export function categorizeModelError(error: unknown): {
     error;
 
   const name = (cause as { name?: string })?.name ?? err?.name ?? "";
+  const message =
+    typeof cause === "string"
+      ? cause
+      : ((cause as { message?: string })?.message ?? "");
   const statusCode =
     (cause as { statusCode?: number })?.statusCode ?? err?.statusCode;
 
@@ -136,7 +140,11 @@ export function categorizeModelError(error: unknown): {
       message: CHAT_ERROR_META.model_error.message,
     };
   }
-  if (name === "TimeoutError" || name.includes("Timeout")) {
+  if (
+    name === "TimeoutError" ||
+    name.includes("Timeout") ||
+    /timeout/i.test(message)
+  ) {
     return { code: "timeout", message: CHAT_ERROR_META.timeout.message };
   }
   return { code: "model_error", message: CHAT_ERROR_META.model_error.message };

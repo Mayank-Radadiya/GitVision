@@ -1,5 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import { redirect, notFound } from "next/navigation";
+import { TRPCError } from "@trpc/server";
 import { caller } from "@/src/lib/trpc/server";
 import { ChatRoom } from "@/src/features/chat/components/chat-room";
 
@@ -23,36 +24,39 @@ export default async function ChatDetailPage({
   let chatData;
   try {
     chatData = await caller.chat.getById({ chatId });
-  } catch {
-    notFound();
+  } catch (error) {
+    if (
+      error instanceof TRPCError &&
+      (error.code === "NOT_FOUND" || error.code === "BAD_REQUEST")
+    ) {
+      notFound();
+    }
+    throw error;
   }
 
   return (
-    <div className="h-screen bg-linear-to-br from-background via-background/95 to-background/90">
-      <ChatRoom
-        chatId={chatData.id}
-        projectId={chatData.projectId}
-        // Joined in by chat.getById — no second query needed for the name.
-        projectName={chatData.projectName ?? undefined}
-        // Also joined in / parsed by chat.getById, for the F-03 starter chips.
-        projectLanguages={chatData.languages}
-        projectDependencies={chatData.dependencies}
-        // F-09: pre-fills the input with a file inquiry when arriving from
-        // the code viewer's "Ask About This File" button.
-        initialFilePath={file}
-        type={chatData.type as "project" | "general"}
-        title={chatData.title}
-        // F-07: the server already answers whether older rows were held back
-        // at MAX_MESSAGE_LIMIT — the room renders the banner from this flag.
-        hasMoreMessages={chatData.hasMoreMessages}
-        initialMessages={chatData.messages.map((m) => ({
-          id: m.id,
-          role: m.role as "user" | "assistant" | "system",
-          content: m.content,
-          relatedFiles: m.relatedFiles as string[] | undefined,
-          createdAt: m.createdAt,
-        }))}
-      />
-    </div>
+    <ChatRoom
+      key={chatData.id}
+      chatId={chatData.id}
+      projectId={chatData.projectId}
+      projectName={chatData.projectName ?? undefined}
+      projectEmbeddingStatus={chatData.embeddingStatus ?? null}
+      projectEmbeddingError={chatData.embeddingError ?? null}
+      projectLanguages={chatData.languages}
+      projectDependencies={chatData.dependencies}
+      initialFilePath={file}
+      type={chatData.type as "project" | "general"}
+      title={chatData.title}
+      hasMoreMessages={chatData.hasMoreMessages}
+      messageLimit={chatData.messageLimit}
+      oldestCursor={chatData.oldestCursor}
+      initialMessages={chatData.messages.map((m) => ({
+        id: m.id,
+        role: m.role as "user" | "assistant" | "system",
+        content: m.content,
+        relatedFiles: m.relatedFiles as string[] | undefined,
+        createdAt: m.createdAt,
+      }))}
+    />
   );
 }

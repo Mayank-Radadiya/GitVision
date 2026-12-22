@@ -3,15 +3,23 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { LLM_SETTINGS } from "@/src/lib/llm/config";
 import { logger } from "@/src/lib/logger";
 
-if (!process.env.GEMINI_API_KEY) {
-  throw new Error("GEMINI_API_KEY is Missing");
+let cachedApiKey: string | null = null;
+let googleClient: ReturnType<typeof createGoogleGenerativeAI> | null = null;
+
+function getGoogleClient() {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY is Missing");
+  }
+  if (!googleClient || cachedApiKey !== apiKey) {
+    googleClient = createGoogleGenerativeAI({ apiKey });
+    cachedApiKey = apiKey;
+  }
+  return googleClient;
 }
 
-const google = createGoogleGenerativeAI({
-  apiKey: process.env.GEMINI_API_KEY,
-});
-
 export const aISummariesCommit = async (diff: string) => {
+  const google = getGoogleClient();
   try {
     // https//github.com/OwnerName/repoName/commit/commitHash/diff
     //https://github.com/Mayank-Radadiya/Sundown-Studio/commit/5c18b1c3e7efacd7e621f7a9aaeeedbd55ac2211.diff

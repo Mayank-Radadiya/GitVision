@@ -30,7 +30,7 @@ import { projectFiles } from "@/db/schema";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import * as tar from "tar-stream";
 import { createGunzip } from "zlib";
-import { computeHash } from "@/src/features/rag/services/code-chunker";
+import { computeHash, detectLanguage } from "@/src/features/rag/services/code-chunker";
 import { GITHUB_CONFIG } from "../constants";
 import { GitHubError, GitHubValidationError, GitHubAPIError } from "../errors";
 import { fetchRepoTarballStream } from "../client";
@@ -104,15 +104,22 @@ export async function resyncRepositoryFiles(
   } = outcome;
 
   // ── Phase 2: write. Nothing above this line touched the database. ──
-  if (upserts.length > 0) {
+  // Batch upserts to stay comfortably inside Postgres parameter / Neon HTTP limits.
+  const UPSERT_BATCH_SIZE = 50;
+  for (let i = 0; i < upserts.length; i += UPSERT_BATCH_SIZE) {
+    const batch = upserts.slice(i, i + UPSERT_BATCH_SIZE);
     await db
       .insert(projectFiles)
-      .values(upserts)
+      .values(batch)
       .onConflictDoUpdate({
         target: [projectFiles.projectId, projectFiles.fileName],
         set: {
           code: sql`excluded.code`,
-          hash: sql`excluded.hash`,
+          language: sql`excluded.language`,
+          // Intentionally keep the previous `hash` until `processFileForRag`
+          // succeeds in re-embedding this file. Updating `hash` here made
+          // `processFileForRag` think the stale old embeddings were already
+          // up to date and permanently skipped re-embedding modified files.
           updatedAt: new Date(),
         },
       });
@@ -208,8 +215,9 @@ interface DiffState {
   upserts: {
     fileName: string;
     code: string;
+    language: string;
     projectId: string;
-    hash: string;
+    hash: string | null;
     createdAt: Date;
     updatedAt: Date;
   }[];
@@ -317,8 +325,13 @@ function diffTarball(
         state.upserts.push({
           fileName: cleanPath,
           code: content,
+          language: detectLanguage(cleanPath) || "unknown",
           projectId,
-          hash,
+          // Leave hash null until processFileForRag succeeds so a newly added
+          // file that fails embedding is retried on the next re-sync instead of
+          // being skipped forever. Existing rows keep their prior hash via the
+          // onConflictDoUpdate set clause above.
+          hash: null,
           createdAt: new Date(),
           updatedAt: new Date(),
         });

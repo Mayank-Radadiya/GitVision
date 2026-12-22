@@ -5,7 +5,7 @@
 
 import { db } from "@/db";
 import { codeEmbeddings, projectFiles } from "@/db/schema";
-import { cosineDistance, sql, eq, and, asc } from "drizzle-orm";
+import { cosineDistance, sql, eq, and, asc, count } from "drizzle-orm";
 import { estimateTokens, fitToBudget } from "@/src/lib/llm/budget";
 import { logger } from "@/src/lib/logger";
 import { RAG_CONFIG } from "@/src/lib/rag/rag.config";
@@ -17,6 +17,8 @@ export interface SearchResult {
   chunkIndex: number;
   tokenCount: number;
   similarity: number;
+  /** Reciprocal Rank Fusion score when returned from hybrid search. */
+  rrfScore?: number;
 }
 
 /** Reciprocal Rank Fusion constant. The paper's k; 60 is the published default. */
@@ -42,7 +44,10 @@ function reciprocalRankFusion(lists: SearchResult[][]): SearchResult[] {
   }
   return [...merged.values()]
     .sort((a, b) => b.score - a.score)
-    .map((entry) => entry.result);
+    .map((entry) => ({
+      ...entry.result,
+      rrfScore: entry.score,
+    }));
 }
 
 /**
@@ -107,7 +112,7 @@ export async function searchSimilarCode(
       (result) => Number(result.similarity) >= minSimilarity,
     );
 
-    if (!query) {
+    if (!query || !query.trim()) {
       return dense.slice(0, limit);
     }
 
@@ -166,11 +171,11 @@ export async function getProjectContext(projectId: string): Promise<{
       .from(projectFiles)
       .where(eq(projectFiles.projectId, projectId)),
     db
-      .select({ count: sql<number>`count(*)` })
+      .select({ count: count().mapWith(Number) })
       .from(projectFiles)
       .where(eq(projectFiles.projectId, projectId)),
     db
-      .select({ count: sql<number>`count(*)` })
+      .select({ count: count().mapWith(Number) })
       .from(codeEmbeddings)
       .where(eq(codeEmbeddings.projectId, projectId)),
   ]);
@@ -181,8 +186,8 @@ export async function getProjectContext(projectId: string): Promise<{
 
   return {
     languages,
-    totalFiles: filesResult[0]?.count || 0,
-    totalEmbeddings: embeddingsResult[0]?.count || 0,
+    totalFiles: Number(filesResult[0]?.count ?? 0),
+    totalEmbeddings: Number(embeddingsResult[0]?.count ?? 0),
   };
 }
 
@@ -203,10 +208,11 @@ export function formatRetrievedContext(
   }
 
   let items = results.map((result, index) => {
+    const clampedSimilarity = Math.max(0, Math.min(1, Number(result.similarity) || 0));
     const text = `
 --- CODE CHUNK ${index + 1} ---
 File: ${result.filePath}
-Similarity: ${(result.similarity * 100).toFixed(1)}%
+Similarity: ${(clampedSimilarity * 100).toFixed(1)}%
 Token Count: ${result.tokenCount}
 
 ${result.chunkContent}
@@ -259,38 +265,46 @@ export function reRankResults(
   limit: number = 8,
 ): SearchResult[] {
   const terms = extractQueryTerms(query);
+  const maxRrf = results.reduce(
+    (max, r) => (r.rrfScore !== undefined && r.rrfScore > max ? r.rrfScore : max),
+    0,
+  );
+  const useRrf = maxRrf > 0;
 
   const scored = results.map((r) => {
-    let score = r.similarity;
+    // Preserve hybrid RRF consensus when present so sparse-only exact
+    // identifier matches are never buried by raw cosine similarity. Keep
+    // `r.similarity` untouched so downstream display stays an honest 0-1 value.
+    let rankScore = useRrf ? (r.rrfScore ?? 0) / maxRrf : Number(r.similarity) || 0;
 
     if (terms.length > 0) {
       const lowerContent = r.chunkContent.toLowerCase();
       const lowerPath = r.filePath.toLowerCase();
 
       for (const term of terms) {
-        if (lowerContent.includes(term)) score += 0.05;
-        if (lowerPath.includes(term)) score += 0.1;
+        if (lowerContent.includes(term)) rankScore += 0.05;
+        if (lowerPath.includes(term)) rankScore += 0.1;
       }
     }
 
-    return { ...r, similarity: score };
+    return { result: r, rankScore };
   });
 
   // Sort descending, then enforce max-3-per-file diversity
-  scored.sort((a, b) => b.similarity - a.similarity);
+  scored.sort((a, b) => b.rankScore - a.rankScore);
 
   const fileCounts: Record<string, number> = {};
   const diverse: SearchResult[] = [];
   const capped: SearchResult[] = [];
 
-  for (const r of scored) {
+  for (const entry of scored) {
     if (diverse.length >= limit) break;
-    const count = fileCounts[r.filePath] ?? 0;
+    const count = fileCounts[entry.result.filePath] ?? 0;
     if (count < 3) {
-      fileCounts[r.filePath] = count + 1;
-      diverse.push(r);
+      fileCounts[entry.result.filePath] = count + 1;
+      diverse.push(entry.result);
     } else {
-      capped.push(r);
+      capped.push(entry.result);
     }
   }
 
@@ -383,10 +397,10 @@ export function isSmallProject(estimatedTokens: number | null): boolean {
  * @param projectId - Project ID
  * @param maxTokens - Optional budget limit for context dump
  */
-export async function getAllProjectFilesForContext(
+export async function getAllProjectFilesWithSources(
   projectId: string,
   maxTokens?: number,
-): Promise<string> {
+): Promise<{ context: string; relatedFiles: string[]; truncated: boolean }> {
   try {
     const files = await db
       .select({
@@ -397,36 +411,65 @@ export async function getAllProjectFilesForContext(
       .from(projectFiles)
       .where(eq(projectFiles.projectId, projectId))
       .orderBy(asc(sql<number>`length(${projectFiles.code})`))
-      .limit(RAG_CONFIG.maxContextFiles);
+      .limit(RAG_CONFIG.maxContextFiles + 1);
 
     if (files.length === 0) {
-      return "No files found for this project.";
+      return {
+        context: "No files found for this project.",
+        relatedFiles: [],
+        truncated: false,
+      };
     }
 
-    let items = files.map((f) => {
+    const hitFileCap = files.length > RAG_CONFIG.maxContextFiles;
+    const boundedFiles = hitFileCap
+      ? files.slice(0, RAG_CONFIG.maxContextFiles)
+      : files;
+
+    let fileBodyTruncated = false;
+    let items = boundedFiles.map((f) => {
       const lang = f.language ?? f.fileName.split(".").pop() ?? "text";
-      const code =
-        f.code.length > RAG_CONFIG.maxFileChars
-          ? `${f.code.slice(0, RAG_CONFIG.maxFileChars)}\n// ... truncated`
-          : f.code;
+      const isTruncated = f.code.length > RAG_CONFIG.maxFileChars;
+      if (isTruncated) fileBodyTruncated = true;
+      const code = isTruncated
+        ? `${f.code.slice(0, RAG_CONFIG.maxFileChars)}\n// ... truncated`
+        : f.code;
       const text = `\`\`\`${lang}\n// File: ${f.fileName}\n${code}\n\`\`\``;
-      return { text, approxTokens: estimateTokens(text) };
+      return { fileName: f.fileName, text, approxTokens: estimateTokens(text) };
     });
 
+    let budgetTruncated = false;
     if (maxTokens !== undefined && maxTokens > 0) {
       const fit = fitToBudget(items, maxTokens);
       items = fit.included;
+      budgetTruncated = fit.truncated;
     }
 
     if (items.length === 0) {
-      return "No files could be fitted within the budget for this project.";
+      return {
+        context: "No files could be fitted within the budget for this project.",
+        relatedFiles: [],
+        truncated: true,
+      };
     }
 
-    return items.map((i) => i.text).join("\n\n");
+    return {
+      context: items.map((i) => i.text).join("\n\n"),
+      relatedFiles: items.map((i) => i.fileName),
+      truncated: hitFileCap || fileBodyTruncated || budgetTruncated,
+    };
   } catch (error) {
     logger.error("Error fetching all project files", error);
     throw new Error(
       `Failed to fetch project files: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+}
+
+export async function getAllProjectFilesForContext(
+  projectId: string,
+  maxTokens?: number,
+): Promise<string> {
+  const { context } = await getAllProjectFilesWithSources(projectId, maxTokens);
+  return context;
 }

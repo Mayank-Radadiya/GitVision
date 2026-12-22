@@ -30,7 +30,6 @@ interface MobileMenuButtonProps {
 
 /**
  * Floating menu button for mobile viewport
- * Fixed position in top-left corner
  */
 export function MobileMenuButton({ onClick }: MobileMenuButtonProps) {
   return (
@@ -39,9 +38,9 @@ export function MobileMenuButton({ onClick }: MobileMenuButtonProps) {
       size="icon"
       onClick={onClick}
       aria-label="Open navigation menu"
-      className="bg-background/80 fixed top-4 left-4 z-50 h-10 w-10 rounded-xl shadow-lg backdrop-blur-sm md:hidden"
+      className="bg-sidebar/95 border-sidebar-border fixed top-3.5 left-3.5 z-50 h-9 w-9 rounded-lg border shadow-sm backdrop-blur-sm md:hidden"
     >
-      <Menu className="h-5 w-5" />
+      <Menu className="h-4.5 w-4.5" aria-hidden="true" />
     </Button>
   );
 }
@@ -59,7 +58,6 @@ interface MobileOverlayProps {
 
 /**
  * Semi-transparent backdrop behind mobile sidebar
- * Clicking closes the sidebar
  */
 export function MobileOverlay({ isOpen, onClose }: MobileOverlayProps) {
   return (
@@ -69,9 +67,10 @@ export function MobileOverlay({ isOpen, onClose }: MobileOverlayProps) {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
           onClick={onClose}
           aria-hidden="true"
-          className="bg-background/80 fixed inset-0 z-90 backdrop-blur-sm md:hidden"
+          className="bg-background/75 fixed inset-0 z-90 backdrop-blur-xs md:hidden"
         />
       )}
     </AnimatePresence>
@@ -93,7 +92,6 @@ interface MobileDrawerProps {
 
 /**
  * Slide-in drawer container for mobile sidebar
- * Includes close button and glass effect background
  */
 export function MobileDrawer({ isOpen, onClose, children }: MobileDrawerProps) {
   return (
@@ -119,16 +117,16 @@ export function MobileDrawer({ isOpen, onClose, children }: MobileDrawerProps) {
                 <DialogPrimitive.Title className="sr-only">
                   Navigation menu
                 </DialogPrimitive.Title>
-                <div className="bg-background/95 relative h-full shadow-2xl backdrop-blur-xl">
+                <div className="bg-sidebar text-sidebar-foreground border-sidebar-border relative h-full border-r shadow-2xl">
                   {/* Close Button */}
                   <Button
                     variant="ghost"
                     size="icon"
                     onClick={onClose}
                     aria-label="Close navigation menu"
-                    className="absolute top-3 right-3 h-8 w-8 rounded-lg"
+                    className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground absolute top-3.5 right-3 z-10 h-8 w-8 rounded-lg"
                   >
-                    <X className="h-4 w-4" />
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </Button>
                   {children}
                 </div>

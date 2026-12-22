@@ -2,42 +2,98 @@
 
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
-import { useEffect, useMemo, useRef, useCallback, useState } from "react";
-import { ArrowLeft, FolderGit2, Sparkles } from "lucide-react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useCallback,
+  useState,
+} from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import {
+  ArrowDown,
+  ArrowLeft,
+  Code2,
+  FolderGit2,
+  History,
+  Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Sparkles,
+  ChevronUp,
+} from "lucide-react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import toast from "react-hot-toast";
+import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/src/shared/components/ui/button";
+import { Badge } from "@/src/shared/components/ui/badge";
 import { ChatMessage } from "./chat-message";
 import { ChatInput } from "./chat-input";
 import { ChatErrorCard } from "./chat-error";
+import { ChatActionsMenu } from "./chat-actions-menu";
+import { ChatHistoryList } from "./chat-history-list";
 import {
+  IndexingStatusBanner,
+  type IndexingStateInfo,
+} from "./indexing-status-banner";
+import {
+  CHAT_ERROR_META,
   parseChatError,
   type ChatErrorInfo,
 } from "@/src/shared/lib/chat-errors";
 import { getStarterChips } from "@/src/features/chat/lib/starter-chips";
-import { ChatActionsMenu } from "./chat-actions-menu";
-import { motion, AnimatePresence } from "framer-motion";
+import {
+  isTerminalStatus,
+  type IndexingProgressEvent,
+} from "@/src/lib/embedding-progress";
+import { extractMessageText } from "@/src/shared/lib/message-extractor";
+import { MAX_CHAT_INPUT_CHARS } from "@/src/lib/validation/schemas";
+import { trpc } from "@/src/lib/trpc/client";
+import { logger } from "@/src/lib/logger";
+
+const MAX_WIRE_MESSAGES = 40;
+const MAX_WIRE_CHARS = Math.floor(MAX_CHAT_INPUT_CHARS * 0.85);
+
+/**
+ * Keep the trailing window of messages sent to `/api/chat` inside the route's
+ * validation caps so conversations with 100+ messages (or after clicking
+ * "Load earlier messages") never fail with HTTP 400 "Too many messages".
+ */
+function trimMessagesForRequest<T>(messages: T[]): T[] {
+  if (messages.length === 0) return messages;
+  const kept: T[] = [];
+  let usedChars = 0;
+
+  for (let i = messages.length - 1; i >= 0 && kept.length < MAX_WIRE_MESSAGES; i--) {
+    const msg = messages[i];
+    const len = extractMessageText(msg).length;
+    if (kept.length > 0 && usedChars + len > MAX_WIRE_CHARS) break;
+    kept.push(msg);
+    usedChars += len;
+  }
+
+  return kept.reverse();
+}
 
 interface ChatRoomProps {
   chatId: string;
   projectId?: string | null;
   projectName?: string;
+  projectEmbeddingStatus?: string | null;
+  projectEmbeddingError?: string | null;
   /** Language names, most-shared first — drives the starter chips (F-03). */
   projectLanguages?: string[];
   /** `package.json` dependency names — gates the auth starter chip. */
   projectDependencies?: string[];
   type: "project" | "general";
   title: string;
-  /**
-   * True when the server held back older rows at MAX_MESSAGE_LIMIT (F-07).
-   * Drives the "earlier history not loaded" banner — never inferred from
-   * `messages.length`, which would lie for short chats if the cap changed.
-   */
+  /** True when older rows exist beyond the initial page. */
   hasMoreMessages?: boolean;
-  /**
-   * File path from `?file=` — the code viewer's "Ask About This File" (F-09).
-   * Pre-fills the input with a file inquiry; the query classifier already
-   * treats a prompt naming a source file as `file-specific`.
-   */
+  messageLimit?: number;
+  oldestCursor?: { createdAt: string; id: string } | null;
+  /** File path from `?file=` — code viewer's "Ask About This File" (F-09). */
   initialFilePath?: string;
   initialMessages?: Array<{
     id: string;
@@ -47,29 +103,6 @@ interface ChatRoomProps {
     createdAt: Date;
   }>;
 }
-
-// ---------------------------------------------------------------------------
-// Types matching the data events sent by the server.
-// The AI SDK data-stream protocol names custom parts "data-<name>" and wraps
-// the payload in a `data` field, so the server's `{ type: "data-sources",
-// data: { files } }` arrives here as that exact shape.
-// ---------------------------------------------------------------------------
-
-interface StatusEvent {
-  type: "data-status";
-  data: { type: "status"; value: "rewriting" | "searching" | "ranking" };
-}
-
-interface SourcesEvent {
-  type: "data-sources";
-  data: { type: "sources"; files: string[] };
-}
-
-type DataEvent = StatusEvent | SourcesEvent;
-
-// ---------------------------------------------------------------------------
-// v7 UIMessage helpers — text lives in `parts`, not `content`
-// ---------------------------------------------------------------------------
 
 /** Concatenate the text parts of a UI message (empty string while streaming). */
 function getMessageText(message: {
@@ -81,25 +114,20 @@ function getMessageText(message: {
     .join("");
 }
 
-// ---------------------------------------------------------------------------
-// Shimmer skeleton shown while retrieval is running (before first token)
-// ---------------------------------------------------------------------------
-
 const RETRIEVAL_PHASE_LABELS: Record<
   "rewriting" | "searching" | "ranking",
   string
 > = {
-  rewriting: "Rewriting query...",
-  searching: "Searching codebase...",
-  ranking: "Ranking results...",
+  rewriting: "Rewriting query with conversation context...",
+  searching: "Searching repository source code...",
+  ranking: "Ranking relevant code chunks...",
 };
 
-// A general chat has no project record to read, so F-03 leaves its suggestions
-// as the hand-written general-purpose ones.
 const GENERAL_CHIPS = [
   "Explain React Server Components",
-  "Best practices for API design",
-  "Explain TCP vs UDP",
+  "Best practices for REST vs tRPC API design",
+  "How does PostgreSQL indexing affect latency?",
+  "Compare optimistic locking and transactions",
 ];
 
 function RetrievalSkeleton({
@@ -108,37 +136,39 @@ function RetrievalSkeleton({
   phase?: "rewriting" | "searching" | "ranking";
 }) {
   return (
-    <div className="group flex gap-3 px-4 py-5">
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-500">
+    <div className="flex gap-3 px-4 py-5" role="status" aria-live="polite">
+      <div className="border-primary/20 bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border">
         <Sparkles className="h-4 w-4 animate-pulse" />
       </div>
-      <div className="flex max-w-[85%] flex-col items-start gap-2">
-        <div className="bg-muted/40 border-border/30 rounded-2xl rounded-tl-md border px-4 py-3">
+      <div className="flex max-w-[85%] flex-1 flex-col items-start gap-1.5">
+        <span className="text-muted-foreground text-xs font-medium">
+          GitVision AI
+        </span>
+        <div className="border-border bg-card w-full max-w-md rounded-2xl rounded-tl-sm border px-4 py-3 shadow-xs">
           <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               <span
-                className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-400/60"
+                className="bg-primary/70 h-1.5 w-1.5 animate-bounce rounded-full"
                 style={{ animationDelay: "0ms", animationDuration: "1.2s" }}
               />
               <span
-                className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-400/60"
+                className="bg-primary/70 h-1.5 w-1.5 animate-bounce rounded-full"
                 style={{ animationDelay: "150ms", animationDuration: "1.2s" }}
               />
               <span
-                className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-400/60"
+                className="bg-primary/70 h-1.5 w-1.5 animate-bounce rounded-full"
                 style={{ animationDelay: "300ms", animationDuration: "1.2s" }}
               />
             </div>
-            <span className="text-muted-foreground/60 animate-pulse text-xs">
+            <span className="text-muted-foreground text-xs">
               {RETRIEVAL_PHASE_LABELS[phase]}
             </span>
           </div>
-          {/* Shimmer lines */}
           <div className="mt-3 space-y-2">
-            <div className="bg-muted-foreground/10 h-2.5 w-48 animate-pulse rounded-full" />
+            <div className="bg-muted h-2.5 w-4/5 animate-pulse rounded-full" />
             <div
-              className="bg-muted-foreground/8 h-2.5 w-36 animate-pulse rounded-full"
-              style={{ animationDelay: "100ms" }}
+              className="bg-muted/70 h-2.5 w-3/5 animate-pulse rounded-full"
+              style={{ animationDelay: "120ms" }}
             />
           </div>
         </div>
@@ -147,55 +177,82 @@ function RetrievalSkeleton({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Component
-// ---------------------------------------------------------------------------
-
 export function ChatRoom({
   chatId,
   projectId,
   projectName,
+  projectEmbeddingStatus,
+  projectEmbeddingError,
   projectLanguages = [],
   projectDependencies = [],
   type,
   title,
   initialFilePath,
   hasMoreMessages = false,
+  messageLimit = 100,
+  oldestCursor: initialOldestCursor = null,
   initialMessages = [],
 }: ChatRoomProps) {
   const router = useRouter();
+  const utils = trpc.useUtils();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const isNearBottomRef = useRef(true);
+  const [showScrollButton, setShowScrollButton] = useState(false);
 
-  // Optimistic title after a rename from the actions menu (F-07). The page
-  // is server-rendered per navigation, so this only needs to last the visit.
+  // Collapsible desktop history rail + mobile slide-over drawer
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
+
+  // Optimistic title updated on rename or auto-rename after first turn
   const [displayTitle, setDisplayTitle] = useState(title);
 
-  // Track whether we've received the first streaming token for the current
-  // assistant reply — distinguishes "retrieval phase" from "streaming phase"
+  // Earlier message pagination state
+  const [hasMoreOlder, setHasMoreOlder] = useState(hasMoreMessages);
+  const [oldestCursor, setOldestCursor] = useState(initialOldestCursor);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+
+  // Live project indexing state (verifies stale rows + supports retry/re-index)
+  const [indexingState, setIndexingState] = useState<IndexingStateInfo | null>(
+    projectId && projectEmbeddingStatus
+      ? {
+          status: projectEmbeddingStatus,
+          progress: projectEmbeddingStatus === "completed" ? 100 : 0,
+          error: projectEmbeddingError ?? null,
+        }
+      : null,
+  );
+  const [sseProjectId, setSseProjectId] = useState<string | null>(null);
+
+  // Tracks first token + retrieval phase + persistent citation map keyed by message ID
   const hasFirstTokenRef = useRef(false);
   const [hasFirstToken, setHasFirstToken] = useState(false);
-
-  // Live sources delivered via the data stream for the current response
+  const pendingSourcesRef = useRef<string[]>([]);
   const [liveSources, setLiveSources] = useState<string[]>([]);
+  const [sourcesByMessageId, setSourcesByMessageId] = useState<
+    Record<string, string[]>
+  >(() => {
+    const initial: Record<string, string[]> = {};
+    for (const m of initialMessages) {
+      if (Array.isArray(m.relatedFiles) && m.relatedFiles.length > 0) {
+        initial[m.id] = m.relatedFiles as string[];
+      }
+    }
+    return initial;
+  });
 
-  // Latest retrieval phase reported by the server data stream
   const [retrievalPhase, setRetrievalPhase] = useState<
     "rewriting" | "searching" | "ranking"
   >("searching");
 
-  // F-09: seeded from ?file= by the code viewer. Only on a fresh conversation,
-  // so reloading an active chat doesn't resurrect the prompt.
-  const [input, setInput] = useState(
-    () =>
-      initialFilePath && initialMessages.length === 0
-        ? `Explain the role and key functions in "${initialFilePath}".`
-        : "",
+  // F-09: pre-fill input from ?file= on a fresh conversation only
+  const [input, setInput] = useState(() =>
+    initialFilePath && initialMessages.length === 0
+      ? `Explain the role and key functions in "${initialFilePath}".`
+      : "",
   );
 
-  // Categorized streaming/HTTP error for the current reply (null = no error)
   const [chatError, setChatError] = useState<ChatErrorInfo | null>(null);
 
-  // v7 uses a transport; the request body (chatId/projectId/mode) travels with it.
   const transport = useMemo(
     () =>
       new DefaultChatTransport({
@@ -205,81 +262,271 @@ export function ChatRoom({
           projectId: projectId ?? undefined,
           mode: type,
         },
+        prepareSendMessagesRequest: ({
+          id,
+          messages: reqMessages,
+          body,
+          headers,
+          credentials,
+          trigger,
+          messageId,
+        }) => ({
+          api: "/api/chat",
+          headers,
+          credentials,
+          body: {
+            ...body,
+            id,
+            messages: trimMessagesForRequest(reqMessages),
+            trigger,
+            messageId,
+          },
+        }),
       }),
     [chatId, projectId, type],
   );
 
-  const { messages, sendMessage, regenerate, stop, status } = useChat({
-    transport,
-    // v7 messages are UIMessage-shaped (parts, not `content`)
-    messages: initialMessages.map((m) => ({
-      id: m.id,
-      role: m.role,
-      parts: [{ type: "text" as const, text: m.content }],
-    })),
-    onError(err) {
-      // Server sends a JSON `{ code, message }` payload for both pre-stream
-      // HTTP errors and stream failures; parseChatError turns it into a
-      // categorized card (null for user-initiated stops → no banner).
-      setChatError(parseChatError(err));
-      // Never leave the UI stuck in a "streaming" state after a failure.
-      hasFirstTokenRef.current = false;
-      setHasFirstToken(false);
-    },
-    onFinish() {
-      hasFirstTokenRef.current = false;
-      setHasFirstToken(false);
-    },
-    onData(event: any) {
-      if (event.type === "data-status" && event.data?.type === "status") {
-        const value = event.data.value;
-        if (
-          value === "rewriting" ||
-          value === "searching" ||
-          value === "ranking"
-        ) {
-          setRetrievalPhase(value);
-        }
-      }
-      if (event.type === "data-sources" && Array.isArray(event.data?.files)) {
-        setLiveSources(event.data.files);
-      }
-    },
-  });
+  const { messages, setMessages, sendMessage, regenerate, stop, status } =
+    useChat({
+      id: chatId,
+      transport,
+      messages: initialMessages.map((m) => ({
+        id: m.id,
+        role: m.role,
+        parts: [{ type: "text" as const, text: m.content }],
+      })),
+      onError(err) {
+        setChatError(parseChatError(err));
+        hasFirstTokenRef.current = false;
+        setHasFirstToken(false);
+        pendingSourcesRef.current = [];
+        setLiveSources([]);
+      },
+      onFinish({ message, isAbort, isError, isDisconnect, finishReason }) {
+        hasFirstTokenRef.current = false;
+        setHasFirstToken(false);
 
-  // v7 has no onResponse — reset retrieval state when (re)generating
-  const reload = () => {
-    hasFirstTokenRef.current = false;
-    setHasFirstToken(false);
-    setLiveSources([]);
-    setRetrievalPhase("searching");
-    setChatError(null);
-    regenerate();
+        const finishedSources = [...pendingSourcesRef.current];
+        pendingSourcesRef.current = [];
+
+        // Refresh sidebar counts/timestamps even on aborted/failed turns
+        // because the user message is already persisted server-side.
+        void utils.chat.getAll.invalidate();
+
+        if (isAbort || isError) {
+          setLiveSources([]);
+          return;
+        }
+
+        const isIncomplete =
+          isDisconnect ||
+          !finishReason ||
+          (finishReason !== "stop" && finishReason !== "length");
+
+        if (isIncomplete) {
+          setLiveSources([]);
+          setChatError((prev) => {
+            if (prev) return prev;
+            if (finishReason === "content-filter") {
+              return {
+                code: "model_error",
+                title: "Response stopped",
+                message:
+                  "The AI stopped this response due to a content filter before finishing. Try rephrasing your question.",
+                retryable: true,
+              };
+            }
+            if (finishReason === "error") {
+              return {
+                code: "model_error",
+                title: CHAT_ERROR_META.model_error.title,
+                message:
+                  "The AI response was interrupted before finishing and was not saved. Your credit was refunded — please try again.",
+                retryable: true,
+              };
+            }
+            return {
+              code: "network",
+              title: "Response interrupted",
+              message:
+                "The AI response ended before completing and was not saved. Your credit was refunded — please try again.",
+              retryable: true,
+            };
+          });
+          return;
+        }
+
+        // Lock the live citations onto the completed assistant message ID so
+        // sources never disappear when `isLoading` flips back to false.
+        if (finishedSources.length > 0 && message?.id) {
+          setSourcesByMessageId((prev) => ({
+            ...prev,
+            [message.id]: finishedSources,
+          }));
+        }
+
+        // Refresh auto-generated chat title after first completed turn.
+        if (
+          displayTitle === "General Chat" ||
+          displayTitle === "Project Chat"
+        ) {
+          void utils.chat.getById
+            .fetch({ chatId, messageLimit: 1 })
+            .then((fresh) => {
+              if (fresh?.title) setDisplayTitle(fresh.title);
+            })
+            .catch(() => {});
+        }
+      },
+      onData(event) {
+        const data = event.data as
+          | { type?: string; value?: string; files?: unknown }
+          | null
+          | undefined;
+        if (event.type === "data-status" && data?.type === "status") {
+          const value = data.value;
+          if (
+            value === "rewriting" ||
+            value === "searching" ||
+            value === "ranking"
+          ) {
+            setRetrievalPhase(value);
+          }
+        }
+        if (event.type === "data-sources" && Array.isArray(data?.files)) {
+          const files = data.files.filter(
+            (f): f is string => typeof f === "string",
+          );
+          pendingSourcesRef.current = files;
+          setLiveSources(files);
+        }
+      },
+    });
+
+  // Verify live project indexing state on mount (self-repairs stale rows)
+  useEffect(() => {
+    if (type !== "project" || !projectId) return;
+    let cancelled = false;
+
+    const loadStatus = async () => {
+      try {
+        const res = await fetch(`/api/embeddings?projectId=${projectId}`);
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (cancelled) return;
+        setIndexingState({
+          status: data.status,
+          progress: data.progress ?? 0,
+          error: data.error,
+          indexedFileCount: data.indexedFileCount ?? 0,
+          totalFileCount: data.totalFileCount ?? 0,
+        });
+        if (data.status === "processing") setSseProjectId(projectId);
+      } catch {
+        // Non-blocking status check
+      }
+    };
+
+    void loadStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, [type, projectId]);
+
+  // Live SSE progress while indexing inside chat room
+  useEffect(() => {
+    if (!sseProjectId) return;
+    const source = new EventSource(
+      `/api/embeddings/progress?projectId=${sseProjectId}`,
+    );
+
+    source.onmessage = (message) => {
+      let event: IndexingProgressEvent;
+      try {
+        event = JSON.parse(message.data) as IndexingProgressEvent;
+      } catch {
+        return;
+      }
+      setIndexingState({
+        status: event.status,
+        progress: event.percentage ?? 0,
+        error: event.error,
+        indexedFileCount: event.indexedFileCount ?? 0,
+        totalFileCount: event.totalFileCount ?? 0,
+      });
+      if (isTerminalStatus(event.status)) {
+        source.close();
+        setSseProjectId(null);
+      }
+    };
+
+    source.onerror = () => {
+      source.close();
+      setSseProjectId(null);
+    };
+
+    return () => source.close();
+  }, [sseProjectId]);
+
+  const startIndexing = async () => {
+    if (!projectId) return;
+    setIndexingState({ status: "processing", progress: 0 });
+    setSseProjectId(projectId);
+    try {
+      const res = await fetch("/api/embeddings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to start indexing");
+      }
+    } catch (err) {
+      setSseProjectId(null);
+      setIndexingState({
+        status: "failed",
+        progress: 0,
+        error: err instanceof Error ? err.message : "Failed to start indexing",
+      });
+      toast.error(
+        err instanceof Error ? err.message : "Could not start indexing",
+      );
+    }
+  };
+
+  const cancelIndexing = async () => {
+    if (!projectId) return;
+    try {
+      const res = await fetch(`/api/embeddings?projectId=${projectId}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error("Failed to cancel");
+      setSseProjectId(null);
+      setIndexingState({ status: "pending", progress: 0 });
+      toast.success("Indexing cancelled");
+    } catch (err) {
+      logger.error("Failed to cancel indexing", err);
+      toast.error("Could not cancel indexing");
+    }
   };
 
   const isLoading = status === "streaming" || status === "submitted";
-
-  // One send path for both the input and a starter chip. A chip has to submit,
-  // not just fill the box, so it cannot go through `setInput` and let the user
-  // press enter — that is the whole difference between F-03 and the three
-  // placeholder buttons it replaced. Keeping one function means a chip gets
-  // the same mid-stream `stop()` and the same error reset as typed text.
-  const sendPrompt = (text: string) => {
-    const prompt = text.trim();
-    if (!prompt) return;
-    if (isLoading && stop) {
-      stop();
-    }
-    setLiveSources([]);
-    setHasFirstToken(false);
-    setRetrievalPhase("searching");
-    setChatError(null);
-    sendMessage({ text: prompt });
-    setInput("");
-  };
-
-  // Detect when the first streaming token arrives for the current reply
   const lastMsg = messages[messages.length - 1];
+
+  // Also bind live sources immediately once the streaming assistant message ID exists
+  useEffect(() => {
+    if (
+      lastMsg?.role === "assistant" &&
+      pendingSourcesRef.current.length > 0 &&
+      !sourcesByMessageId[lastMsg.id]
+    ) {
+      const locked = [...pendingSourcesRef.current];
+      setSourcesByMessageId((prev) => ({ ...prev, [lastMsg.id]: locked }));
+    }
+  }, [lastMsg, sourcesByMessageId]);
+
+  // Detect first token arrival
   useEffect(() => {
     if (
       isLoading &&
@@ -292,224 +539,508 @@ export function ChatRoom({
     }
   }, [isLoading, lastMsg]);
 
-  const scrollToBottom = useCallback(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  const reload = () => {
+    hasFirstTokenRef.current = false;
+    setHasFirstToken(false);
+    pendingSourcesRef.current = [];
+    setLiveSources([]);
+    setRetrievalPhase("searching");
+    setChatError(null);
+    void regenerate();
+  };
+
+  const sendPrompt = async (text: string) => {
+    const prompt = text.trim();
+    if (!prompt) return;
+    if (isLoading && stop) {
+      await stop();
     }
+    hasFirstTokenRef.current = false;
+    setHasFirstToken(false);
+    pendingSourcesRef.current = [];
+    setLiveSources([]);
+    setRetrievalPhase("searching");
+    setChatError(null);
+    isNearBottomRef.current = true;
+    setInput("");
+    void sendMessage({ text: prompt });
+  };
+
+  const loadEarlierMessages = async () => {
+    if (!oldestCursor || loadingOlder) return;
+    setLoadingOlder(true);
+    // Keep the user anchored at the top instead of letting the auto-scroll
+    // effect snap back to the latest message after prepending.
+    isNearBottomRef.current = false;
+    const el = scrollRef.current;
+    const prevScrollHeight = el?.scrollHeight ?? 0;
+
+    try {
+      const page = await utils.chat.getMessages.fetch({
+        chatId,
+        beforeCreatedAt: oldestCursor.createdAt,
+        beforeId: oldestCursor.id,
+        limit: messageLimit,
+      });
+
+      setSourcesByMessageId((prev) => {
+        const next = { ...prev };
+        for (const m of page.messages) {
+          if (Array.isArray(m.relatedFiles) && m.relatedFiles.length > 0) {
+            next[m.id] = m.relatedFiles as string[];
+          }
+        }
+        return next;
+      });
+
+      setMessages((current) => {
+        const existingIds = new Set(current.map((m) => m.id));
+        const prepended = page.messages
+          .filter((m) => !existingIds.has(m.id))
+          .map((m) => ({
+            id: m.id,
+            role: m.role as "user" | "assistant" | "system",
+            parts: [{ type: "text" as const, text: m.content }],
+          }));
+        return [...prepended, ...current];
+      });
+
+      setHasMoreOlder(page.hasMoreMessages);
+      setOldestCursor(page.oldestCursor);
+
+      // Keep the user's current reading position after prepending messages
+      requestAnimationFrame(() => {
+        if (el) {
+          el.scrollTop = el.scrollHeight - prevScrollHeight;
+        }
+      });
+    } catch {
+      toast.error("Could not load earlier messages");
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distance < 120;
+    isNearBottomRef.current = nearBottom;
+    setShowScrollButton(!nearBottom);
+  }, []);
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "auto") => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior });
+    isNearBottomRef.current = true;
+    setShowScrollButton(false);
   }, []);
 
   useEffect(() => {
-    scrollToBottom();
-  }, [messages, scrollToBottom]);
+    if (isNearBottomRef.current) {
+      scrollToBottom("auto");
+    }
+  }, [messages, status, scrollToBottom]);
 
-  // For persisted messages (loaded from DB), read relatedFiles from
-  // initialMessages. For the live streaming message, use liveSources.
   const getRelatedFiles = (
-    messageId: string,
+    message: { id: string; parts?: Array<{ type?: string; data?: unknown }> },
     isLiveMessage: boolean,
   ): string[] => {
-    if (isLiveMessage && liveSources.length > 0) return liveSources;
-    const original = initialMessages.find((m) => m.id === messageId);
-    if (original?.relatedFiles && Array.isArray(original.relatedFiles)) {
-      return original.relatedFiles as string[];
+    const stored = sourcesByMessageId[message.id];
+    if (stored && stored.length > 0) return stored;
+    const partFiles = (message.parts ?? []).find(
+      (p) => p.type === "data-sources",
+    )?.data as { files?: unknown } | undefined;
+    if (Array.isArray(partFiles?.files)) {
+      const files = partFiles.files.filter(
+        (f): f is string => typeof f === "string",
+      );
+      if (files.length > 0) return files;
     }
+    if (isLiveMessage && liveSources.length > 0) return liveSources;
     return [];
   };
 
-  // Snapshot for the Markdown exporter (F-07): UIMessage parts flattened to
-  // text, citations reattached. Recomputed per render — the list is capped
-  // at 300 rows and the exporter only reads it on menu click.
   const exportMessages = messages
     .filter((m) => m.role === "user" || m.role === "assistant")
     .map((m) => ({
       role: m.role as "user" | "assistant",
       content: getMessageText(m),
       relatedFiles: getRelatedFiles(
-        m.id,
+        m,
         m.id === lastMsg?.id && m.role === "assistant" && isLoading,
       ),
     }));
 
-  // The current response is in "retrieval phase" when loading, the last
-  // message is from the user (waiting for assistant), and no token has arrived
-  const isRetrieving =
-    isLoading && messages[messages.length - 1]?.role === "user";
-
-  // The current response is actively streaming tokens
+  const isRetrieving = isLoading && lastMsg?.role === "user";
   const isStreaming =
-    isLoading &&
-    messages[messages.length - 1]?.role === "assistant" &&
-    hasFirstToken;
+    isLoading && lastMsg?.role === "assistant" && hasFirstToken;
 
-  // F-03: four project-specific chips, computed from the project record on
-  // every render. `getStarterChips` is a pure fold over two small arrays and the
-  // props are plain data, so there is nothing here worth memoising.
   const starterChips =
     type === "project"
       ? getStarterChips(projectLanguages, projectDependencies)
       : GENERAL_CHIPS;
 
-  return (
-    <div className="flex h-[calc(100vh-2rem)] flex-col">
-      {/* Header */}
-      <div className="border-border/40 flex items-center gap-3 border-b px-4 py-3">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Back to chats"
-          onClick={() => router.push("/chat")}
-          className="h-8 w-8 shrink-0 cursor-pointer"
-        >
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          {type === "project" ? (
-            <FolderGit2 className="h-4 w-4 shrink-0 text-blue-500" />
-          ) : (
-            <Sparkles className="h-4 w-4 shrink-0 text-emerald-500" />
-          )}
-          <h1 className="truncate text-sm font-medium">{displayTitle}</h1>
-          {projectName && (
-            <span className="text-muted-foreground shrink-0 font-mono text-xs">
-              · {projectName}
-            </span>
-          )}
-        </div>
-        <ChatActionsMenu
-          chatId={chatId}
-          title={displayTitle}
-          variant="header"
-          messages={exportMessages}
-          projectName={projectName}
-          isActive
-          onRenamed={setDisplayTitle}
-        />
-      </div>
+  const showIndexingBanner =
+    type === "project" &&
+    projectId &&
+    indexingState &&
+    indexingState.status !== "completed";
 
-      {/* Messages */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto" role="log" aria-live="polite" aria-busy={isLoading}>
-        {hasMoreMessages && messages.length > 0 && (
-          <div className="mx-auto max-w-3xl px-4 pt-4">
-            <p
-              role="status"
-              className="border-border/40 bg-muted/40 text-muted-foreground rounded-lg border px-3 py-2 text-center text-xs"
+  return (
+    <div className="bg-background flex h-dvh overflow-hidden">
+      {/* Desktop collapsible conversation history rail */}
+      {sidebarOpen && (
+        <aside
+          aria-label="Chat history sidebar"
+          className="border-border bg-card/40 hidden w-72 shrink-0 flex-col border-r p-3 lg:flex"
+        >
+          <div className="mb-3 flex items-center justify-between gap-2 px-1">
+            <span className="text-foreground text-xs font-semibold tracking-wider uppercase">
+              Conversations
+            </span>
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1 px-2 text-xs"
             >
-              Showing the latest 300 messages. Earlier history is not loaded.
-            </p>
+              <Link href="/chat">
+                <Plus className="h-3 w-3" />
+                New
+              </Link>
+            </Button>
           </div>
-        )}
-        {messages.length === 0 && !isRetrieving ? (
-          <div className="flex h-full items-center justify-center p-6">
-            <div className="max-w-md text-center">
-              <h2 className="text-lg font-semibold">
-                {type === "project"
-                  ? `Ask about ${projectName ?? "your project"}`
-                  : "Start a conversation"}
-              </h2>
-              <p className="text-muted-foreground mt-2 text-sm">
-                {type === "project"
-                  ? "I've indexed your codebase. Ask me to explain logic, find bugs, or suggest refactors."
-                  : "Ask any programming question — algorithms, system design, or debugging help."}
-              </p>
-              <div className="mt-6 flex flex-wrap justify-center gap-2">
-                {starterChips.map((prompt) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    onClick={() => sendPrompt(prompt)}
-                    className="border-border/40 text-muted-foreground hover:bg-muted/50 hover:text-foreground cursor-pointer rounded-lg border px-3 py-1.5 text-xs transition-colors"
+          <ChatHistoryList
+            activeChatId={chatId}
+            compact
+            onActiveRenamed={setDisplayTitle}
+            className="min-h-0 flex-1"
+          />
+        </aside>
+      )}
+
+      {/* Mobile history slide-over drawer */}
+      <DialogPrimitive.Root
+        open={mobileHistoryOpen}
+        onOpenChange={setMobileHistoryOpen}
+      >
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="bg-background/75 fixed inset-0 z-50 backdrop-blur-xs lg:hidden" />
+          <DialogPrimitive.Content className="border-border bg-card fixed inset-y-0 right-0 z-50 flex w-[85vw] max-w-sm flex-col border-l p-4 shadow-2xl outline-none lg:hidden">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <DialogPrimitive.Title className="text-foreground text-sm font-semibold">
+                Conversation History
+              </DialogPrimitive.Title>
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1 px-2 text-xs"
+                onClick={() => setMobileHistoryOpen(false)}
+              >
+                <Link href="/chat">
+                  <Plus className="h-3 w-3" />
+                  New Chat
+                </Link>
+              </Button>
+            </div>
+            <ChatHistoryList
+              activeChatId={chatId}
+              compact
+              onNavigate={() => setMobileHistoryOpen(false)}
+              onActiveRenamed={setDisplayTitle}
+              className="min-h-0 flex-1"
+            />
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
+
+      {/* Main chat column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Sticky header */}
+        <header className="border-border bg-card/70 flex shrink-0 items-center gap-2 border-b px-3 py-2.5 pl-14 backdrop-blur-xs sm:px-4 md:pl-4">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={
+              sidebarOpen ? "Collapse history sidebar" : "Expand history sidebar"
+            }
+            onClick={() => setSidebarOpen((prev) => !prev)}
+            className="hidden h-8 w-8 shrink-0 cursor-pointer lg:inline-flex"
+          >
+            {sidebarOpen ? (
+              <PanelLeftClose className="h-4 w-4" />
+            ) : (
+              <PanelLeftOpen className="h-4 w-4" />
+            )}
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Back to chats"
+            onClick={() => router.push("/chat")}
+            className="h-8 w-8 shrink-0 cursor-pointer"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Button>
+
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div
+              className={
+                type === "project"
+                  ? "bg-primary/10 text-primary hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg sm:flex"
+                  : "bg-muted text-muted-foreground hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg sm:flex"
+              }
+            >
+              {type === "project" ? (
+                <FolderGit2 className="h-3.5 w-3.5" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <h1 className="text-foreground truncate text-sm font-semibold">
+                  {displayTitle}
+                </h1>
+                {type === "project" && indexingState?.status === "completed" && (
+                  <Badge
+                    variant="outline"
+                    className="hidden border-emerald-500/30 bg-emerald-500/10 text-[10px] font-medium text-emerald-700 sm:inline-flex dark:text-emerald-400"
                   >
-                    {prompt}
-                  </button>
-                ))}
+                    Indexed
+                  </Badge>
+                )}
+                {type === "project" && indexingState?.status === "partial" && (
+                  <Badge
+                    variant="outline"
+                    className="hidden border-amber-500/30 bg-amber-500/10 text-[10px] font-medium text-amber-700 sm:inline-flex dark:text-amber-300"
+                  >
+                    Partial index
+                  </Badge>
+                )}
               </div>
+              {projectName && projectId && (
+                <div className="text-muted-foreground flex items-center gap-2 truncate text-[11px]">
+                  <Link
+                    href={`/dashboard/user-project/${projectId}`}
+                    className="hover:text-foreground truncate font-mono transition-colors"
+                  >
+                    {projectName}
+                  </Link>
+                  <span aria-hidden="true">·</span>
+                  <Link
+                    href={`/code-viewer/${projectId}`}
+                    className="hover:text-foreground inline-flex shrink-0 items-center gap-1 transition-colors"
+                  >
+                    <Code2 className="h-3 w-3" />
+                    Code
+                  </Link>
+                </div>
+              )}
             </div>
           </div>
-        ) : (
-          <div className="mx-auto max-w-3xl pb-4">
-            <AnimatePresence initial={false}>
-              {messages.map((m, i) => {
-                const isLastMsg = i === messages.length - 1;
-                const isLiveAssistantMsg =
-                  isLastMsg && m.role === "assistant" && isLoading;
 
-                return (
-                  <motion.div
-                    key={m.id}
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.2 }}
-                  >
-                    <ChatMessage
-                      role={m.role as "user" | "assistant"}
-                      content={getMessageText(m)}
-                      relatedFiles={getRelatedFiles(m.id, isLiveAssistantMsg)}
-                      projectId={projectId}
-                      isStreaming={
-                        isLastMsg && isStreaming && m.role === "assistant"
-                      }
-                    />
-                  </motion.div>
-                );
-              })}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Open conversation history"
+            onClick={() => setMobileHistoryOpen(true)}
+            className="h-8 w-8 shrink-0 cursor-pointer lg:hidden"
+          >
+            <History className="h-4 w-4" />
+          </Button>
 
-              {/* Retrieval phase: shimmer skeleton before first token */}
-              {isRetrieving && (
-                <motion.div
-                  key="retrieval-skeleton"
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.15 }}
-                >
-                  <RetrievalSkeleton phase={retrievalPhase} />
-                </motion.div>
-              )}
+          <ChatActionsMenu
+            chatId={chatId}
+            title={displayTitle}
+            variant="header"
+            messages={exportMessages}
+            projectName={projectName}
+            isActive
+            onRenamed={setDisplayTitle}
+          />
+        </header>
 
-              {/* Streaming phase transition: loading indicator while first
-                  token hasn't arrived but assistant message exists */}
-              {isLoading &&
-                !isRetrieving &&
-                !hasFirstToken &&
-                lastMsg?.role === "assistant" && (
-                  <motion.div
-                    key="thinking"
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                  >
-                    <ChatMessage
-                      role="assistant"
-                      content=""
-                      isStreaming={true}
-                    />
-                  </motion.div>
-                )}
-            </AnimatePresence>
+        {/* Live indexing banner when project is pending/processing/partial/failed */}
+        {showIndexingBanner && indexingState && (
+          <div className="border-border bg-muted/20 shrink-0 border-b px-4 py-2">
+            <div className="mx-auto max-w-3xl">
+              <IndexingStatusBanner
+                projectName={projectName}
+                state={indexingState}
+                onGenerate={() => void startIndexing()}
+                onCancel={() => void cancelIndexing()}
+                compact
+              />
+            </div>
           </div>
         )}
-      </div>
 
-      {/* Error */}
-      {chatError && <ChatErrorCard error={chatError} onRetry={reload} />}
+        {/* Messages transcript */}
+        <div className="relative min-h-0 flex-1">
+          <div
+            ref={scrollRef}
+            onScroll={handleScroll}
+            className="h-full overflow-y-auto"
+            role="log"
+            aria-live="polite"
+            aria-busy={isLoading}
+          >
+            {hasMoreOlder && messages.length > 0 && (
+              <div className="mx-auto flex max-w-3xl justify-center px-4 pt-4">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={loadingOlder}
+                  onClick={() => void loadEarlierMessages()}
+                  className="h-8 cursor-pointer gap-1.5 rounded-full text-xs"
+                >
+                  {loadingOlder ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  )}
+                  Load earlier messages
+                </Button>
+              </div>
+            )}
 
-      {/* Input */}
-      <div className="border-border/40 border-t px-4 py-4">
-        <div className="mx-auto max-w-3xl">
-          <ChatInput
-            value={input}
-            onChange={setInput}
-            onSubmit={() => sendPrompt(input)}
-            onStop={stop}
-            isLoading={isLoading}
-            placeholder={
-              type === "project"
-                ? `Ask about ${projectName ?? "the codebase"}...`
-                : "Ask anything..."
-            }
-          />
-          <p className="text-muted-foreground/40 mt-2 text-center text-[10px]">
-            AI can make mistakes. Verify important information.
-          </p>
+            {messages.length === 0 && !isRetrieving ? (
+              <div className="flex h-full items-center justify-center p-6">
+                <div className="max-w-lg space-y-6 text-center">
+                  <div className="bg-primary/10 text-primary mx-auto flex h-12 w-12 items-center justify-center rounded-2xl">
+                    {type === "project" ? (
+                      <FolderGit2 className="h-6 w-6" />
+                    ) : (
+                      <Sparkles className="h-6 w-6" />
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    <h2 className="text-foreground text-xl font-semibold tracking-tight">
+                      {type === "project"
+                        ? `Ask about ${projectName ?? "your project"}`
+                        : "Start a conversation"}
+                    </h2>
+                    <p className="text-muted-foreground text-sm leading-relaxed">
+                      {type === "project"
+                        ? "Explore architecture, trace execution paths, debug issues, or refactor code with grounded file citations."
+                        : "Ask any software engineering question — algorithms, system design, debugging, or architecture."}
+                    </p>
+                  </div>
+                  <div className="grid gap-2 text-left sm:grid-cols-2">
+                    {starterChips.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => void sendPrompt(prompt)}
+                        className="border-border bg-card text-muted-foreground hover:border-primary/40 hover:bg-muted/50 hover:text-foreground cursor-pointer rounded-xl border p-3 text-xs leading-relaxed transition-colors"
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="mx-auto max-w-3xl pb-6">
+                <AnimatePresence initial={false}>
+                  {messages.map((m, i) => {
+                    const isLastMsg = i === messages.length - 1;
+                    const isLiveAssistantMsg =
+                      isLastMsg && m.role === "assistant" && isLoading;
+
+                    return (
+                      <motion.div
+                        key={m.id}
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.18 }}
+                      >
+                        <ChatMessage
+                          role={m.role as "user" | "assistant" | "system"}
+                          content={getMessageText(m)}
+                          relatedFiles={getRelatedFiles(
+                            m,
+                            isLiveAssistantMsg,
+                          )}
+                          projectId={projectId}
+                          isStreaming={
+                            isLiveAssistantMsg &&
+                            (isStreaming || getMessageText(m).length === 0)
+                          }
+                        />
+                      </motion.div>
+                    );
+                  })}
+
+                  {isRetrieving && (
+                    <motion.div
+                      key="retrieval-skeleton"
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.15 }}
+                    >
+                      <RetrievalSkeleton phase={retrievalPhase} />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
+          </div>
+
+          {/* Scroll-to-bottom button */}
+          {showScrollButton && (
+            <div className="pointer-events-none absolute right-0 bottom-4 left-0 flex justify-center">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => scrollToBottom("smooth")}
+                className="border-border pointer-events-auto h-8 cursor-pointer gap-1 rounded-full border shadow-md"
+              >
+                <ArrowDown className="h-3.5 w-3.5" />
+                Jump to latest
+              </Button>
+            </div>
+          )}
         </div>
+
+        {/* Error banner */}
+        {chatError && (
+          <ChatErrorCard
+            error={chatError}
+            onRetry={reload}
+            onDismiss={() => setChatError(null)}
+          />
+        )}
+
+        {/* Composer */}
+        <footer className="border-border bg-background/95 shrink-0 border-t px-4 py-3 backdrop-blur-xs">
+          <div className="mx-auto max-w-3xl">
+            <ChatInput
+              value={input}
+              onChange={setInput}
+              onSubmit={() => void sendPrompt(input)}
+              onStop={stop}
+              isLoading={isLoading}
+              placeholder={
+                type === "project"
+                  ? `Ask about ${projectName ?? "the codebase"}...`
+                  : "Ask anything..."
+              }
+            />
+            <p className="text-muted-foreground/70 mt-1.5 text-center text-[11px]">
+              AI can make mistakes. Verify critical code and citations before
+              shipping.
+            </p>
+          </div>
+        </footer>
       </div>
     </div>
   );

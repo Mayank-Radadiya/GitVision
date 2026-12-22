@@ -4,7 +4,6 @@
  * =============================================================================
  *
  * Sign out button with Clerk integration.
- * Shows tooltip when sidebar is collapsed.
  *
  * @module Sidebar/components/SidebarSignOut
  */
@@ -14,12 +13,8 @@
 import { LogOut } from "lucide-react";
 import { SignOutButton } from "@clerk/nextjs";
 import { Button } from "@/shared/components/ui/button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/shared/components/ui/tooltip";
 import { cn } from "@/shared/lib/utils";
+import { SidebarTooltip } from "./SidebarTooltip";
 
 // =============================================================================
 // TYPE DEFINITIONS
@@ -35,33 +30,28 @@ interface SidebarSignOutProps {
 // =============================================================================
 
 /**
- * Sign out button with conditional tooltip
- *
- * Features:
- * - Clerk SignOutButton integration
- * - Destructive hover styling
- * - Tooltip when collapsed
- * - Full text when expanded
+ * Sign out button with tooltip and interactive icon motion
  */
 export function SidebarSignOut({ isCollapsed }: SidebarSignOutProps) {
   return (
     <SignOutButton>
-      <Tooltip delayDuration={200}>
-        <TooltipTrigger asChild>
-          <Button
-            aria-label="Sign out"
-            className={cn(
-              "text-muted-foreground hover:bg-destructive/10 hover:text-destructive cursor-pointer justify-center rounded-xl bg-transparent",
-              isCollapsed && "h-9 w-9 p-0",
-            )}
-          >
-            <LogOut className="h-4.5 w-4.5" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="right" className="font-medium">
-          Sign out
-        </TooltipContent>
-      </Tooltip>
+      <SidebarTooltip label="Sign out" side="right">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Sign out"
+          className={cn(
+            "group/signout text-muted-foreground/80 group-hover/profile:text-muted-foreground hover:bg-destructive/10 hover:text-destructive shrink-0 cursor-pointer rounded-lg transition-all duration-150 active:scale-[0.94] motion-reduce:transform-none",
+            isCollapsed ? "h-8.5 w-8.5" : "h-8 w-8",
+          )}
+        >
+          <LogOut
+            className="h-4 w-4 transition-transform duration-200 group-hover/signout:translate-x-0.5 motion-reduce:transform-none"
+            aria-hidden="true"
+          />
+        </Button>
+      </SidebarTooltip>
     </SignOutButton>
   );
 }
