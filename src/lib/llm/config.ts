@@ -1,12 +1,12 @@
 /**
- * Pinned snapshot id. Deliberately not a floating `-latest` alias: an alias can
- * be repointed to new weights or a new safety configuration by the provider with
- * no deploy, no commit and no changelog entry, so summary output and cost would
- * change under a running system. A dated/`-001` id only moves when we move it.
- * To re-validate, swap back to the floating flash alias, diff summaries on a
- * sample of real commit diffs, then land the new pinned id here.
+ * Pinned Gemini Flash model id. Deliberately not a floating `-latest` alias:
+ * an alias can be repointed without a deploy or changelog entry.
+ *
+ * Upgraded from `gemini-2.0-flash-001` (which now returns HTTP 404 from the
+ * Gemini API) to `gemini-3.5-flash-lite` (verified live for generateText,
+ * streamText, and generateObject).
  */
-export const PINNED_GEMINI_FLASH = "gemini-2.0-flash-001";
+export const PINNED_GEMINI_FLASH = "gemini-3.5-flash-lite";
 
 /**
  * Central tuning point for all Gemini model calls.
@@ -23,8 +23,8 @@ export const LLM_SETTINGS = {
   chat: {
     model: PINNED_GEMINI_FLASH,
     maxRetries: 2,
-    maxOutputTokens: 2048,
-    timeout: { totalMs: 90_000, firstChunkMs: 20_000, chunkMs: 10_000 },
+    maxOutputTokens: 4096,
+    timeout: { totalMs: 120_000, firstChunkMs: 30_000, chunkMs: 15_000 },
   },
   /**
    * Best-effort standalone-query rewrite. Falls back to the raw message on
@@ -33,8 +33,8 @@ export const LLM_SETTINGS = {
   queryRewrite: {
     model: PINNED_GEMINI_FLASH,
     maxRetries: 1,
-    maxOutputTokens: 40,
-    timeout: { totalMs: 10_000, stepMs: 10_000 },
+    maxOutputTokens: 64,
+    timeout: { totalMs: 12_000, stepMs: 12_000 },
   },
   /**
    * Commit-diff summary. Called from a background GitHub service (no request

@@ -8,7 +8,7 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { auth } from "@clerk/nextjs/server";
 import { db } from "@/db";
 import { projectChats, chatMessages, projectTables } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, desc, inArray } from "drizzle-orm";
 import { assertProjectOwnership, ProjectAccessError } from "@/src/lib/guards";
 import { enforceLimits } from "@/src/lib/rate-limit";
 import { logger } from "@/src/lib/logger";
@@ -30,7 +30,7 @@ import {
   getProjectContext,
   reRankResults,
   isSmallProject,
-  getAllProjectFilesForContext,
+  getAllProjectFilesWithSources,
 } from "@/src/features/rag/services/vector-search";
 import { classifyQuery } from "@/src/features/rag/services/rag/query-classifier";
 import {
@@ -79,20 +79,27 @@ function buildSmallProjectSystemPrompt(
   projectName: string,
   fullContext: string,
   conversationHistory: string,
+  options?: { isPartial?: boolean; includeHistoryInPrompt?: boolean },
 ): string {
-  return appendConversationHistory(
-    `You are GitVision AI, a code-aware assistant with full access to the "${projectName}" codebase.
+  const partialNote = options?.isPartial
+    ? `\nNOTE: This repository exceeded the 500-file indexing cap, so only a subset of files is included below. Mention that limitation honestly if the user asks about a file not shown.`
+    : "";
+
+  const base = `You are GitVision AI, a code-aware assistant with access to the "${projectName}" codebase.${partialNote}
 
 FULL CODEBASE:
 ${fenceContext(fullContext)}
 
 INSTRUCTIONS:
-- You have the complete codebase above. Answer questions directly from it.
+- Answer questions directly from the codebase above.
 - Reference specific file paths and function names when relevant.
-- Use markdown with fenced code blocks.
-- When suggesting changes, show before/after snippets.${UNTRUSTED_DATA_DELIMITER}`,
-    conversationHistory,
-  );
+- If a file or symbol is not in the provided code, say so clearly instead of guessing.
+- Use markdown with fenced code blocks specifying language identifiers.
+- When suggesting changes, show before/after snippets.${UNTRUSTED_DATA_DELIMITER}`;
+
+  return options?.includeHistoryInPrompt
+    ? appendConversationHistory(base, conversationHistory)
+    : base;
 }
 
 function buildRagSystemPrompt(
@@ -104,14 +111,18 @@ function buildRagSystemPrompt(
     totalEmbeddings: number;
   },
   conversationHistory: string,
+  options?: { isPartial?: boolean; includeHistoryInPrompt?: boolean },
 ): string {
-  return appendConversationHistory(
-    `You are GitVision AI, a code-aware assistant analyzing the "${projectName}" project.
+  const partialNote = options?.isPartial
+    ? `\n- Indexing note: partial index (repository exceeds the 500-file cap; some files are not indexed).`
+    : "";
+
+  const base = `You are GitVision AI, a code-aware assistant analyzing the "${projectName}" project.
 
 PROJECT INFO:
 - Languages: ${projectStats.languages.join(", ") || "Unknown"}
 - Total files: ${projectStats.totalFiles}
-- Indexed chunks: ${projectStats.totalEmbeddings}
+- Indexed chunks: ${projectStats.totalEmbeddings}${partialNote}
 
 RETRIEVED CODE CONTEXT:
 ${fenceContext(context)}
@@ -120,11 +131,13 @@ INSTRUCTIONS:
 - Answer questions based on the code context provided above.
 - Reference specific file paths and function names when relevant.
 - If the context doesn't contain enough information, say so honestly.
-- Use markdown formatting with fenced code blocks.
+- Use markdown formatting with fenced code blocks specifying language identifiers.
 - When suggesting changes, show diff-style before/after snippets.
-- Keep responses focused and actionable.${UNTRUSTED_DATA_DELIMITER}`,
-    conversationHistory,
-  );
+- Keep responses focused and actionable.${UNTRUSTED_DATA_DELIMITER}`;
+
+  return options?.includeHistoryInPrompt
+    ? appendConversationHistory(base, conversationHistory)
+    : base;
 }
 
 // ---------------------------------------------------------------------------
@@ -157,38 +170,71 @@ async function retrieveContext(
     try {
       const ctx: CodeContext = await fetchContext(projectId, classified);
 
-      // If file-specific and large, fall back to in-file vector search
-      if (
-        classified.intent === "file-specific" &&
-        ctx.files.length > 0 &&
-        ctx.files[0].content.length > 8000
-      ) {
-        const targetFile = ctx.files[0].path;
-        const queryEmbedding = await generateQueryEmbedding(standaloneQuery);
-        const inFileResults = await searchSimilarCodeInFile(
-          projectId,
-          targetFile,
-          queryEmbedding,
-          6,
-        );
+      // If file-specific and one or more matched files are large, keep smaller
+      // matched files in full and run in-file vector search on oversized ones
+      // so no targeted file is silently dropped.
+      if (classified.intent === "file-specific" && ctx.files.length > 0) {
+        const hasLargeFile = ctx.files.some((f) => f.content.length > 8000);
+        if (hasLargeFile) {
+          const queryEmbedding = await generateQueryEmbedding(standaloneQuery);
+          const smallFiles = ctx.files.filter((f) => f.content.length <= 8000);
+          const largeFiles = ctx.files.filter((f) => f.content.length > 8000);
+          const perFileBudget = maxContextTokens
+            ? Math.max(2000, Math.floor(maxContextTokens / Math.max(1, ctx.files.length)))
+            : undefined;
 
-        if (inFileResults.length > 0) {
-          const inFileContext = formatRetrievedContext(
-            inFileResults,
-            maxContextTokens,
-          );
-          return {
-            context: inFileContext,
-            relatedFiles: [targetFile],
-          };
+          const sections: string[] = [];
+          const relatedFiles: string[] = [];
+
+          if (smallFiles.length > 0) {
+            const smallFormatted = formatCodeContext(
+              { ...ctx, files: smallFiles },
+              perFileBudget ? perFileBudget * smallFiles.length : undefined,
+            );
+            if (smallFormatted) {
+              sections.push(smallFormatted);
+              for (const f of smallFiles) {
+                if (smallFormatted.includes(f.path)) relatedFiles.push(f.path);
+              }
+            }
+          }
+
+          for (const large of largeFiles) {
+            const inFileResults = await searchSimilarCodeInFile(
+              projectId,
+              large.path,
+              queryEmbedding,
+              6,
+            );
+            if (inFileResults.length > 0) {
+              const inFileContext = formatRetrievedContext(
+                inFileResults,
+                perFileBudget,
+              );
+              if (inFileContext) {
+                sections.push(inFileContext);
+                relatedFiles.push(large.path);
+              }
+            }
+          }
+
+          if (sections.length > 0) {
+            return {
+              context: sections.join("\n\n"),
+              relatedFiles: [...new Set(relatedFiles)],
+            };
+          }
         }
       }
 
-      // If fetcher returned results, format and return
-      if (ctx.files.length > 0) {
+      // If fetcher returned results, format and return only files that actually
+      // survived token-budget truncation.
+      if (ctx.files.length > 0 || ctx.type === "overview") {
         const formatted = formatCodeContext(ctx, maxContextTokens);
         if (formatted) {
-          const relatedFiles = ctx.files.map((f) => f.path);
+          const relatedFiles = ctx.files
+            .map((f) => f.path)
+            .filter((p) => formatted.includes(p));
           return { context: formatted, relatedFiles };
         }
       }
@@ -213,6 +259,39 @@ async function retrieveContext(
   const relatedFiles = [...new Set(ranked.map((r) => r.filePath))];
 
   return { context, relatedFiles };
+}
+
+function rankDumpCitations(
+  files: string[],
+  query: string,
+  maxCitations: number,
+): string[] {
+  if (files.length <= maxCitations) return files;
+  const terms = [
+    ...new Set(
+      query
+        .toLowerCase()
+        .replace(/[^\w./-]+/g, " ")
+        .split(/\s+/)
+        .filter((t) => t.length > 2),
+    ),
+  ];
+  if (terms.length === 0) return files.slice(0, maxCitations);
+
+  const scored = files.map((file, idx) => {
+    const lower = file.toLowerCase();
+    const base = lower.split("/").pop() ?? lower;
+    let score = 0;
+    for (const term of terms) {
+      if (base === term || lower === term) score += 10;
+      else if (base.includes(term)) score += 4;
+      else if (lower.includes(term)) score += 2;
+    }
+    if (base === "readme.md" || base === "package.json") score += 1;
+    return { file, score, idx };
+  });
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+  return scored.slice(0, maxCitations).map((s) => s.file);
 }
 
 // ---------------------------------------------------------------------------
@@ -308,7 +387,10 @@ export async function POST(req: Request) {
       );
     }
 
-    const { messages, chatId, projectId, mode } = parsed.data;
+    const { messages, chatId, projectId, mode, trigger } = parsed.data;
+    const isRegenerate = trigger === "regenerate-message";
+    const normalizedMessages = normalizeMessagesForModel(messages);
+    const includeHistoryInPrompt = normalizedMessages.length <= 1;
 
     const lastMessage = messages[messages.length - 1];
     const userMessage = extractMessageText(lastMessage);
@@ -333,15 +415,28 @@ export async function POST(req: Request) {
       await assertProjectOwnership(projectId, userId);
     }
 
-    // Verify chat ownership and store user message
+    // Authorize chat ownership AND verify chat mode/project isolation BEFORE
+    // any write or credit charge so a caller cannot cross-contaminate a chat
+    // belonging to another project (or a general chat).
     if (chatId) {
       const [chat] = await db
-        .select({ userId: projectChats.userId })
+        .select({
+          userId: projectChats.userId,
+          projectId: projectChats.projectId,
+          type: projectChats.type,
+        })
         .from(projectChats)
         .where(eq(projectChats.id, chatId))
         .limit(1);
 
-      if (!chat || chat.userId !== userId) {
+      const typeMismatch =
+        chat?.type !== undefined && chat.type !== mode;
+      const projectMismatch =
+        mode === "project" &&
+        chat?.projectId !== undefined &&
+        chat.projectId !== projectId;
+
+      if (!chat || chat.userId !== userId || typeMismatch || projectMismatch) {
         return new Response(
           JSON.stringify({
             error: "Chat not found",
@@ -356,17 +451,10 @@ export async function POST(req: Request) {
           },
         );
       }
-
-      await db.insert(chatMessages).values({
-        chatId,
-        role: "user",
-        content: userMessage,
-        createdAt: new Date(),
-      });
     }
 
-    // Enforce the credit budget — atomic spend, 402 when exhausted.
-    // Spent after validation so invalid requests don't burn credits.
+    // Enforce the credit budget BEFORE inserting the user message so an
+    // out-of-credits 402 never leaves an orphaned user turn in the history.
     const charge = await openCharge(userId, CHAT_TURN_COST, "chat_turn");
     if (charge === null) {
       return new Response(
@@ -382,6 +470,76 @@ export async function POST(req: Request) {
           },
         },
       );
+    }
+
+    // Load strictly-prior conversation history before persisting the new user
+    // turn so turn 1 never triggers a redundant query rewrite and follow-ups
+    // never duplicate the current message.
+    let priorConversationHistory = "No previous conversation.";
+    if (chatId && mode === "project") {
+      try {
+        priorConversationHistory = await tracer.timeStage("load_history", () =>
+          getRecentChatHistoryForContext(
+            chatId,
+            6,
+            budget.history,
+            isRegenerate ? { excludeLatestUserContent: userMessage } : undefined,
+          ),
+        );
+      } catch (historyError) {
+        logger.warn(
+          "[RAG] Failed to load conversation history, proceeding without it",
+          { error: historyError },
+        );
+      }
+    }
+
+    // Persist the user message. On regenerate, skip inserting ONLY if the
+    // matching user turn is already at the tail of the DB history (mid-stream
+    // failure/abort retry or explicit answer regenerate); if an earlier HTTP
+    // 429/500/network failure rejected the request before persistence, insert
+    // the user turn now so we never store an orphan assistant reply.
+    let shouldInsertUserMessage = Boolean(chatId);
+    if (chatId && isRegenerate) {
+      try {
+        const latestRows = await db
+          .select({
+            role: chatMessages.role,
+            content: chatMessages.content,
+          })
+          .from(chatMessages)
+          .where(eq(chatMessages.chatId, chatId))
+          .orderBy(desc(chatMessages.createdAt), desc(chatMessages.id))
+          .limit(2);
+
+        const targetText = userMessage.trim();
+        const latestMatchesUser =
+          latestRows[0]?.role === "user" &&
+          latestRows[0].content.trim() === targetText;
+        const latestIsReplyToUser =
+          latestRows[0]?.role === "assistant" &&
+          latestRows[1]?.role === "user" &&
+          latestRows[1].content.trim() === targetText;
+
+        shouldInsertUserMessage = !(latestMatchesUser || latestIsReplyToUser);
+      } catch (checkError) {
+        await charge.refund();
+        throw checkError;
+      }
+    }
+
+    if (chatId && shouldInsertUserMessage) {
+      try {
+        await db.insert(chatMessages).values({
+          chatId,
+          role: "user",
+          content: userMessage,
+          createdAt: new Date(),
+        });
+      } catch (insertError) {
+        await charge.refund();
+        throw insertError;
+      }
     }
 
     // `embeddingStatus` is NOT NULL in the schema; the earlier `string | null`
@@ -416,17 +574,19 @@ export async function POST(req: Request) {
     // from several places; the handle makes the refund happen at most once, and
     // keys it so the guarantee outlives this process.
 
-    const stream = createUIMessageStream({
-      onError: (error) => {
-        if (req.signal.aborted) {
-          void charge.refund();
-          return JSON.stringify({ code: "aborted", message: "" });
-        }
+    const handleStreamError = (error: unknown): string => {
+      if (req.signal.aborted) {
         void charge.refund();
-        const { code, message } = categorizeModelError(error);
-        logger.error("[Chat] Stream error", error);
-        return JSON.stringify({ code, message });
-      },
+        return JSON.stringify({ code: "aborted", message: "" });
+      }
+      void charge.refund();
+      const { code, message } = categorizeModelError(error);
+      logger.error("[Chat] Stream error", error);
+      return JSON.stringify({ code, message });
+    };
+
+    const stream = createUIMessageStream({
+      onError: handleStreamError,
       async execute({ writer }) {
         let systemPrompt = SYSTEM_PROMPT_GENERAL;
         let relatedFiles: string[] = [];
@@ -443,46 +603,47 @@ export async function POST(req: Request) {
                 projectInfo.embeddingStatus ?? "unknown"
               }). Please let the user know that embeddings need to be generated before codebase-aware chat can work. You can still answer general programming questions.`;
             } else {
-              let conversationHistory = "No previous conversation.";
-              if (chatId) {
-                try {
-                  conversationHistory = await tracer.timeStage(
-                    "load_history",
-                    () =>
-                      getRecentChatHistoryForContext(
-                        chatId,
-                        4,
-                        budget.history,
-                      ),
+              const isPartial = projectInfo.embeddingStatus === "partial";
+
+              if (isSmallProject(projectInfo.estimatedTokens)) {
+                writer.write({
+                  type: "data-status",
+                  data: { type: "status", value: "searching" },
+                  transient: true,
+                });
+
+                const dump = await tracer.timeStage("small_dump", () =>
+                  getAllProjectFilesWithSources(projectId, budget.context),
+                );
+                // If the full dump overflowed `budget.context` (e.g. a repo
+                // between 32K and 150K tokens), fall through to hybrid RAG so
+                // larger core source files are never silently dropped.
+                if (!dump.truncated) {
+                  activeRetrievalPath = "small-dump";
+                  relatedFiles = rankDumpCitations(
+                    dump.relatedFiles,
+                    userMessage,
+                    12,
                   );
-                } catch (historyError) {
-                  logger.warn(
-                    "[RAG] Failed to load conversation history, proceeding without it",
-                    { error: historyError },
+                  systemPrompt = buildSmallProjectSystemPrompt(
+                    projectInfo.projectName,
+                    dump.context,
+                    priorConversationHistory,
+                    { isPartial, includeHistoryInPrompt },
+                  );
+                } else {
+                  logger.info(
+                    `[RAG] Small-project dump truncated at token budget for ${projectId}; falling back to hybrid RAG`,
                   );
                 }
               }
 
-              if (isSmallProject(projectInfo.estimatedTokens)) {
-                activeRetrievalPath = "small-dump";
-                writer.write({
-                  type: "data-status",
-                  data: { type: "status", value: "searching" },
-                });
-
-                const fullContext = await tracer.timeStage("small_dump", () =>
-                  getAllProjectFilesForContext(projectId, budget.context),
-                );
-                systemPrompt = buildSmallProjectSystemPrompt(
-                  projectInfo.projectName,
-                  fullContext,
-                  conversationHistory,
-                );
-              } else {
+              if (activeRetrievalPath !== "small-dump") {
                 activeRetrievalPath = "rag";
                 writer.write({
                   type: "data-status",
                   data: { type: "status", value: "rewriting" },
+                  transient: true,
                 });
 
                 const standaloneQuery = await tracer.timeStage(
@@ -490,7 +651,7 @@ export async function POST(req: Request) {
                   () =>
                     rewriteQueryForRetrieval(
                       userMessage,
-                      conversationHistory,
+                      priorConversationHistory,
                       chatId,
                       req.signal,
                     ),
@@ -499,6 +660,7 @@ export async function POST(req: Request) {
                 writer.write({
                   type: "data-status",
                   data: { type: "status", value: "searching" },
+                  transient: true,
                 });
 
                 const { context, relatedFiles: files } = await tracer.timeStage(
@@ -516,6 +678,7 @@ export async function POST(req: Request) {
                 writer.write({
                   type: "data-status",
                   data: { type: "status", value: "ranking" },
+                  transient: true,
                 });
 
                 const projectStats = await tracer.timeStage(
@@ -527,7 +690,8 @@ export async function POST(req: Request) {
                   projectInfo.projectName,
                   context,
                   projectStats,
-                  conversationHistory,
+                  priorConversationHistory,
+                  { isPartial, includeHistoryInPrompt },
                 );
               }
             }
@@ -556,7 +720,7 @@ export async function POST(req: Request) {
           timeout: LLM_SETTINGS.chat.timeout,
           abortSignal: req.signal,
           system: systemPrompt,
-          messages: normalizeMessagesForModel(messages),
+          messages: normalizedMessages,
           onFinish: async ({ text, finishReason }) => {
             // `onFinish` also fires when the stream aborts or errors, in which
             // case `text` holds a truncated fragment. Persisting that as a
@@ -601,10 +765,25 @@ export async function POST(req: Request) {
                 chat?.title === "General Chat" ||
                 chat?.title === "Project Chat"
               ) {
-                await db
-                  .update(projectChats)
-                  .set({ title: userMessage.slice(0, 80).trim() })
-                  .where(eq(projectChats.id, chatId));
+                const autoTitle = userMessage
+                  .replace(/\s+/g, " ")
+                  .trim()
+                  .slice(0, 80);
+                if (autoTitle) {
+                  await db
+                    .update(projectChats)
+                    .set({ title: autoTitle })
+                    .where(
+                      and(
+                        eq(projectChats.id, chatId),
+                        eq(projectChats.userId, userId),
+                        inArray(projectChats.title, [
+                          "General Chat",
+                          "Project Chat",
+                        ]),
+                      ),
+                    );
+                }
               }
             }
 
@@ -623,7 +802,15 @@ export async function POST(req: Request) {
           },
         });
 
-        writer.merge(toUIMessageStream({ stream: result.stream }));
+        // Forward the shared error handler so provider errors emitted inside
+        // `result.stream` refund the credit AND reach the client as structured
+        // `{ code, message }` JSON instead of AI SDK's default "An error occurred.".
+        writer.merge(
+          toUIMessageStream({
+            stream: result.stream,
+            onError: handleStreamError,
+          }),
+        );
       },
     });
 

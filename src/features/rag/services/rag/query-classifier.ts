@@ -25,20 +25,22 @@ export interface ClassifiedQuery {
  * Classification patterns for different query types
  */
 const PATTERNS = {
-  // File-specific: mentions file extensions
-  fileSpecific: /\b[\w-]+\.(tsx?|jsx?|css|scss|py|java|go|rs|vue|svelte)\b/gi,
+  // File-specific: matches bare filenames and relative paths (including Next.js
+  // route groups and dynamic segments like `app/(main)/chat/[chatId]/page.tsx`).
+  fileSpecific:
+    /(?:^|[\s"'`])((?:\.\.?\/)?[\w.()[\]/@-]*[\w-]+\.(?:tsx?|jsx?|mjs|cjs|css|scss|py|java|go|rs|vue|svelte|json|sql|md|yaml|yml|toml|prisma|sh))(?=$|[\s"'`),:;?!])/gi,
 
   // Folder-based: mentions folders, directories, multiple files
   folderBased:
-    /(show|list|explain|describe|analyze).*(?:files?|folders?|directories?|components?|utils?|actions?|api|ui|pages?|layouts?)/i,
+    /(show|list|explain|describe|analyze).*(?:files?|folders?|directories?|components?|utils?|actions?|api|ui|pages?|layouts?|services?|hooks?|routes?|lib)/i,
 
   // Dependency: mentions packages, dependencies
   dependency:
-    /(?:which|what|show|list).*(?:dependency|dependencies|package|packages|npm|yarn|library|libraries|modules?)/i,
+    /(?:which|what|show|list).*(?:dependency|dependencies|package|packages|npm|yarn|bun|library|libraries|modules?|tech stack)/i,
 
   // Overview: asks for overview, structure, summary
   overview:
-    /(?:overview|structure|summarize|summary|describe|explain).*(?:project|codebase|repository|repo|app|application)|what.*(?:this project|codebase)/i,
+    /(?:overview|structure|summarize|summary|describe|explain).*(?:project|codebase|repository|repo|app|application)|what.*(?:this project|this repo|this codebase|repository is for)/i,
 };
 
 /**
@@ -86,11 +88,14 @@ const FOLDER_KEYWORDS = [
  */
 export function classifyQuery(query: string): ClassifiedQuery {
   // 1. Check for file-specific queries (highest priority)
-  const fileMatches = query.match(PATTERNS.fileSpecific);
-  if (fileMatches && fileMatches.length > 0) {
+  const fileMatches = [...query.matchAll(PATTERNS.fileSpecific)]
+    .map((m) => m[1].replace(/^\.\//, ""))
+    // Ignore bare product names like "Next.js" or "Node.js" that aren't repo files.
+    .filter((m) => !/^(?:next|node|vue|react|express|nuxt|angular|three|chart|d3)\.js$/i.test(m));
+  if (fileMatches.length > 0) {
     return {
       intent: "file-specific",
-      targets: fileMatches,
+      targets: [...new Set(fileMatches)],
       keywords: extractKeywords(query),
       originalQuery: query,
       confidence: 0.9,
@@ -147,21 +152,34 @@ export function classifyQuery(query: string): ClassifiedQuery {
  * Extracts folder names/patterns from query
  */
 function extractFolderTargets(query: string): string[] {
-  const lowerQuery = query.toLowerCase();
   const targets: string[] = [];
 
-  // Check for explicit folder keywords
+  // Prefer explicit multi-segment folder paths (e.g. "src/features/chat") over
+  // broad generic keywords when present so "files in src/features/chat" does
+  // not dump unrelated files from all of "src/".
+  const pathTargets: string[] = [];
+  const multiSegmentPattern =
+    /(?:^|[\s"'`(])([\w.()[\]-]+(?:\/[\w.()[\]-]+)+)\/?(?=$|[\s"'`),:;?!])/g;
+  for (const match of query.matchAll(multiSegmentPattern)) {
+    const cleaned = match[1].replace(/^\.\//, "").replace(/^\/+|\/+$/g, "");
+    if (cleaned) pathTargets.push(cleaned);
+  }
+  if (pathTargets.length > 0) {
+    return [...new Set(pathTargets)];
+  }
+
+  // Word-boundary match so "build" never matches "ui" and "library" never matches "lib".
   for (const keyword of FOLDER_KEYWORDS) {
-    if (lowerQuery.includes(keyword)) {
+    const boundary = new RegExp(`\\b${keyword}\\b`, "i");
+    if (boundary.test(query)) {
       targets.push(keyword);
     }
   }
 
-  // Check for folder patterns like "src/", "app/" etc.
-  const folderPattern = /\b([\w-]+)\/\b/g;
-  const folderMatches = query.match(folderPattern);
-  if (folderMatches) {
-    targets.push(...folderMatches.map((m) => m.replace("/", "")));
+  // Single-segment folder patterns like "src/" or "app/".
+  const folderPattern = /\b([\w-]+)\/(?=[\s"'`),:;?!]|$)/g;
+  for (const match of query.matchAll(folderPattern)) {
+    targets.push(match[1]);
   }
 
   return [...new Set(targets)]; // Remove duplicates

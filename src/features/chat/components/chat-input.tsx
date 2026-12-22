@@ -1,9 +1,10 @@
 "use client";
 
-import { useRef, useEffect, KeyboardEvent } from "react";
+import { useRef, useEffect, type KeyboardEvent } from "react";
 import { ArrowUp, Square } from "lucide-react";
 import { Button } from "@/src/shared/components/ui/button";
-import { cn } from "@/src/shared/lib/utils";
+import { cn } from "@/shared/lib/utils";
+import { MAX_CHAT_MESSAGE_CHARS } from "@/src/lib/validation/schemas";
 
 interface ChatInputProps {
   value: string;
@@ -11,6 +12,7 @@ interface ChatInputProps {
   onSubmit: () => void;
   onStop?: () => void;
   isLoading: boolean;
+  disabled?: boolean;
   placeholder?: string;
   className?: string;
 }
@@ -21,26 +23,31 @@ export function ChatInput({
   onSubmit,
   onStop,
   isLoading,
+  disabled = false,
   placeholder = "Ask anything...",
   className,
 }: ChatInputProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const nearLimit = value.length > MAX_CHAT_MESSAGE_CHARS * 0.75;
+  const overLimit = value.length > MAX_CHAT_MESSAGE_CHARS;
 
   useEffect(() => {
     const textarea = textareaRef.current;
     if (!textarea) return;
     textarea.style.height = "auto";
-    textarea.style.height = `${Math.min(textarea.scrollHeight, 200)}px`;
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 220)}px`;
   }, [value]);
 
   useEffect(() => {
     textareaRef.current?.focus();
   }, []);
 
+  const canSend = !disabled && !overLimit && value.trim().length > 0;
+
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      if (value.trim()) {
+      if (canSend) {
         onSubmit();
       }
     }
@@ -49,45 +56,80 @@ export function ChatInput({
   return (
     <div
       className={cn(
-        "border-border/50 bg-card/50 focus-within:border-border relative flex items-end gap-2 rounded-xl border p-2 transition-colors",
+        "border-border bg-card focus-within:border-primary/50 focus-within:ring-primary/15 rounded-2xl border shadow-xs transition-all focus-within:ring-2",
+        overLimit && "border-destructive focus-within:border-destructive",
         className,
       )}
     >
-      <textarea
-        ref={textareaRef}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={handleKeyDown}
-        placeholder={placeholder}
-        rows={1}
-        className="placeholder:text-muted-foreground/50 max-h-50 min-h-10 flex-1 resize-none bg-transparent px-3 py-2.5 text-sm outline-none disabled:cursor-not-allowed disabled:opacity-50"
-      />
-      {isLoading && !value.trim() && onStop ? (
-        <Button
-          onClick={onStop}
-          size="icon"
-          variant="ghost"
-          aria-label="Stop generating response"
-          className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive h-8 w-8 shrink-0 cursor-pointer rounded-lg transition-colors"
-        >
-          <Square className="h-3.5 w-3.5 fill-current" />
-        </Button>
-      ) : (
-        <Button
-          onClick={onSubmit}
-          disabled={!value.trim()}
-          size="icon"
-          aria-label="Send message"
-          className={cn(
-            "h-8 w-8 shrink-0 cursor-pointer rounded-lg transition-colors",
-            value.trim()
-              ? "bg-foreground text-background hover:bg-foreground/90"
-              : "bg-muted text-muted-foreground",
-          )}
-        >
-          <ArrowUp className="h-4 w-4" />
-        </Button>
-      )}
+      <div className="flex items-end gap-2 p-2">
+        <textarea
+          ref={textareaRef}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={handleKeyDown}
+          disabled={disabled}
+          placeholder={placeholder}
+          rows={1}
+          aria-label="Message input"
+          className="placeholder:text-muted-foreground/70 max-h-55 min-h-10 flex-1 resize-none bg-transparent px-3 py-2 text-sm leading-relaxed outline-none disabled:cursor-not-allowed disabled:opacity-50"
+        />
+        {isLoading && !value.trim() && onStop ? (
+          <Button
+            type="button"
+            onClick={onStop}
+            size="icon"
+            variant="secondary"
+            aria-label="Stop generating response"
+            className="text-foreground hover:bg-destructive/10 hover:text-destructive h-9 w-9 shrink-0 cursor-pointer rounded-xl transition-colors"
+          >
+            <Square className="h-3.5 w-3.5 fill-current" />
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            onClick={onSubmit}
+            disabled={!canSend}
+            size="icon"
+            aria-label="Send message"
+            className={cn(
+              "h-9 w-9 shrink-0 cursor-pointer rounded-xl transition-colors",
+              canSend
+                ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                : "bg-muted text-muted-foreground",
+            )}
+          >
+            <ArrowUp className="h-4 w-4" />
+          </Button>
+        )}
+      </div>
+      <div className="border-border/50 text-muted-foreground flex items-center justify-between border-t px-3.5 py-1.5 text-[11px]">
+        <span className="flex items-center gap-2">
+          <span>
+            <kbd className="bg-muted rounded px-1 py-0.5 font-mono text-[10px]">
+              Enter
+            </kbd>{" "}
+            to send
+          </span>
+          <span className="hidden sm:inline">
+            ·{" "}
+            <kbd className="bg-muted rounded px-1 py-0.5 font-mono text-[10px]">
+              Shift+Enter
+            </kbd>{" "}
+            new line
+          </span>
+        </span>
+        {nearLimit && (
+          <span
+            className={cn(
+              "font-mono tabular-nums",
+              overLimit ? "text-destructive font-medium" : "text-muted-foreground",
+            )}
+          >
+            {value.length.toLocaleString()} /{" "}
+            {MAX_CHAT_MESSAGE_CHARS.toLocaleString()}
+          </span>
+        )}
+      </div>
     </div>
   );
 }

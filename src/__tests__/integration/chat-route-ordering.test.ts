@@ -262,11 +262,10 @@ describe("/api/chat side-effect ordering", () => {
 
     await postChat();
 
-    // The happy path is intact after the reordering: the user message is
-    // persisted and a credit is spent. (The request then dies in the mocked
-    // model layer, which is out of scope here — the assertion is that both
-    // writes are reachable only after authorization cleared.)
-    expect(calls).toEqual(["insert", "update:users"]);
+    // Credits are now charged BEFORE inserting the user message so a 402
+    // out-of-credits response never leaves an orphaned user turn in history.
+    // Both side effects still happen strictly after project + chat ownership.
+    expect(calls).toEqual(["update:users", "insert"]);
   });
 });
 

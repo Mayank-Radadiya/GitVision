@@ -136,6 +136,8 @@ export const chatRequestSchema = z
     chatId: z.uuid("Invalid chat id").optional(),
     projectId: validators.uuid.optional(),
     mode: z.enum(["general", "project"]).default("general"),
+    trigger: z.enum(["submit-message", "regenerate-message"]).optional(),
+    messageId: z.string().max(128).optional(),
   })
   .superRefine((value, ctx) => {
     // `mode` and `projectId` have to agree. The route gates every project

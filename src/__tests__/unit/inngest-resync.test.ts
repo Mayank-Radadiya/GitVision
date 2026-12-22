@@ -236,7 +236,10 @@ describe("resyncRepositoryFiles", () => {
     expect(inserts[0]!.onConflict).toBe(true);
     expect(inserts[0]!.values).toHaveLength(1);
     expect(inserts[0]!.values[0]!.fileName).toBe("a.ts");
-    expect(inserts[0]!.values[0]!.hash).toBe(computeHash("const a = 999;"));
+    // Hash stays null until processFileForRag commits the new embeddings (and
+    // existing rows preserve their old hash via onConflictDoUpdate), so failed
+    // embeddings are retried on the next re-sync instead of skipped forever.
+    expect(inserts[0]!.values[0]!.hash).toBeNull();
   });
 
   it("records an added file and resolves its new id from the database", async () => {
@@ -399,6 +402,128 @@ describe("resyncProject", () => {
     // still owed a pass and tomorrow's cron must pick it up.
     expect(updates).toEqual([]);
     expect(processFileForRag).not.toHaveBeenCalled();
+  });
+
+  it("marks project completed when blank/whitespace-only files have 0 chunks and no missing non-empty files", async () => {
+    results = [
+      [{ githubUrl: "https://github.com/acme/widget" }],
+      [{ embeddingStatus: "completed" }],
+      [
+        { id: "f1", fileName: "a.ts", code: "export const a = 1;" },
+        { id: "f2", fileName: "empty.ts", code: "   \n\t  " },
+      ],
+      // Finalize aggregates: tokenRow, indexedFilesRow (only f1 has rows in code_embeddings), missingFilesRow (0 non-empty unindexed)
+      [{ total: 42 }],
+      [{ total: 1 }],
+      [{ total: 0 }],
+    ];
+    fileResults = [
+      { fileId: "f1", filePath: "a.ts", chunksProcessed: 1, embeddingsGenerated: 1, skipped: false },
+      { fileId: "f2", filePath: "empty.ts", chunksProcessed: 0, embeddingsGenerated: 0, skipped: false },
+    ];
+    resyncResult = {
+      changedFileIds: ["f1", "f2"],
+      added: 2,
+      modified: 0,
+      removed: 0,
+      truncated: false,
+      totalSeen: 2,
+      unchanged: 0,
+    };
+
+    const out = (await runResyncProject()) as never as { errors: number; embedded: number };
+
+    expect(out.errors).toBe(0);
+    expect(out.embedded).toBe(2);
+    expect(updates).toHaveLength(1);
+    expect(updates[0]!.embeddingStatus).toBe("completed");
+    expect(updates[0]!.embeddingError).toBeNull();
+    expect(updates[0]!.indexedFileCount).toBe(1);
+    expect(updates[0]!.totalFiles).toBe(2);
+  });
+
+  it("marks project partial when a non-empty file has no embeddings after re-sync", async () => {
+    results = [
+      [{ githubUrl: "https://github.com/acme/widget" }],
+      [{ embeddingStatus: "completed" }],
+      [{ id: "f1", fileName: "a.ts", code: "export const a = 1;" }],
+      [{ total: 42 }],
+      [{ total: 1 }],
+      [{ total: 1 }],
+    ];
+    fileResults = [
+      { fileId: "f1", filePath: "a.ts", chunksProcessed: 1, embeddingsGenerated: 1, skipped: false },
+    ];
+    resyncResult = {
+      changedFileIds: ["f1"],
+      added: 0,
+      modified: 1,
+      removed: 0,
+      truncated: false,
+      totalSeen: 2,
+      unchanged: 1,
+    };
+
+    await runResyncProject();
+
+    expect(updates).toHaveLength(1);
+    expect(updates[0]!.embeddingStatus).toBe("partial");
+    expect(updates[0]!.embeddingError).toBe("Indexed 1 of 2 files after re-sync.");
+  });
+
+  it("marks project partial when the tarball diff was truncated even if missingFilesRow is 0", async () => {
+    results = [
+      [{ githubUrl: "https://github.com/acme/widget" }],
+      [{ embeddingStatus: "completed" }],
+      [{ id: "f1", fileName: "a.ts", code: "export const a = 1;" }],
+      [{ total: 42 }],
+      [{ total: 1 }],
+      [{ total: 0 }],
+    ];
+    fileResults = [
+      { fileId: "f1", filePath: "a.ts", chunksProcessed: 1, embeddingsGenerated: 1, skipped: false },
+    ];
+    resyncResult = {
+      changedFileIds: ["f1"],
+      added: 0,
+      modified: 1,
+      removed: 0,
+      truncated: true,
+      totalSeen: 5,
+      unchanged: 4,
+    };
+
+    await runResyncProject();
+
+    expect(updates).toHaveLength(1);
+    expect(updates[0]!.embeddingStatus).toBe("partial");
+    expect(updates[0]!.embeddingError).toBe("Indexed 1 of 5 files after re-sync.");
+  });
+
+  it("resets embeddingStatus to pending when only blank files remain after deletion", async () => {
+    results = [
+      [{ githubUrl: "https://github.com/acme/widget" }],
+      // Finalize aggregates: 0 tokens, 0 indexed files, 0 missing non-blank files
+      [{ total: 0 }],
+      [{ total: 0 }],
+      [{ total: 0 }],
+    ];
+    resyncResult = {
+      changedFileIds: [],
+      added: 0,
+      modified: 0,
+      removed: 1,
+      truncated: false,
+      totalSeen: 1,
+      unchanged: 1,
+    };
+
+    await runResyncProject();
+
+    expect(updates).toHaveLength(1);
+    expect(updates[0]!.embeddingStatus).toBe("pending");
+    expect(updates[0]!.embeddingProgress).toBe(0);
+    expect(updates[0]!.embeddingError).toBeNull();
   });
 });
 

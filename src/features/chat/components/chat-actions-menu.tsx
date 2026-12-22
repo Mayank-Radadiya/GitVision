@@ -76,6 +76,7 @@ export function ChatActionsMenu({
       }
       const next = draft.trim();
       toast.success("Chat renamed");
+      void utils.chat.getAll.invalidate();
       onRenamed?.(next);
       setRenaming(false);
     },
@@ -201,7 +202,7 @@ export function ChatActionsMenu({
             className={
               variant === "header"
                 ? "h-8 w-8 shrink-0 cursor-pointer"
-                : "h-7 w-7 shrink-0 cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+                : "h-7 w-7 shrink-0 cursor-pointer opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 sm:data-[state=open]:opacity-100"
             }
           >
             <MoreHorizontal className="h-4 w-4" />

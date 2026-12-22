@@ -21,7 +21,7 @@
  */
 
 import { describe, it, expect, vi } from "vitest";
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 
 // `chat-message.tsx` imports `next/link` at module scope, and Next 15's `Link`
@@ -85,5 +85,66 @@ describe("chat markdown escapes raw HTML", () => {
     );
 
     expect(container.querySelector("pre code.language-js")).not.toBeNull();
+  });
+
+  it("renders language-less fenced code blocks as CodeBlock with Copy and Wrap controls", () => {
+    render(
+      <ChatMessage
+        role="assistant"
+        content={"```\nnpm install\nnpm run dev\n```"}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Copy code block" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /line wrapping/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("matches dotted and symbolic fence languages like vb.net and objective-c++", () => {
+    const { container } = render(
+      <ChatMessage
+        role="assistant"
+        content={
+          "```vb.net\nDim x = 1\n```\n\n```objective-c++\n@end\n```"
+        }
+      />,
+    );
+
+    expect(container.querySelector("pre code.language-vb\\.net")).not.toBeNull();
+    expect(
+      container.querySelector("pre code.language-objective-c\\+\\+"),
+    ).not.toBeNull();
+  });
+
+  it("preserves CodeBlock state (wrap & copied) when ChatMessage re-renders after streaming ends", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    const md = "```text\nconsole.log('hi');\n```";
+    const { rerender } = render(
+      <ChatMessage role="assistant" content={md} isStreaming />,
+    );
+
+    const wrapBtn = screen.getByRole("button", { name: /line wrapping/i });
+    fireEvent.click(wrapBtn);
+    expect(wrapBtn).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy code block" }));
+    await waitFor(() => {
+      expect(screen.getByText("Copied")).toBeInTheDocument();
+    });
+
+    // Simulate streaming finishing (isStreaming flips true -> false)
+    rerender(
+      <ChatMessage role="assistant" content={md} isStreaming={false} />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: /line wrapping/i }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Copied")).toBeInTheDocument();
   });
 });

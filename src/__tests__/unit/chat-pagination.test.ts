@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { PgDialect } from "drizzle-orm/pg-core";
+import type { SQL } from "drizzle-orm";
 
 const CHAT_ID = "22222222-2222-4222-8222-222222222222";
 const USER_ID = "user_1";
@@ -173,6 +175,21 @@ describe("chat.getAll pagination", () => {
 
     expect(result.nextCursor).toBeNull();
     spy.mockRestore();
+  });
+
+  it("searches titles, project names, and chat message bodies with explicit ESCAPE '\\\\'", async () => {
+    await caller.getAll({ search: "100%_done\\now" });
+
+    const dialect = new PgDialect();
+    const compiled = dialect.sqlToQuery(calls[0].where as SQL);
+    expect(compiled.sql).toContain("ILIKE");
+    expect(compiled.sql).toContain("ESCAPE '\\'");
+    expect(compiled.sql).toMatch(/EXISTS\s*\(/i);
+    expect(compiled.sql).toContain('"chat_messages"."content" ILIKE');
+    expect(compiled.params).toContain("%100\\%\\_done\\\\now%");
+    // All 3 ILIKE predicates (title, project name, message content) use explicit ESCAPE '\'
+    const escapeMatches = compiled.sql.match(/ESCAPE '\\'/g) ?? [];
+    expect(escapeMatches).toHaveLength(3);
   });
 });
 

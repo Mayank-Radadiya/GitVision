@@ -690,9 +690,11 @@ export function createProjectService() {
       const embeddedCounts = db
         .select({
           fileId: codeEmbeddings.fileId,
-          chunkCount: sql<number>`count(*)::int`,
+          chunkCount: sql<number>`count(*)::int`.as("chunk_count"),
           tokenCount:
-            sql<number>`coalesce(sum(${codeEmbeddings.tokenCount}), 0)::int`,
+            sql<number>`coalesce(sum(${codeEmbeddings.tokenCount}), 0)::int`.as(
+              "token_count",
+            ),
         })
         .from(codeEmbeddings)
         .where(eq(codeEmbeddings.projectId, projectId))

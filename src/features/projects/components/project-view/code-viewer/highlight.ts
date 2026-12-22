@@ -97,11 +97,18 @@ const PRELOADED_LANGS = [
 export async function getOrInitHighlighter(): Promise<Highlighter> {
   if (highlighterSingleton) return highlighterSingleton;
   if (!highlighterPromise) {
-    highlighterPromise = import("shiki")
-      .then(async ({ getSingletonHighlighter }) => {
-        const instance = await getSingletonHighlighter({
+    highlighterPromise = Promise.all([
+      import("shiki"),
+      import("shiki/engine/javascript"),
+    ])
+      .then(async ([{ createHighlighter }, { createJavaScriptRegexEngine }]) => {
+        // Use the pure-JS regex engine instead of Oniguruma WASM so highlighting
+        // works under the enforcing CSP (`script-src` omits `'unsafe-eval'` and
+        // `'wasm-unsafe-eval'`).
+        const instance = await createHighlighter({
           themes: [...PRELOADED_THEMES],
           langs: [...PRELOADED_LANGS],
+          engine: createJavaScriptRegexEngine({ forgiving: true }),
         });
         highlighterSingleton = instance;
         return instance;

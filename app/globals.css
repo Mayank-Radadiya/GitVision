@@ -836,3 +836,8 @@ body {
     transform: none !important;
   }
 }
+
+/* Shiki dual-theme tokens for chat code blocks (light inline default, dark override). */
+.dark .chat-shiki-token {
+  color: var(--shiki-dark) !important;
+}

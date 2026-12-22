@@ -8,12 +8,14 @@
  * Returns the original userMessage as a fallback if the call fails.
  */
 
+import { createHash } from "crypto";
 import { generateText } from "ai";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { LLM_SETTINGS } from "@/src/lib/llm/config";
+import { logger } from "@/src/lib/logger";
 
 const google = createGoogleGenerativeAI({
-  apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+  apiKey: process.env.GEMINI_API_KEY ?? process.env.GOOGLE_GENERATIVE_AI_API_KEY,
 });
 
 // Bounded cache of successful rewrites. A retry or a stream resume replays the
@@ -27,12 +29,14 @@ function cacheKey(
   userMessage: string,
   conversationHistory: string,
 ): string {
-  // The history is part of the input and therefore part of the output. Its
-  // length is enough to separate distinct histories without putting a whole
-  // transcript in every key. A new chat has no id yet; that is a key of its
-  // own, not a wildcard — a brand new chat's rewrite must not be served to an
-  // existing one, or vice versa.
-  return `${chatId ?? "new"}:${conversationHistory.length}:${userMessage.trim()}`;
+  // Hash the full history so distinct conversations of identical character
+  // length never collide on the cache key. A new chat gets its own `"new"`
+  // namespace so rewrites never bleed across chats.
+  const historyHash = createHash("sha256")
+    .update(String(conversationHistory))
+    .digest("hex")
+    .slice(0, 12);
+  return `${chatId ?? "new"}:${historyHash}:${userMessage.trim()}`;
 }
 
 function getCached(key: string): string | undefined {
@@ -66,6 +70,7 @@ export async function rewriteQueryForRetrieval(
 ): Promise<string> {
   // If there's no real history, the current message is already standalone
   if (
+    typeof conversationHistory !== "string" ||
     !conversationHistory ||
     conversationHistory === "No previous conversation."
   ) {
@@ -96,11 +101,14 @@ at the end.`,
       ],
     });
 
-    const result = text.trim() || userMessage;
+    const result = text.trim().replace(/[.?!]+$/, "").trim() || userMessage;
     setCached(key, result);
     return result;
-  } catch {
+  } catch (error) {
     // Not cached: a transient failure should not be pinned for the process.
+    logger.warn("[RAG] Query rewrite failed, using raw user message", {
+      error: error instanceof Error ? error.message : String(error),
+    });
     return userMessage;
   }
 }

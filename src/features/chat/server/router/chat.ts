@@ -20,6 +20,10 @@ const MAX_CHAT_LIMIT = 100;
 const DEFAULT_MESSAGE_LIMIT = 100;
 const MAX_MESSAGE_LIMIT = 300;
 
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 /**
  * Dependency names for the starter chips (F-03), read from the `package.json`
  * the tarball extractor already stored.
@@ -106,9 +110,12 @@ export const chatRouter = createTRPCRouter({
       z
         .object({
           type: z.enum(["project", "general", "all"]).optional().default("all"),
+          projectId: z.uuid().optional(),
+          search: z.string().trim().max(120).optional(),
           limit: z.number().int().min(1).max(MAX_CHAT_LIMIT).default(DEFAULT_CHAT_LIMIT),
-          // Keyset cursor: the updatedAt of the last row from the previous page.
+          // Keyset cursor: updatedAt (+ optional id tie-breaker) of the last row.
           cursor: z.iso.datetime().optional(),
+          cursorId: z.uuid().optional(),
         })
         .optional(),
     )
@@ -123,17 +130,78 @@ export const chatRouter = createTRPCRouter({
         conditions.push(eq(projectChats.type, "general"));
       }
 
-      if (input?.cursor) {
-        conditions.push(lt(projectChats.updatedAt, new Date(input.cursor)));
+      if (input?.projectId) {
+        conditions.push(eq(projectChats.projectId, input.projectId));
       }
 
-      // Fetch one extra row to tell "there is another page" from "this was the
-      // last page" without a second COUNT query.
+      if (input?.search) {
+        const pattern = `%${escapeLike(input.search)}%`;
+        const searchCond = or(
+          sql`${projectChats.title} ILIKE ${pattern} ESCAPE '\\'`,
+          sql`${projectTables.projectName} ILIKE ${pattern} ESCAPE '\\'`,
+          sql`EXISTS (
+            SELECT 1
+            FROM ${chatMessages}
+            WHERE ${chatMessages.chatId} = ${projectChats.id}
+              AND ${chatMessages.content} ILIKE ${pattern} ESCAPE '\\'
+          )`,
+        );
+        if (searchCond) conditions.push(searchCond);
+      }
+
+      if (input?.cursor) {
+        const cursorDate = new Date(input.cursor);
+        if (input.cursorId) {
+          const tieCond = or(
+            lt(projectChats.updatedAt, cursorDate),
+            and(
+              eq(projectChats.updatedAt, cursorDate),
+              lt(projectChats.id, input.cursorId),
+            ),
+          );
+          if (tieCond) conditions.push(tieCond);
+        } else {
+          conditions.push(lt(projectChats.updatedAt, cursorDate));
+        }
+      }
+
+      // Single query with project metadata and correlated preview/count subqueries
+      // (served by `messages_chat_id_created_at_id_idx` with zero N+1).
       const rows = await db
-        .select()
+        .select({
+          id: projectChats.id,
+          projectId: projectChats.projectId,
+          userId: projectChats.userId,
+          type: projectChats.type,
+          title: projectChats.title,
+          createdAt: projectChats.createdAt,
+          updatedAt: projectChats.updatedAt,
+          projectName: projectTables.projectName,
+          embeddingStatus: projectTables.embeddingStatus,
+          messageCount: sql<number>`(
+            SELECT count(*)::int
+            FROM ${chatMessages}
+            WHERE ${chatMessages.chatId} = ${projectChats.id}
+          )`.mapWith(Number),
+          lastMessagePreview: sql<string | null>`(
+            SELECT left(${chatMessages.content}, 160)
+            FROM ${chatMessages}
+            WHERE ${chatMessages.chatId} = ${projectChats.id}
+            ORDER BY ${chatMessages.createdAt} DESC, ${chatMessages.id} DESC
+            LIMIT 1
+          )`,
+          lastMessageRole: sql<string | null>`(
+            SELECT ${chatMessages.role}
+            FROM ${chatMessages}
+            WHERE ${chatMessages.chatId} = ${projectChats.id}
+            ORDER BY ${chatMessages.createdAt} DESC, ${chatMessages.id} DESC
+            LIMIT 1
+          )`,
+        })
         .from(projectChats)
+        .leftJoin(projectTables, eq(projectChats.projectId, projectTables.id))
         .where(and(...conditions))
-        .orderBy(desc(projectChats.updatedAt))
+        .orderBy(desc(projectChats.updatedAt), desc(projectChats.id))
         .limit(limit + 1);
 
       const hasMore = rows.length > limit;
@@ -144,6 +212,8 @@ export const chatRouter = createTRPCRouter({
         items,
         nextCursor:
           hasMore && last ? last.updatedAt.toISOString() : null,
+        nextCursorId:
+          hasMore && last ? last.id : null,
       };
     }),
 
@@ -176,6 +246,8 @@ export const chatRouter = createTRPCRouter({
           updatedAt: projectChats.updatedAt,
           projectName: projectTables.projectName,
           languages: projectTables.languages,
+          embeddingStatus: projectTables.embeddingStatus,
+          embeddingError: projectTables.embeddingError,
         })
         .from(projectChats)
         .leftJoin(projectTables, eq(projectChats.projectId, projectTables.id))
@@ -195,19 +267,21 @@ export const chatRouter = createTRPCRouter({
         throw new TRPCError({ code: "NOT_FOUND", message: "Chat not found" });
       }
 
-      // Take the newest N messages, then flip them back to chronological order
-      // so the AI SDK still sees the conversation in the order it happened.
+      // Take the newest N messages (tie-broken by id), then flip them back to
+      // chronological order so the AI SDK sees the conversation in order.
       const newest = await db
         .select()
         .from(chatMessages)
         .where(eq(chatMessages.chatId, input.chatId))
-        .orderBy(desc(chatMessages.createdAt))
+        .orderBy(desc(chatMessages.createdAt), desc(chatMessages.id))
         .limit(input.messageLimit + 1);
 
       const hasMoreMessages = newest.length > input.messageLimit;
-      const messages = hasMoreMessages
+      const slice = hasMoreMessages
         ? newest.slice(0, input.messageLimit)
         : newest;
+      const ordered = [...slice].reverse();
+      const oldest = ordered[0];
 
       // Dependency names for the starter chips. There is no `dependencies`
       // column — ingestion never parsed one — so the source of truth is the
@@ -229,8 +303,85 @@ export const chatRouter = createTRPCRouter({
         ...chat,
         languages: languageNames,
         dependencies,
-        messages: messages.reverse(),
+        messages: ordered,
         hasMoreMessages,
+        messageLimit: input.messageLimit,
+        oldestCursor:
+          hasMoreMessages && oldest
+            ? {
+                createdAt: oldest.createdAt.toISOString(),
+                id: oldest.id,
+              }
+            : null,
+      };
+    }),
+
+  getMessages: protectedProcedure
+    .input(
+      z.object({
+        chatId: z.uuid(),
+        beforeCreatedAt: z.iso.datetime(),
+        beforeId: z.uuid(),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_MESSAGE_LIMIT)
+          .default(DEFAULT_MESSAGE_LIMIT),
+      }),
+    )
+    .query(async ({ input, ctx }) => {
+      // Tenant isolation: confirm the chat belongs to the caller before
+      // returning any older messages (404 on missing or foreign chat).
+      const [chat] = await db
+        .select({ id: projectChats.id })
+        .from(projectChats)
+        .where(
+          and(
+            eq(projectChats.id, input.chatId),
+            eq(projectChats.userId, ctx.userId),
+          ),
+        )
+        .limit(1);
+
+      if (!chat) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Chat not found" });
+      }
+
+      const cursorDate = new Date(input.beforeCreatedAt);
+      const older = await db
+        .select()
+        .from(chatMessages)
+        .where(
+          and(
+            eq(chatMessages.chatId, input.chatId),
+            or(
+              lt(chatMessages.createdAt, cursorDate),
+              and(
+                eq(chatMessages.createdAt, cursorDate),
+                lt(chatMessages.id, input.beforeId),
+              ),
+            ),
+          ),
+        )
+        .orderBy(desc(chatMessages.createdAt), desc(chatMessages.id))
+        .limit(input.limit + 1);
+
+      const hasMoreMessages = older.length > input.limit;
+      const slice = hasMoreMessages ? older.slice(0, input.limit) : older;
+      const ordered = [...slice].reverse();
+      const oldest = ordered[0];
+
+      return {
+        messages: ordered,
+        hasMoreMessages,
+        oldestCursor:
+          hasMoreMessages && oldest
+            ? {
+                createdAt: oldest.createdAt.toISOString(),
+                id: oldest.id,
+              }
+            : null,
       };
     }),
 

@@ -1,17 +1,21 @@
 "use client";
 
+import Link from "next/link";
 import {
   AlertTriangle,
   Clock,
   CreditCard,
   FolderX,
   MessageSquareOff,
+  RotateCcw,
   ServerCrash,
   ShieldAlert,
   Timer,
   WifiOff,
+  X,
   type LucideIcon,
 } from "lucide-react";
+import { Button } from "@/src/shared/components/ui/button";
 import type { ChatErrorInfo } from "@/src/shared/lib/chat-errors";
 
 const ERROR_ICONS: Partial<Record<ChatErrorInfo["code"], LucideIcon>> = {
@@ -29,33 +33,76 @@ const ERROR_ICONS: Partial<Record<ChatErrorInfo["code"], LucideIcon>> = {
 interface ChatErrorCardProps {
   error: ChatErrorInfo;
   onRetry: () => void;
+  onDismiss?: () => void;
 }
 
 /**
  * Categorized error banner for the chat. Shows the real server message and a
  * "Try again" action only when retrying is safe (e.g. not for credit/404s).
  */
-export function ChatErrorCard({ error, onRetry }: ChatErrorCardProps) {
+export function ChatErrorCard({
+  error,
+  onRetry,
+  onDismiss,
+}: ChatErrorCardProps) {
   const Icon = ERROR_ICONS[error.code] ?? AlertTriangle;
 
   return (
-    <div className="px-4 pb-2">
-      <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 rounded-lg border border-red-500/20 bg-red-500/5 px-4 py-2.5 text-sm text-red-500">
-        <div className="flex min-w-0 items-center gap-2">
-          <Icon className="h-4 w-4 shrink-0" />
-          <span className="min-w-0">
-            <span className="font-medium">{error.title}:</span>{" "}
-            <span className="text-red-500/90">{error.message}</span>
-          </span>
+    <div className="px-4 pb-2" role="alert">
+      <div className="border-destructive/30 bg-destructive/5 text-destructive mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-sm">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+          <Icon className="mt-0.5 h-4 w-4 shrink-0" />
+          <p className="min-w-0 leading-snug">
+            <span className="font-semibold">{error.title}:</span>{" "}
+            <span className="text-foreground/85">{error.message}</span>
+          </p>
         </div>
-        {error.retryable && (
-          <button
-            onClick={onRetry}
-            className="shrink-0 cursor-pointer underline hover:no-underline"
-          >
-            Try again
-          </button>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {error.code === "out_of_credits" && (
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              className="h-7 px-2.5 text-xs"
+            >
+              <Link href="/dashboard">Claim credits</Link>
+            </Button>
+          )}
+          {error.code === "unauthorized" && (
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              className="h-7 px-2.5 text-xs"
+            >
+              <Link href="/sign-in">Sign in</Link>
+            </Button>
+          )}
+          {error.retryable && (
+            <Button
+              type="button"
+              onClick={onRetry}
+              size="sm"
+              variant="outline"
+              className="h-7 cursor-pointer gap-1 px-2.5 text-xs"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Try again
+            </Button>
+          )}
+          {onDismiss && (
+            <Button
+              type="button"
+              onClick={onDismiss}
+              size="icon"
+              variant="ghost"
+              aria-label="Dismiss error"
+              className="text-muted-foreground hover:text-foreground h-7 w-7 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          )}
+        </div>
       </div>
     </div>
   );

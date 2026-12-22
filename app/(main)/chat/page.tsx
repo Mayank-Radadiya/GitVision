@@ -9,7 +9,7 @@ export default async function ChatPage() {
 
   const [projects, chatPage] = await Promise.all([
     caller.project.getAll(),
-    caller.chat.getAll(),
+    caller.chat.getAll({ limit: 20 }),
   ]);
 
   return (
@@ -24,8 +24,14 @@ export default async function ChatPage() {
         title: c.title,
         type: c.type,
         projectId: c.projectId,
+        projectName: c.projectName,
+        messageCount: c.messageCount,
+        lastMessagePreview: c.lastMessagePreview,
+        lastMessageRole: c.lastMessageRole,
         updatedAt: c.updatedAt,
       }))}
+      nextCursor={chatPage.nextCursor}
+      nextCursorId={chatPage.nextCursorId}
     />
   );
 }

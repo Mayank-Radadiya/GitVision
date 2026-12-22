@@ -7,21 +7,38 @@
 import { OpenRouter } from "@openrouter/sdk";
 import { logger } from "@/src/lib/logger";
 
+let cachedApiKey: string | null = null;
 let openrouterClient: OpenRouter | null = null;
 
 export function getOpenRouterClient(): OpenRouter {
-  if (!openrouterClient) {
-    const apiKey = process.env.OPENROUTER_API_KEY;
-    if (!apiKey) {
-      throw new Error("OPENROUTER_API_KEY environment variable is required");
-    }
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) {
+    throw new Error("OPENROUTER_API_KEY environment variable is required");
+  }
+  if (!openrouterClient || cachedApiKey !== apiKey) {
     openrouterClient = new OpenRouter({ apiKey });
+    cachedApiKey = apiKey;
   }
   return openrouterClient;
 }
 
+const FATAL_PROVIDER_STATUS_CODES = new Set([401, 402, 403, 404]);
+
+function isFatalProviderError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { statusCode?: unknown; status?: unknown };
+  const status =
+    typeof record.statusCode === "number"
+      ? record.statusCode
+      : typeof record.status === "number"
+        ? record.status
+        : undefined;
+  return status !== undefined && FATAL_PROVIDER_STATUS_CODES.has(status);
+}
+
 const EMBEDDING_MODEL = "qwen/qwen3-embedding-8b";
 const EMBEDDING_DIMENSIONS = 768;
+const EMBEDDING_BATCH_SIZE = 16;
 
 // A hung provider connection would otherwise park the caller until Inngest's
 // step timeout expires, burning the whole budget on one request. Fail fast so
@@ -85,6 +102,27 @@ function applyRateLimit(): Promise<void> {
   return run;
 }
 
+function validateEmbeddingVector(embeddingData: unknown): number[] {
+  if (!Array.isArray(embeddingData)) {
+    throw new Error("Expected float array embedding, got string (base64)");
+  }
+
+  if (embeddingData.length !== EMBEDDING_DIMENSIONS) {
+    throw new Error(
+      `Expected ${EMBEDDING_DIMENSIONS} dimensions, got ${embeddingData.length}`,
+    );
+  }
+
+  for (let i = 0; i < embeddingData.length; i++) {
+    const value = embeddingData[i];
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      throw new Error(`Invalid non-finite embedding value at index ${i}`);
+    }
+  }
+
+  return embeddingData;
+}
+
 export async function generateEmbedding(text: string): Promise<number[]> {
   await applyRateLimit();
 
@@ -105,65 +143,166 @@ export async function generateEmbedding(text: string): Promise<number[]> {
     throw new Error(`Unexpected string response from OpenRouter: ${result}`);
   }
 
-  const embeddingData = result.data[0].embedding;
-
-  if (!Array.isArray(embeddingData)) {
-    throw new Error("Expected float array embedding, got string (base64)");
+  const first = result.data?.[0];
+  if (!first) {
+    throw new Error("OpenRouter returned empty embedding data");
   }
 
-  if (embeddingData.length !== EMBEDDING_DIMENSIONS) {
-    throw new Error(
-      `Expected ${EMBEDDING_DIMENSIONS} dimensions, got ${embeddingData.length}`,
-    );
-  }
-
-  return embeddingData;
+  return validateEmbeddingVector(first.embedding);
 }
 
 export const generateQueryEmbedding = generateEmbedding;
 
 /**
- * Generate embeddings for multiple chunks in batches
- * Handles rate limiting automatically
+ * Generate embeddings for multiple chunks using batched OpenRouter requests
+ * (`input: string[]`), preserving original chunk index mapping, validating
+ * dimensions, and falling back to per-item calls for any failed batch or
+ * missing/invalid item.
  */
 export async function generateEmbeddingsBatch(
   chunks: Array<{ content: string; index: number }>,
 ): Promise<Array<{ embedding: number[]; index: number }>> {
+  if (chunks.length === 0) return [];
+
   const results: Array<{ embedding: number[]; index: number }> = [];
   const errors: Array<{ index: number; error: Error }> = [];
 
-  // Process in batches to respect rate limits
-  const batchSize = 5; // Process 5 at a time
+  let fatalBatchAbort = false;
 
-  for (let i = 0; i < chunks.length; i += batchSize) {
-    const batch = chunks.slice(i, i + batchSize);
+  for (let i = 0; i < chunks.length; i += EMBEDDING_BATCH_SIZE) {
+    const batch = chunks.slice(i, i + EMBEDDING_BATCH_SIZE);
+    if (fatalBatchAbort) break;
 
-    // Process batch concurrently
-    const batchPromises = batch.map(async (chunk) => {
-      try {
-        const embedding = await generateEmbedding(chunk.content);
-        return { embedding, index: chunk.index };
-      } catch (error) {
-        errors.push({
-          index: chunk.index,
-          error: error instanceof Error ? error : new Error(String(error)),
-        });
-        return null;
+    let client: OpenRouter;
+    try {
+      client = getOpenRouterClient();
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error(String(error));
+      for (const remaining of chunks.slice(i)) {
+        errors.push({ index: remaining.index, error: err });
       }
-    });
+      break;
+    }
 
-    const batchResults = await Promise.all(batchPromises);
+    const mapped = new Map<number, number[]>();
+    const missingPositions: number[] = [];
 
-    // Filter out failed embeddings
-    for (const result of batchResults) {
-      if (result) {
-        results.push(result);
+    try {
+      await applyRateLimit();
+      const result = await client.embeddings.generate(
+        {
+          requestBody: {
+            model: EMBEDDING_MODEL,
+            input: batch.map((c) => c.content),
+            encodingFormat: "float",
+            dimensions: EMBEDDING_DIMENSIONS,
+          },
+        },
+        { timeoutMs: REQUEST_TIMEOUT_MS, retries: REQUEST_RETRIES },
+      );
+
+      if (typeof result === "string") {
+        throw new Error(`Unexpected string response from OpenRouter: ${result}`);
+      }
+
+      if (!Array.isArray(result.data)) {
+        throw new Error("OpenRouter batch response missing data array");
+      }
+
+      const canUsePositionalFallback = result.data.length === batch.length;
+      const itemErrors = new Map<number, Error>();
+
+      for (let pos = 0; pos < result.data.length; pos++) {
+        const item = result.data[pos];
+        const rawSlot =
+          typeof item?.index === "number"
+            ? item.index
+            : canUsePositionalFallback
+              ? pos
+              : -1;
+
+        if (!Number.isInteger(rawSlot) || rawSlot < 0 || rawSlot >= batch.length) {
+          throw new Error(
+            `OpenRouter returned invalid embedding index ${String(item?.index)} for batch of ${batch.length}`,
+          );
+        }
+
+        if (mapped.has(rawSlot) || itemErrors.has(rawSlot)) {
+          throw new Error(
+            `OpenRouter returned duplicate embedding index ${rawSlot}`,
+          );
+        }
+
+        try {
+          mapped.set(rawSlot, validateEmbeddingVector(item.embedding));
+        } catch (error) {
+          itemErrors.set(
+            rawSlot,
+            error instanceof Error ? error : new Error(String(error)),
+          );
+        }
+      }
+
+      for (let pos = 0; pos < batch.length; pos++) {
+        if (!mapped.has(pos)) {
+          if (batch.length === 1 && itemErrors.has(pos)) {
+            errors.push({
+              index: batch[pos].index,
+              error: itemErrors.get(pos)!,
+            });
+          } else {
+            missingPositions.push(pos);
+          }
+        }
+      }
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error(String(error));
+      if (isFatalProviderError(error)) {
+        for (const remaining of chunks.slice(i)) {
+          errors.push({ index: remaining.index, error: err });
+        }
+        fatalBatchAbort = true;
+        break;
+      }
+      if (batch.length === 1) {
+        errors.push({ index: batch[0].index, error: err });
+      } else {
+        logger.warn(
+          `Batch embedding request failed for ${batch.length} chunks; falling back to per-item requests: ${err.message}`,
+        );
+        for (let pos = 0; pos < batch.length; pos++) {
+          missingPositions.push(pos);
+        }
       }
     }
 
-    // Add delay between batches
-    if (i + batchSize < chunks.length) {
-      await sleep(100);
+    for (let m = 0; m < missingPositions.length; m++) {
+      const pos = missingPositions[m];
+      const chunk = batch[pos];
+      try {
+        const embedding = await generateEmbedding(chunk.content);
+        mapped.set(pos, embedding);
+      } catch (error) {
+        const err = error instanceof Error ? error : new Error(String(error));
+        errors.push({ index: chunk.index, error: err });
+        if (isFatalProviderError(error)) {
+          for (const skippedPos of missingPositions.slice(m + 1)) {
+            errors.push({ index: batch[skippedPos].index, error: err });
+          }
+          for (const remaining of chunks.slice(i + batch.length)) {
+            errors.push({ index: remaining.index, error: err });
+          }
+          fatalBatchAbort = true;
+          break;
+        }
+      }
+    }
+
+    for (let pos = 0; pos < batch.length; pos++) {
+      const embedding = mapped.get(pos);
+      if (embedding) {
+        results.push({ embedding, index: batch[pos].index });
+      }
     }
   }
 

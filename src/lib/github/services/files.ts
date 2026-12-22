@@ -11,7 +11,7 @@ import { projectFiles, projectTables } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import * as tar from "tar-stream";
 import { createGunzip } from "zlib";
-import { computeHash } from "@/src/features/rag/services/code-chunker";
+import { computeHash, detectLanguage } from "@/src/features/rag/services/code-chunker";
 import { GITHUB_CONFIG } from "../constants";
 import { GitHubError, GitHubValidationError, GitHubAPIError } from "../errors";
 import { fetchRepoTarballStream } from "../client";
@@ -126,6 +126,7 @@ async function streamAndStoreTarball(
     let batch: {
       fileName: string;
       code: string;
+      language: string;
       projectId: string;
       hash: string;
       createdAt: Date;
@@ -200,6 +201,7 @@ async function streamAndStoreTarball(
           batch.push({
             fileName: cleanPath,
             code: content,
+            language: detectLanguage(cleanPath) || "unknown",
             projectId,
             hash: computeHash(content),
             createdAt: new Date(),

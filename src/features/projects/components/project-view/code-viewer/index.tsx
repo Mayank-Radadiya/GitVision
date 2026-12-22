@@ -92,12 +92,16 @@ interface CodeViewerProps {
   fill?: ViewerFill;
 }
 
-/** RAG paths sometimes carry a `./` prefix; the index does not store one. */
+/**
+ * RAG citations pass repo-relative paths (`src/foo.ts` or `./src/foo.ts`),
+ * while `getIndexedProjectFiles` keys every viewer path with a leading `/`.
+ */
 function normalizePath(value: string | null): string | null {
   if (!value) return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
-  return trimmed.startsWith("./") ? trimmed.slice(2) : trimmed;
+  const withoutDot = trimmed.replace(/^\.\//, "");
+  return withoutDot.startsWith("/") ? withoutDot : `/${withoutDot}`;
 }
 
 function isNarrowViewport(): boolean {

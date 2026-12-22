@@ -244,6 +244,9 @@ export const codeEmbeddings = pgTable(
         table.projectId,
         table.filePath,
       ),
+      fileIdChunkIndexUnique: uniqueIndex(
+        "code_embeddings_file_id_chunk_index_unique",
+      ).on(table.fileId, table.chunkIndex),
     };
   },
 );
@@ -322,6 +325,14 @@ export const projectChats = pgTable(
         table.updatedAt,
       ),
       typeIdx: index("chats_type_idx").on(table.type),
+      typeCheck: check(
+        "project_chats_type_check",
+        sql`${table.type} IN ('project', 'general')`,
+      ),
+      typeProjectIdCheck: check(
+        "project_chats_type_project_id_check",
+        sql`(${table.type} = 'general' AND ${table.projectId} IS NULL) OR (${table.type} = 'project' AND ${table.projectId} IS NOT NULL)`,
+      ),
     };
   },
 );
@@ -344,6 +355,15 @@ export const chatMessages = pgTable(
     return {
       chatIdIdx: index("messages_chat_id_idx").on(table.chatId),
       createdAtIdx: index("messages_created_at_idx").on(table.createdAt),
+      chatIdCreatedAtIdIdx: index("messages_chat_id_created_at_id_idx").on(
+        table.chatId,
+        table.createdAt,
+        table.id,
+      ),
+      roleCheck: check(
+        "chat_messages_role_check",
+        sql`${table.role} IN ('user', 'assistant', 'system')`,
+      ),
     };
   },
 );

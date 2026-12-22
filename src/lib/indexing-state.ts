@@ -37,7 +37,7 @@
  * to read the same five values.
  */
 
-import { and, eq, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, count, eq, isNull, lt, ne, or } from "drizzle-orm";
 import { db } from "@/db";
 import { codeEmbeddings, projectTables } from "@/db/schema";
 import type { TerminalIndexingStatus } from "@/src/lib/indexing-status";
@@ -220,11 +220,13 @@ export async function resetIndexing(projectId: string): Promise<void> {
  */
 export async function repairEmptyIndex(projectId: string): Promise<boolean> {
   const [countResult] = await db
-    .select({ count: sql<number>`count(*)` })
+    .select({ count: count().mapWith(Number) })
     .from(codeEmbeddings)
     .where(eq(codeEmbeddings.projectId, projectId));
 
-  if ((countResult?.count ?? 0) !== 0) return false;
+  // Postgres COUNT(*) returns a bigint string on neon-http when not mapped;
+  // coerce defensively so `"0"` is always treated as zero.
+  if (Number(countResult?.count ?? 0) !== 0) return false;
 
   await resetIndexing(projectId);
   return true;
