@@ -5,6 +5,8 @@ import type { ReactNode } from "react";
 import { HeroSearchForm } from "@/features/landing/components/hero-section/hero-search-form";
 import { HeroCtas } from "@/features/landing/components/hero-section/hero-ctas";
 import { HeroStats } from "@/features/landing/components/hero-section/hero-stats";
+import { formatCitationStatus } from "@/features/landing/components/hero-section/hero-product-mockup";
+import { PREVIEW_COMMITS } from "@/features/landing/components/hero-section/preview-data";
 import { HeroMotionContext } from "@/features/landing/components/hero-section/hero-motion";
 import { normalizeRepoUrl } from "@/features/landing/components/hero-section/normalize-repo-url";
 import { validators } from "@/src/lib/validation/schemas";
@@ -219,5 +221,70 @@ describe("CTAs and telemetry", () => {
     rerender(wrap(<HeroStats />, false));
     expect(tick).toHaveBeenCalledTimes(3);
     expect(screen.getByText("1,205 Repos Analyzed")).toBeInTheDocument();
+  });
+});
+
+describe("formatCitationStatus", () => {
+  it("formats empty, single-line, contiguous, unsorted, and non-contiguous ranges accurately", () => {
+    expect(formatCitationStatus([])).toBe("indexing");
+    expect(formatCitationStatus([{ start: 15, end: 15 }])).toBe("cited: L15");
+    expect(formatCitationStatus([{ start: 15, end: 18 }])).toBe(
+      "cited: L15–18",
+    );
+    expect(
+      formatCitationStatus([
+        { start: 15, end: 18 },
+        { start: 19, end: 23 },
+      ]),
+    ).toBe("cited: L15–23");
+    expect(
+      formatCitationStatus([
+        { start: 25, end: 28 },
+        { start: 15, end: 18 },
+      ]),
+    ).toBe("cited: L15–18, L25–28");
+    expect(
+      formatCitationStatus([
+        { start: 15, end: 20 },
+        { start: 18, end: 23 },
+      ]),
+    ).toBe("cited: L15–23");
+  });
+});
+
+describe("PREVIEW_COMMITS data integrity", () => {
+  it("matches declared counts, keeps sequential diff line numbers, and makes webhook-sig self-contained", () => {
+    for (const commit of PREVIEW_COMMITS) {
+      expect(commit.additions).toBe(
+        commit.diff.filter((line) => line.kind === "add").length,
+      );
+      expect(commit.deletions).toBe(
+        commit.diff.filter((line) => line.kind === "remove").length,
+      );
+
+      let prevOld: number | undefined;
+      let prevNew: number | undefined;
+      for (const line of commit.diff) {
+        if (line.oldNum !== undefined) {
+          if (prevOld !== undefined) expect(line.oldNum).toBe(prevOld + 1);
+          prevOld = line.oldNum;
+        }
+        if (line.newNum !== undefined) {
+          if (prevNew !== undefined) expect(line.newNum).toBe(prevNew + 1);
+          prevNew = line.newNum;
+        }
+      }
+    }
+
+    const webhook = PREVIEW_COMMITS.find((c) => c.id === "webhook-sig");
+    expect(webhook).toBeDefined();
+    const diffText = webhook!.diff.map((line) => line.text).join("\n");
+    expect(diffText).toContain("svix-id");
+    expect(diffText).toContain("svix-timestamp");
+    expect(diffText).toContain("svix-signature");
+    expect(diffText).toContain("const body = await req.text();");
+    expect(diffText.indexOf("const body = await req.text();")).toBeLessThan(
+      diffText.indexOf("verifier.verify(body"),
+    );
   });
 });

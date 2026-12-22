@@ -41,6 +41,7 @@ export function HeroStatCounter({
   const available =
     typeof value === "number" && Number.isFinite(value) && value >= 0;
   const final = available ? formatCount(value) : "—";
+
   useEffect(() => {
     if (!available) return;
     if (!ready || reducedMotion || hasAnimated.current) {
@@ -53,27 +54,31 @@ export function HeroStatCounter({
     const controls = animate(count, value, { duration: T.count, ease: T.ease });
     return () => controls.stop();
   }, [available, count, inView, ready, reducedMotion, value]);
+
   return (
-    <div ref={ref} className="min-w-0 text-center">
+    <div
+      ref={ref}
+      className="min-w-0 px-2 py-2 text-center sm:flex sm:items-baseline sm:gap-2 sm:px-4 sm:py-2.5 sm:text-left"
+    >
       <span className="sr-only">
         {available ? full.format(value) : loading ? "Loading" : "Unavailable"}{" "}
         {label}
       </span>
       <div
         aria-hidden="true"
-        className="text-foreground mx-auto flex h-8 w-[7ch] items-center justify-center font-mono text-xl font-medium tabular-nums sm:text-2xl"
+        className="text-foreground mx-auto flex h-6 items-center justify-center font-mono text-base font-semibold tracking-tight tabular-nums sm:mx-0 sm:min-w-[3ch] sm:justify-start"
       >
         {available ? (
           <m.span>{reducedMotion ? final : display}</m.span>
         ) : loading ? (
-          <span className="bg-muted h-5 w-12 rounded" />
+          <span className="bg-muted h-4 w-9 rounded" />
         ) : (
           <span>—</span>
         )}
       </div>
       <span
         aria-hidden="true"
-        className="text-muted-foreground mt-1 block text-[10px] leading-5 sm:text-xs"
+        className="text-muted-foreground mt-0.5 block text-[10px] leading-4 font-medium sm:mt-0 sm:whitespace-nowrap sm:text-[11px]"
       >
         {label}
       </span>
@@ -87,26 +92,36 @@ export function HeroStats() {
     undefined,
     { staleTime: 300_000, refetchOnWindowFocus: false },
   );
+
   return (
-    <HeroReveal order={5} className="mx-auto mt-8 max-w-lg">
-      <div className="divide-border grid grid-cols-3 divide-x">
-        {STATS_DATA.map((stat) => (
-          <HeroStatCounter
-            key={stat.key}
-            value={stats?.[stat.key]}
-            label={stat.label}
-            loading={isLoading}
+    <HeroReveal order={5} className="mx-auto mt-3.5 flex justify-center">
+      <div className="hero-stats-rail flex w-full max-w-[34rem] flex-col items-center sm:w-auto sm:max-w-none sm:flex-row sm:items-center">
+        <div className="divide-border grid w-full grid-cols-3 divide-x sm:flex sm:w-auto sm:items-center">
+          {STATS_DATA.map((stat) => (
+            <HeroStatCounter
+              key={stat.key}
+              value={stats?.[stat.key]}
+              label={stat.label}
+              loading={isLoading}
+            />
+          ))}
+        </div>
+        <span
+          aria-hidden="true"
+          className="bg-border block h-px w-full shrink-0 sm:mx-2 sm:h-5 sm:w-px"
+        />
+        <a
+          href={GITHUB_REPO_URL}
+          className="hero-btn-ghost my-0.5 inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full px-3.5 font-mono text-[11px] whitespace-nowrap sm:my-0"
+        >
+          <Github
+            aria-hidden="true"
+            className="hero-btn-icon size-3.5 transition-colors duration-150"
           />
-        ))}
+          View on GitHub
+          <ArrowUpRight aria-hidden="true" className="size-3 opacity-70" />
+        </a>
       </div>
-      <a
-        href={GITHUB_REPO_URL}
-        className="hero-control text-muted-foreground mt-2 inline-flex min-h-11 items-center gap-2 rounded-md px-3 font-mono text-[10px]"
-      >
-        <Github aria-hidden="true" className="size-3.5" />
-        View on GitHub
-        <ArrowUpRight aria-hidden="true" className="size-3" />
-      </a>
     </HeroReveal>
   );
 }

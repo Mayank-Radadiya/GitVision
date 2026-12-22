@@ -1,411 +1,507 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState, type KeyboardEvent } from "react";
+import { m } from "framer-motion";
 import {
-  animate,
-  m,
-  useInView,
-  useMotionValue,
-  useScroll,
-  useSpring,
-  useTransform,
-} from "framer-motion";
-import {
-  ArrowUpRight,
-  Check,
   ChevronDown,
   FileCode2,
   Folder,
-  GitBranch,
   GitCommitHorizontal,
-  Pause,
-  Play,
+  MessageSquareText,
   Terminal,
 } from "lucide-react";
-import { DEMO, DEMO_DIFF, DEMO_WORDS } from "./constants";
 import { useHeroMotion } from "./hero-motion";
 import { HERO_MOTION as T } from "./motion-tokens";
+import {
+  PREVIEW_COMMITS,
+  PREVIEW_FILES,
+  PREVIEW_QUESTIONS,
+  type PreviewCitation,
+  type PreviewFile,
+  type PreviewQuestion,
+} from "./preview-data";
+import { PreviewChatPane } from "./preview-chat-pane";
+import { PreviewCodePane } from "./preview-code-pane";
+import { PreviewCommitsPane } from "./preview-commits-pane";
 
-const QUERY_END = DEMO.query.length * T.queryCharacterMs;
-const ANSWER_END = QUERY_END + DEMO_WORDS.length * T.answerWordMs;
-const CITATIONS_END = ANSWER_END + DEMO.citations.length * T.citationMs;
-const LOOP_END = CITATIONS_END + T.holdMs;
-const COMPLETE = {
-  query: DEMO.query.length,
-  words: DEMO_WORDS.length,
-  citations: DEMO.citations.length,
-};
+type DesktopMode = "ask" | "commits";
+type MobilePane = "ask" | "code" | "commits";
 
-/** Shows a completed SSR example, then runs the script only while visible. */
-function useDemo(running: boolean) {
-  const [frame, setFrame] = useState<{
-    query: number;
-    words: number;
-    citations: number;
-  }>(COMPLETE);
-  useEffect(() => {
-    if (!running) return;
-    let timer: ReturnType<typeof setTimeout>;
-    let elapsed = 0;
-    const step = () => {
-      setFrame({
-        query: Math.min(
-          DEMO.query.length,
-          Math.floor(elapsed / T.queryCharacterMs),
-        ),
-        words: Math.min(
-          DEMO_WORDS.length,
-          Math.max(0, Math.floor((elapsed - QUERY_END) / T.answerWordMs)),
-        ),
-        citations: Math.min(
-          DEMO.citations.length,
-          Math.max(0, Math.floor((elapsed - ANSWER_END) / T.citationMs)),
-        ),
-      });
-      let delay: number;
-      if (elapsed < QUERY_END) delay = T.queryCharacterMs;
-      else if (elapsed < ANSWER_END) delay = T.answerWordMs;
-      else if (elapsed < CITATIONS_END) delay = T.citationMs;
-      else if (elapsed < LOOP_END) delay = T.holdMs;
-      else {
-        elapsed = -T.resetMs;
-        delay = T.resetMs;
-      }
-      elapsed += delay;
-      timer = setTimeout(step, delay);
-    };
-    step();
-    return () => clearTimeout(timer);
-  }, [running]);
-  return running ? frame : COMPLETE;
+const DESKTOP_TABS: ReadonlyArray<{
+  id: DesktopMode;
+  label: string;
+  icon: typeof MessageSquareText;
+}> = [
+  { id: "ask", label: "Ask Code", icon: MessageSquareText },
+  { id: "commits", label: "Commits", icon: GitCommitHorizontal },
+];
+
+const MOBILE_TABS: ReadonlyArray<{
+  id: MobilePane;
+  label: string;
+  icon: typeof MessageSquareText;
+}> = [
+  { id: "ask", label: "Ask Code", icon: MessageSquareText },
+  { id: "code", label: "Code", icon: FileCode2 },
+  { id: "commits", label: "Commits", icon: GitCommitHorizontal },
+];
+
+/** Formats visible citation ranges without claiming skipped lines. */
+export function formatCitationStatus(
+  citations: ReadonlyArray<{ start: number; end: number }>,
+): string {
+  if (citations.length === 0) return "indexing";
+  const sorted = [...citations].sort(
+    (a, b) => a.start - b.start || a.end - b.end,
+  );
+  const merged: Array<{ start: number; end: number }> = [
+    { start: sorted[0].start, end: sorted[0].end },
+  ];
+  for (let i = 1; i < sorted.length; i += 1) {
+    const next = sorted[i];
+    const current = merged[merged.length - 1];
+    if (next.start <= current.end + 1) {
+      current.end = Math.max(current.end, next.end);
+    } else {
+      merged.push({ start: next.start, end: next.end });
+    }
+  }
+  const ranges = merged.map((range) =>
+    range.start === range.end
+      ? `L${range.start}`
+      : `L${range.start}–${range.end}`,
+  );
+  return `cited: ${ranges.join(", ")}`;
 }
 
-function FileTree({
-  selected,
-}: {
-  /** Whether the cited file is highlighted. */ selected: boolean;
-}) {
-  return (
-    <div className="border-border bg-background/35 hidden w-40 shrink-0 border-r px-3 py-5 md:block lg:w-44">
-      <div className="text-muted-foreground mb-5 font-mono text-[9px] tracking-[0.14em] uppercase">
-        Explorer
-      </div>
-      <div className="text-muted-foreground space-y-3 font-mono text-[10px]">
-        <div className="flex items-center gap-2">
-          <ChevronDown className="size-3" />
-          <Folder className="size-3.5" />
-          platform
-        </div>
-        <div className="flex items-center gap-2 pl-3">
-          <ChevronDown className="size-3" />
-          <Folder className="size-3.5" />
-          src
-        </div>
-        <div className="flex items-center gap-2 pl-6">
-          <ChevronDown className="size-3" />
-          indexing
-        </div>
-        <div
-          className="relative -mx-3 flex items-center gap-2 py-2 pl-8"
-          data-testid="hero-selected-file"
-          data-selected={selected}
-        >
-          <span
-            className="hero-tree-highlight absolute inset-0 border-l-2"
-            style={{ opacity: selected ? 1 : 0 }}
-          />
-          <FileCode2 className="relative size-3.5 shrink-0" />
-          <span className="text-foreground relative">repository.ts</span>
-        </div>
-        <div className="flex items-center gap-2 pl-6">
-          <FileCode2 className="size-3.5" />
-          sources.ts
-        </div>
-        <div className="flex items-center gap-2 pl-3">
-          <Folder className="size-3.5" />
-          retrieval
-        </div>
-        <div className="flex items-center gap-2 pl-3">
-          <Folder className="size-3.5" />
-          api
-        </div>
-        <div className="flex items-center gap-2 pl-3">
-          <FileCode2 className="size-3.5" />
-          package.json
-        </div>
-      </div>
-    </div>
-  );
+function handleTabKeyDown<T extends string>(
+  event: KeyboardEvent<HTMLButtonElement>,
+  items: ReadonlyArray<{ id: T }>,
+  currentIndex: number,
+  onSelect: (id: T) => void,
+  idPrefix: string,
+) {
+  let nextIndex: number | null = null;
+  if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % items.length;
+  else if (event.key === "ArrowLeft")
+    nextIndex = (currentIndex - 1 + items.length) % items.length;
+  else if (event.key === "Home") nextIndex = 0;
+  else if (event.key === "End") nextIndex = items.length - 1;
+  if (nextIndex === null) return;
+  event.preventDefault();
+  const next = items[nextIndex];
+  onSelect(next.id);
+  document.getElementById(`${idPrefix}-${next.id}`)?.focus();
 }
 
 export function HeroProductMockup() {
-  const ref = useRef<HTMLDivElement>(null);
-  const bounds = useRef<DOMRect | null>(null);
-  const inView = useInView(ref, { amount: 0.1 });
-  const { reducedMotion, canMove, visible, ready } = useHeroMotion();
-  const [paused, setPaused] = useState(false);
-  const running = ready && inView && visible && !reducedMotion && !paused;
-  const interactive = running && canMove;
-  const frame = useDemo(running);
-  const rotateX = useMotionValue(0);
-  const rotateY = useMotionValue(0);
-  const tiltX = useSpring(rotateX, T.springs.tilt);
-  const tiltY = useSpring(rotateY, T.springs.tilt);
-  const float = useMotionValue(0);
-  const { scrollYProgress } = useScroll({
-    target: ref,
-    offset: ["start end", "end start"],
-  });
-  const parallax = useTransform(scrollYProgress, [0, 1], [0, -T.parallax]);
-  useEffect(() => {
-    if (!interactive) {
-      rotateX.set(0);
-      rotateY.set(0);
-      float.set(0);
-      return;
+  const { reducedMotion } = useHeroMotion();
+  const [mode, setMode] = useState<DesktopMode>("ask");
+  const [askSubPane, setAskSubPane] = useState<"ask" | "code">("ask");
+  const [activeFileId, setActiveFileId] =
+    useState<PreviewFile["id"]>("code-chunker");
+  const [activeQuestionId, setActiveQuestionId] =
+    useState<PreviewQuestion["id"]>("scope");
+  const [activeCitationIndex, setActiveCitationIndex] = useState(0);
+  const [activeCommitId, setActiveCommitId] = useState<string>(
+    PREVIEW_COMMITS[0].id,
+  );
+
+  const mobilePane: MobilePane = mode === "commits" ? "commits" : askSubPane;
+
+  function selectMobilePane(pane: MobilePane) {
+    if (pane === "commits") {
+      setMode("commits");
+    } else {
+      setMode("ask");
+      setAskSubPane(pane);
     }
-    const controls = animate(float, [0, -T.float, 0, T.float, 0], {
-      duration: T.floatDuration,
-      repeat: Infinity,
-      ease: "easeInOut",
-    });
-    return () => controls.stop();
-  }, [interactive, float, rotateX, rotateY]);
+  }
+
+  const activeQuestion =
+    PREVIEW_QUESTIONS.find((q) => q.id === activeQuestionId) ??
+    PREVIEW_QUESTIONS[0];
+  const activeFile =
+    PREVIEW_FILES.find((f) => f.id === activeFileId) ?? PREVIEW_FILES[0];
+  const activeCommit =
+    PREVIEW_COMMITS.find((c) => c.id === activeCommitId) ?? PREVIEW_COMMITS[0];
+
+  const activeCitation =
+    activeQuestion.citations[activeCitationIndex] ??
+    activeQuestion.citations[0] ??
+    null;
+
+  const fileCitations = activeQuestion.citations.filter(
+    (c) => c.fileId === activeFile.id,
+  );
+  const citedFileNames = Array.from(
+    new Set(
+      activeQuestion.citations
+        .map((c) => PREVIEW_FILES.find((f) => f.id === c.fileId)?.name)
+        .filter((name): name is string => Boolean(name)),
+    ),
+  );
+  const citedStatus =
+    fileCitations.length > 0
+      ? formatCitationStatus(fileCitations)
+      : citedFileNames.length > 0
+        ? `cited in ${citedFileNames.join(", ")}`
+        : "indexing";
+
+  function selectQuestion(questionId: PreviewQuestion["id"]) {
+    const next = PREVIEW_QUESTIONS.find((q) => q.id === questionId);
+    setActiveQuestionId(questionId);
+    setActiveCitationIndex(0);
+    if (next?.citations[0]) {
+      setActiveFileId(next.citations[0].fileId);
+    }
+  }
+
+  function focusCitation(index: number, citation: PreviewCitation) {
+    setActiveCitationIndex(index);
+    setActiveFileId(citation.fileId);
+  }
+
+  function clickCitation(index: number, citation: PreviewCitation) {
+    setActiveCitationIndex(index);
+    setActiveFileId(citation.fileId);
+    setMode("ask");
+    setAskSubPane("code");
+  }
+
+  const desktopIndex = DESKTOP_TABS.findIndex((t) => t.id === mode);
+  const mobileIndex = MOBILE_TABS.findIndex((t) => t.id === mobilePane);
+
   return (
-    <div ref={ref} className="relative mt-8">
-      <div className="text-muted-foreground mb-3 flex items-center justify-between gap-3 font-mono text-[9px] tracking-[0.08em] uppercase">
-        <span className="flex items-center gap-2">
-          <span className="bg-primary h-px w-6" />
-          From repository to understanding
-        </span>
-        <span className="hidden sm:inline">An inside look</span>
-      </div>
-      <m.div
-        className="hero-pointer-motion"
-        style={{ y: interactive ? parallax : 0, perspective: T.perspective }}
-      >
-        <m.div
-          role="img"
-          aria-label="Illustrative GitVision workspace: a source diff, a Gemini answer explaining repository indexing, and two citations to the matching source file."
-          className="hero-workbench hero-pointer-motion border-border bg-card relative overflow-hidden rounded-xl border"
+    <div className="relative mt-4 sm:mt-5">
+      <div className="hero-workbench-shell">
+        <div
+          role="region"
+          aria-label="Interactive GitVision workspace preview"
           data-testid="hero-workbench"
-          style={{
-            rotateX: interactive ? tiltX : 0,
-            rotateY: interactive ? tiltY : 0,
-            y: interactive ? float : 0,
-            transformPerspective: T.perspective,
-          }}
-          onPointerEnter={(event) => {
-            bounds.current = event.currentTarget.getBoundingClientRect();
-          }}
-          onPointerMove={(event) => {
-            if (
-              !interactive ||
-              event.pointerType !== "mouse" ||
-              !bounds.current
-            )
-              return;
-            const rect = bounds.current;
-            const clamp = (value: number) =>
-              Math.max(-T.tilt, Math.min(T.tilt, value));
-            rotateX.set(
-              clamp(
-                -((event.clientY - rect.top) / rect.height - 0.5) * T.tilt * 2,
-              ),
-            );
-            rotateY.set(
-              clamp(
-                ((event.clientX - rect.left) / rect.width - 0.5) * T.tilt * 2,
-              ),
-            );
-          }}
-          onPointerLeave={() => {
-            rotateX.set(0);
-            rotateY.set(0);
-            bounds.current = null;
-          }}
+          className="hero-workbench bg-card relative overflow-hidden rounded-[17px]"
         >
-          <div aria-hidden="true">
-            <div className="border-border bg-muted/25 flex h-12 items-center justify-between gap-2 border-b px-4">
-              <div className="flex items-center gap-3">
-                <div className="hidden gap-1.5 sm:flex">
-                  {[0, 1, 2].map((dot) => (
-                    <span
-                      key={dot}
-                      className="border-border size-2 rounded-full border"
-                    />
-                  ))}
-                </div>
-                <Terminal className="hero-accent size-3.5" />
-                <span className="font-mono text-[10px]">
-                  gitvision{" "}
-                  <span className="text-muted-foreground">
-                    / acme / platform
-                  </span>
+          {/* Window chrome */}
+          <div
+            data-testid="hero-titlebar"
+            className="border-border bg-[var(--hero-surface-elevated)] flex min-h-12 flex-wrap items-center justify-between gap-2 border-b px-3.5 py-1 sm:flex-nowrap sm:px-4"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div
+                aria-hidden="true"
+                className="hidden items-center gap-1.5 sm:flex"
+              >
+                <span className="bg-[var(--hero-border-strong)] size-2.5 rounded-full opacity-75" />
+                <span className="bg-[var(--hero-border-strong)] size-2.5 rounded-full opacity-55" />
+                <span className="bg-[var(--hero-border-strong)] size-2.5 rounded-full opacity-40" />
+              </div>
+              <span
+                aria-hidden="true"
+                className="bg-border hidden h-4 w-px sm:block"
+              />
+              <Terminal
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-[var(--hero-accent)]"
+              />
+              <span className="text-foreground truncate font-mono text-[11px] font-medium">
+                gitvision{" "}
+                <span className="text-muted-foreground hidden font-normal sm:inline">
+                  / acme
+                </span>{" "}
+                <span className="text-muted-foreground font-normal">
+                  / web
                 </span>
-              </div>
-              <span className="text-muted-foreground border-border rounded border px-2 py-1 font-mono text-[9px]">
-                Example workspace
               </span>
             </div>
-            <div className="flex">
-              <FileTree selected={frame.citations === DEMO.citations.length} />
-              <div className="grid min-w-0 flex-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-                <div className="min-w-0">
-                  <div className="border-border flex h-11 items-center justify-between border-b px-4 font-mono text-[10px]">
-                    <span className="flex items-center gap-2">
-                      <FileCode2 className="hero-wire size-3.5" />
-                      repository.ts
-                    </span>
-                    <span className="text-muted-foreground flex items-center gap-1.5">
-                      <GitBranch className="size-3" />
-                      main
-                    </span>
-                  </div>
-                  <div className="text-muted-foreground flex h-10 items-center gap-2 px-4 font-mono text-[9px]">
-                    <GitCommitHorizontal className="size-3.5" />
-                    <span>Preserve source locations</span>
-                    <span className="hero-diff-add ml-auto">+10</span>
-                    <span className="hero-diff-remove">−1</span>
-                  </div>
-                  <div className="hero-diff overflow-hidden py-3">
-                    <pre className="font-mono text-[9px] leading-[23px] sm:text-[11px] lg:text-[10px]">
-                      <code>
-                        {DEMO_DIFF.map((line) => (
-                          <span
-                            key={line.number}
-                            className={`block px-2 sm:px-4 ${line.kind ? `hero-line-${line.kind}` : ""}`}
-                          >
-                            <span className="text-muted-foreground mr-2 inline-block w-4 text-right">
-                              {line.number}
-                            </span>
-                            <span
-                              className={`mr-2 inline-block w-2 ${line.kind ? `hero-diff-${line.kind}` : ""}`}
-                            >
-                              {line.kind === "add"
-                                ? "+"
-                                : line.kind === "remove"
-                                  ? "−"
-                                  : " "}
-                            </span>
-                            <span
-                              className={`hero-syntax-${line.tone ?? "plain"}`}
-                            >
-                              {line.text}
-                            </span>
-                            {"\n"}
-                          </span>
-                        ))}
-                      </code>
-                    </pre>
-                  </div>
+
+            {/* Desktop mode tablist (lg+) */}
+            <div
+              role="tablist"
+              aria-label="Preview workspace mode"
+              className="border-border bg-[var(--hero-surface-inset)] relative hidden rounded-lg border p-0.5 lg:grid lg:grid-cols-2"
+            >
+              <m.span
+                aria-hidden="true"
+                className="border-border bg-card pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-md border shadow-xs"
+                initial={false}
+                animate={{ x: `${desktopIndex * 100}%` }}
+                transition={{
+                  duration: reducedMotion ? 0 : 0.18,
+                  ease: T.ease,
+                }}
+              />
+              {DESKTOP_TABS.map((tab, index) => {
+                const Icon = tab.icon;
+                const selected = tab.id === mode;
+                return (
+                  <button
+                    key={tab.id}
+                    id={`desktop-tab-${tab.id}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => setMode(tab.id)}
+                    onKeyDown={(event) =>
+                      handleTabKeyDown(
+                        event,
+                        DESKTOP_TABS,
+                        index,
+                        setMode,
+                        "desktop-tab",
+                      )
+                    }
+                    className={`relative z-10 inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-3.5 font-sans text-[11.5px] font-medium whitespace-nowrap transition-colors duration-150 ${
+                      selected
+                        ? "text-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <Icon
+                      aria-hidden="true"
+                      className={`size-3.5 shrink-0 ${
+                        selected ? "text-[var(--hero-accent)]" : ""
+                      }`}
+                    />
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className="border-border bg-card text-muted-foreground shrink-0 rounded-md border px-2 py-0.5 font-mono text-[10px] font-medium">
+              Sample workspace
+            </span>
+          </div>
+
+          {/* Mobile & Tablet segmented bar (< lg) */}
+          <div
+            role="tablist"
+            aria-label="Preview workspace pane"
+            className="border-border bg-[var(--hero-surface-inset)] relative grid grid-cols-3 border-b p-1 lg:hidden"
+          >
+            <m.span
+              aria-hidden="true"
+              className="border-border bg-card pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-md border shadow-xs"
+              initial={false}
+              animate={{ x: `${mobileIndex * 100}%` }}
+              transition={{
+                duration: reducedMotion ? 0 : 0.18,
+                ease: T.ease,
+              }}
+            />
+            {MOBILE_TABS.map((tab, index) => {
+              const Icon = tab.icon;
+              const selected = tab.id === mobilePane;
+              return (
+                <button
+                  key={tab.id}
+                  id={`mobile-tab-${tab.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => selectMobilePane(tab.id)}
+                  onKeyDown={(event) =>
+                    handleTabKeyDown(
+                      event,
+                      MOBILE_TABS,
+                      index,
+                      selectMobilePane,
+                      "mobile-tab",
+                    )
+                  }
+                  className={`relative z-10 inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-2 font-sans text-[12px] font-medium whitespace-nowrap transition-colors duration-150 ${
+                    selected
+                      ? "text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Icon
+                    aria-hidden="true"
+                    className={`size-3.5 shrink-0 ${
+                      selected ? "text-[var(--hero-accent)]" : ""
+                    }`}
+                  />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Single shared workspace DOM (no duplicate testids or panes across breakpoints) */}
+          <div>
+            {/* Ask Code / Code / Explorer view */}
+            <div
+              className={`${
+                mode === "commits" ? "hidden" : "flex flex-col lg:flex-row"
+              } lg:min-h-[388px]`}
+            >
+              {/* Explorer sidebar (lg+ only, accurately grouped) */}
+              <div className="border-border bg-card hidden w-48 shrink-0 flex-col border-r p-3 lg:flex">
+                <div className="text-muted-foreground mb-2.5 flex items-center justify-between px-1 font-mono text-[10px] font-medium tracking-[0.12em] uppercase">
+                  <span>Files</span>
+                  <span>TS</span>
                 </div>
-                <div className="border-border bg-background/30 min-w-0 border-t lg:border-t-0 lg:border-l">
-                  <div className="border-border flex h-11 items-center justify-between border-b px-4 font-mono text-[10px]">
-                    <span className="flex items-center gap-2">
-                      <span className="hero-accent">›_</span>Ask your codebase
-                    </span>
-                    <span className="text-muted-foreground text-[9px]">
-                      Gemini
-                    </span>
+                <div className="space-y-3">
+                  <div>
+                    <div className="text-muted-foreground mb-1 flex items-center gap-1.5 px-1 font-mono text-[10.5px]">
+                      <ChevronDown aria-hidden="true" className="size-3" />
+                      <Folder aria-hidden="true" className="size-3.5" />
+                      <span className="truncate">src / rag</span>
+                    </div>
+                    <div className="space-y-1">
+                      {PREVIEW_FILES.filter((f) => f.id !== "chat-route").map(
+                        (file) => {
+                          const isSelected = file.id === activeFile.id;
+                          return (
+                            <button
+                              key={file.id}
+                              type="button"
+                              data-testid={
+                                isSelected ? "hero-selected-file" : undefined
+                              }
+                              data-selected={isSelected ? "true" : "false"}
+                              aria-pressed={isSelected}
+                              onClick={() => setActiveFileId(file.id)}
+                              className={`flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 text-left font-mono text-[11px] transition-colors duration-150 ${
+                                isSelected
+                                  ? "bg-[var(--hero-accent-muted)] font-medium text-[var(--hero-accent)] shadow-[inset_2px_0_0_var(--hero-accent)]"
+                                  : "text-muted-foreground hover:bg-[var(--hero-surface-elevated)] hover:text-foreground"
+                              }`}
+                            >
+                              <FileCode2
+                                aria-hidden="true"
+                                className="size-3.5 shrink-0"
+                              />
+                              <span className="min-w-0 flex-1 truncate">
+                                {file.name}
+                              </span>
+                              {file.modified ? (
+                                <span
+                                  aria-hidden="true"
+                                  className="hero-diff-mod shrink-0 text-[9.5px] font-semibold"
+                                >
+                                  M
+                                </span>
+                              ) : null}
+                            </button>
+                          );
+                        },
+                      )}
+                    </div>
                   </div>
-                  <div className="p-4 sm:p-5">
-                    <div
-                      className="border-border bg-card mb-6 rounded-lg border px-3 py-3 text-xs leading-5"
-                      data-testid="hero-demo-query"
-                    >
-                      {Array.from(DEMO.query).map((character, index) => (
-                        <span
-                          key={index}
-                          style={{ opacity: index < frame.query ? 1 : 0 }}
-                        >
-                          {character}
-                        </span>
-                      ))}
+                  <div>
+                    <div className="text-muted-foreground mb-1 flex items-center gap-1.5 px-1 font-mono text-[10.5px]">
+                      <ChevronDown aria-hidden="true" className="size-3" />
+                      <Folder aria-hidden="true" className="size-3.5" />
+                      <span className="truncate">app / api</span>
                     </div>
-                    <div className="hero-accent mb-3 flex items-center gap-2 font-mono text-[10px]">
-                      <span className="border-border flex size-5 items-center justify-center rounded border">
-                        G
-                      </span>
-                      Gemini
-                      <span className="text-muted-foreground ml-auto text-[9px]">
-                        Grounded in your code
-                      </span>
-                    </div>
-                    <p
-                      className="text-foreground text-xs leading-[1.85]"
-                      data-testid="hero-demo-answer"
-                    >
-                      {DEMO_WORDS.map((word, index) => (
-                        <span
-                          key={index}
-                          style={{ opacity: index < frame.words ? 1 : 0 }}
-                        >
-                          {word}{" "}
-                        </span>
-                      ))}
-                    </p>
-                    <div
-                      className="mt-5 space-y-2"
-                      data-testid="hero-demo-citations"
-                    >
-                      {DEMO.citations.map((citation, index) => (
-                        <m.div
-                          key={citation}
-                          initial={false}
-                          animate={{
-                            opacity: frame.citations > index ? 1 : 0,
-                            y:
-                              frame.citations > index || reducedMotion
-                                ? 0
-                                : T.offset,
-                          }}
-                          transition={{
-                            duration: reducedMotion ? 0 : T.feedback,
-                            ease: T.ease,
-                          }}
-                          className="border-border bg-card text-muted-foreground flex min-h-8 items-center gap-1.5 rounded border px-2 font-mono text-[9px]"
-                        >
-                          <FileCode2 className="hero-wire size-3 shrink-0" />
-                          <span className="min-w-0 break-all">{citation}</span>
-                          <ArrowUpRight className="ml-auto size-3 shrink-0" />
-                        </m.div>
-                      ))}
+                    <div className="space-y-1">
+                      {PREVIEW_FILES.filter((f) => f.id === "chat-route").map(
+                        (file) => {
+                          const isSelected = file.id === activeFile.id;
+                          return (
+                            <button
+                              key={file.id}
+                              type="button"
+                              data-testid={
+                                isSelected ? "hero-selected-file" : undefined
+                              }
+                              data-selected={isSelected ? "true" : "false"}
+                              aria-pressed={isSelected}
+                              onClick={() => setActiveFileId(file.id)}
+                              className={`flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 text-left font-mono text-[11px] transition-colors duration-150 ${
+                                isSelected
+                                  ? "bg-[var(--hero-accent-muted)] font-medium text-[var(--hero-accent)] shadow-[inset_2px_0_0_var(--hero-accent)]"
+                                  : "text-muted-foreground hover:bg-[var(--hero-surface-elevated)] hover:text-foreground"
+                              }`}
+                            >
+                              <FileCode2
+                                aria-hidden="true"
+                                className="size-3.5 shrink-0"
+                              />
+                              <span className="min-w-0 flex-1 truncate">
+                                {file.name}
+                              </span>
+                            </button>
+                          );
+                        },
+                      )}
                     </div>
                   </div>
                 </div>
               </div>
+
+              <div className="min-w-0 flex-1 lg:grid lg:grid-cols-[minmax(0,1.22fr)_minmax(0,0.92fr)]">
+                <div
+                  className={`${
+                    mobilePane === "code" ? "flex" : "hidden"
+                  } min-w-0 flex-col lg:flex`}
+                >
+                  <PreviewCodePane
+                    file={activeFile}
+                    files={PREVIEW_FILES}
+                    onSelectFile={setActiveFileId}
+                    activeCitation={activeCitation}
+                    secondaryCitations={activeQuestion.citations}
+                    compactFileStrip
+                  />
+                </div>
+                <div
+                  className={`${
+                    mobilePane === "ask" ? "flex" : "hidden"
+                  } min-w-0 flex-col lg:flex`}
+                >
+                  <PreviewChatPane
+                    questions={PREVIEW_QUESTIONS}
+                    activeQuestion={activeQuestion}
+                    activeCitationIndex={activeCitationIndex}
+                    onSelectQuestion={selectQuestion}
+                    onFocusCitation={focusCitation}
+                    onClickCitation={clickCitation}
+                  />
+                </div>
+              </div>
             </div>
-            <div className="border-border text-muted-foreground flex h-8 items-center justify-between border-t px-4 font-mono text-[9px]">
-              <span className="flex items-center gap-1.5">
-                <Check className="hero-diff-add size-3" />
-                Repository indexed
-              </span>
-              <span>Code. Context. Clarity.</span>
+
+            {/* Commits view */}
+            <div
+              className={`${
+                mode === "commits" ? "block" : "hidden"
+              } lg:min-h-[388px]`}
+            >
+              <PreviewCommitsPane
+                commits={PREVIEW_COMMITS}
+                activeCommit={activeCommit}
+                onSelectCommit={setActiveCommitId}
+              />
             </div>
           </div>
-        </m.div>
-      </m.div>
-      <div className="text-muted-foreground mt-3 flex min-h-11 items-center justify-between gap-3 text-[10px]">
-        <p>Real context. Traceable answers.</p>
-        <button
-          type="button"
-          className="hero-control inline-flex min-h-11 items-center gap-2 rounded-md px-3 font-mono text-[10px] disabled:cursor-default"
-          disabled={reducedMotion}
-          aria-pressed={paused}
-          onClick={() => setPaused((value) => !value)}
-        >
-          {paused || reducedMotion ? (
-            <Play aria-hidden="true" className="size-3" />
-          ) : (
-            <Pause aria-hidden="true" className="size-3" />
-          )}
-          {reducedMotion
-            ? "Static preview"
-            : paused
-              ? "Resume demo"
-              : "Pause demo"}
-        </button>
+
+          {/* Status bar */}
+          <div
+            data-testid="hero-status-bar"
+            className="border-border bg-[var(--hero-surface-elevated)] text-muted-foreground flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t px-4 py-1.5 font-mono text-[10.5px]"
+          >
+            <span className="flex items-start gap-2 sm:items-center">
+              <span
+                aria-hidden="true"
+                className="mt-[5px] size-1.5 shrink-0 rounded-full bg-[var(--hero-dot-active)] sm:mt-0"
+              />
+              <span>
+                {mode === "commits"
+                  ? `Sample workspace · ${activeCommit.sha} · ${PREVIEW_COMMITS.length} commits`
+                  : `Sample workspace · ${activeFile.name} · ${citedStatus}`}
+              </span>
+            </span>
+            <span className="hidden sm:inline">
+              {mode === "commits"
+                ? "Select a commit to inspect its diff"
+                : "Select a file, question, or citation"}
+            </span>
+          </div>
+        </div>
       </div>
     </div>
   );

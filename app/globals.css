@@ -662,40 +662,267 @@ body {
   }
 }
 
-/* Landing hero: local semantic aliases preserve the rest of the application. */
+/* Landing hero: local semantic aliases preserve the rest of the application.
+ * Palette ratio: ~90% calm slate/paper · ~7% restrained light blue · ~3% semantic diff green/red. */
 .gitvision-hero {
-  --hero-accent: color-mix(in srgb, var(--primary) 78%, var(--foreground));
-  --hero-wire: color-mix(in oklch, var(--wire-400) 50%, var(--foreground));
-  --hero-add: color-mix(in oklch, var(--diff-add-500) 50%, var(--foreground));
-  --hero-remove: color-mix(
-    in oklch,
-    var(--diff-remove-500) 65%,
-    var(--foreground)
-  );
-  --hero-ember: color-mix(in oklch, var(--ember-500) 45%, var(--foreground));
-  --muted-foreground: oklch(0.46 0.018 260);
-  --hero-shadow: color-mix(in srgb, var(--foreground) 14%, transparent);
+  --background: #f8fafc;
+  --hero-seam: #ffffff;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --muted: #eef2f7;
+  --muted-foreground: #475569;
+  --border: #dce3ee;
+  --hero-border-strong: #bac7da;
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --hero-surface-elevated: #f1f5f9;
+  --hero-surface-inset: #f4f7fb;
+  --hero-surface-glass: rgb(255 255 255 / 0.88);
+  --hero-accent: #0369a1;
+  --hero-accent-soft: #0284c7;
+  --hero-accent-muted: rgb(14 165 233 / 0.1);
+  --hero-accent-border: rgb(3 105 161 / 0.24);
+  --hero-cited-wash: rgb(14 165 233 / 0.1);
+  --hero-primary-top: #2563eb;
+  --hero-primary-bg: #1d4ed8;
+  --hero-primary-hover-bottom: #1e40af;
+  --hero-primary-disabled-bg: #e2e8f0;
+  --hero-primary-disabled-ink: #475569;
+  --hero-primary-border: rgb(255 255 255 / 0.18);
+  --hero-primary-border-hover: rgb(255 255 255 / 0.28);
+  --hero-primary-inset: rgb(191 219 254 / 0.45);
+  --hero-primary-shadow: rgb(15 23 42 / 0.16);
+  --hero-primary-glow: rgb(29 78 216 / 0.28);
+  --hero-primary-glow-hover: rgb(29 78 216 / 0.36);
+  --hero-add: #116329;
+  --hero-add-wash: rgb(17 99 41 / 0.06);
+  --hero-remove: #be123c;
+  --hero-remove-wash: rgb(190 18 60 / 0.06);
+  --hero-mod: #8a5300;
+  --hero-syntax-plain: #1f2328;
+  --hero-syntax-keyword: #0550ae;
+  --hero-syntax-function: #6639ba;
+  --hero-syntax-string: #0a3069;
+  --hero-syntax-comment: #57606a;
+  --hero-syntax-lineno: #57606a;
+  --hero-atmos-top: #eef6fd;
+  --hero-atmos-mid: #f8fafc;
+  --hero-dome: rgb(14 165 233 / 0.08);
+  --hero-dome-soft: rgb(56 189 248 / 0.05);
+  --hero-spotlight-wash: rgb(14 165 233 / 0.055);
+  --hero-grid-line: rgb(15 23 42 / 0.032);
+  --hero-noise-opacity: 0.02;
+  --hero-noise-blend: soft-light;
+  --hero-rim: rgb(255 255 255 / 0.92);
+  --hero-shadow: rgb(15 23 42 / 0.12);
+  --hero-bezel-edge: rgb(2 132 199 / 0.22);
+  --hero-dot-active: #0284c7;
   --ring: var(--hero-accent);
+  color-scheme: light;
 }
 .dark .gitvision-hero {
-  --background: var(--ink-950);
-  --card: var(--ink-900);
-  --muted: var(--ink-800);
-  --border: var(--gv-hairline);
-  --muted-foreground: oklch(0.73 0.018 260);
-  --hero-accent: color-mix(in srgb, var(--primary) 65%, var(--foreground));
-  --hero-wire: var(--wire-400);
-  --hero-add: var(--diff-add-500);
-  --hero-remove: var(--diff-remove-500);
-  --hero-ember: var(--ember-500);
-  --hero-shadow: color-mix(in srgb, var(--background) 80%, transparent);
+  --background: #0b0e14;
+  --hero-seam: #0f0f12;
+  --foreground: #f0f4f8;
+  --card: #10141c;
+  --card-foreground: #f0f4f8;
+  --muted: #18202d;
+  --muted-foreground: #93a1b5;
+  --border: #222a38;
+  --hero-border-strong: #313c4f;
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --hero-surface-elevated: #141923;
+  --hero-surface-inset: #0d1118;
+  --hero-surface-glass: rgb(16 20 28 / 0.86);
+  --hero-accent: #7cc0ff;
+  --hero-accent-soft: #7cc0ff;
+  --hero-accent-muted: rgb(124 192 255 / 0.12);
+  --hero-accent-border: rgb(124 192 255 / 0.3);
+  --hero-cited-wash: rgb(124 192 255 / 0.09);
+  --hero-primary-top: #2563eb;
+  --hero-primary-bg: #1d4ed8;
+  --hero-primary-hover-bottom: #1e40af;
+  --hero-primary-disabled-bg: #1c2432;
+  --hero-primary-disabled-ink: #8c9bb3;
+  --hero-primary-border: rgb(255 255 255 / 0.14);
+  --hero-primary-border-hover: rgb(255 255 255 / 0.24);
+  --hero-primary-inset: rgb(191 219 254 / 0.42);
+  --hero-primary-shadow: rgb(0 0 0 / 0.28);
+  --hero-primary-glow: rgb(37 99 235 / 0.38);
+  --hero-primary-glow-hover: rgb(29 78 216 / 0.46);
+  --hero-add: #3fb950;
+  --hero-add-wash: rgb(63 185 80 / 0.08);
+  --hero-remove: #f87171;
+  --hero-remove-wash: rgb(248 113 113 / 0.09);
+  --hero-mod: #d29922;
+  --hero-syntax-plain: #e6edf3;
+  --hero-syntax-keyword: #79c0ff;
+  --hero-syntax-function: #d2a8ff;
+  --hero-syntax-string: #a5d6ff;
+  --hero-syntax-comment: #8b949e;
+  --hero-syntax-lineno: #8b949e;
+  --hero-atmos-top: #101827;
+  --hero-atmos-mid: #0d121c;
+  --hero-dome: rgb(124 192 255 / 0.13);
+  --hero-dome-soft: rgb(56 189 248 / 0.06);
+  --hero-spotlight-wash: rgb(124 192 255 / 0.055);
+  --hero-grid-line: rgb(255 255 255 / 0.026);
+  --hero-noise-opacity: 0.028;
+  --hero-noise-blend: overlay;
+  --hero-rim: rgb(255 255 255 / 0.065);
+  --hero-shadow: rgb(0 0 0 / 0.62);
+  --hero-bezel-edge: rgb(124 192 255 / 0.28);
+  --hero-dot-active: #7cc0ff;
+  color-scheme: dark;
 }
+
 .gitvision-hero .hero-accent {
   color: var(--hero-accent);
 }
-.gitvision-hero .hero-wire,
+
+/* Realistic 4-layer atmosphere */
+.gitvision-hero .hero-atmosphere {
+  background: linear-gradient(
+    180deg,
+    var(--hero-atmos-top) 0%,
+    var(--hero-atmos-mid) 38%,
+    var(--background) 72%,
+    var(--hero-seam) 100%
+  );
+}
+.gitvision-hero .hero-horizon-dome {
+  background:
+    radial-gradient(
+      ellipse 46% 42% at 50% 44%,
+      var(--hero-dome) 0%,
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 34% 32% at 50% 20%,
+      var(--hero-dome-soft) 0%,
+      transparent 74%
+    );
+}
+.gitvision-hero .hero-grid {
+  background-image:
+    linear-gradient(to right, var(--hero-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--hero-grid-line) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: center top;
+  mask-image: radial-gradient(
+    ellipse 68% 52% at 50% 18%,
+    black 0%,
+    transparent 100%
+  );
+}
+.gitvision-hero .hero-grain {
+  opacity: var(--hero-noise-opacity);
+  mix-blend-mode: var(--hero-noise-blend);
+}
+.gitvision-hero .hero-spotlight {
+  background: none;
+}
+
+/* Command bar & keycap */
+.gitvision-hero .hero-badge-chip {
+  background: var(--hero-surface-glass);
+  box-shadow:
+    inset 0 1px 0 var(--hero-rim),
+    0 1px 2px rgb(0 0 0 / 0.06);
+  backdrop-filter: blur(10px);
+}
+.gitvision-hero .hero-search {
+  background: var(--hero-surface-glass);
+  box-shadow:
+    inset 0 1px 0 var(--hero-rim),
+    0 8px 28px -18px var(--hero-shadow);
+  backdrop-filter: blur(12px);
+  transition:
+    border-color var(--hero-feedback, 150ms) cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow var(--hero-feedback, 150ms) cubic-bezier(0.22, 1, 0.36, 1);
+}
+.gitvision-hero .hero-search:focus-within {
+  border-color: var(--hero-accent-border);
+  box-shadow:
+    inset 0 1px 0 var(--hero-rim),
+    0 0 0 3px color-mix(in srgb, var(--hero-accent) 18%, transparent),
+    0 12px 32px -18px var(--hero-shadow);
+}
+.gitvision-hero .hero-search[data-invalid="true"],
+.gitvision-hero .hero-search[data-invalid="true"]:focus-within {
+  border-color: var(--hero-remove);
+  box-shadow:
+    inset 0 1px 0 var(--hero-rim),
+    0 0 0 3px color-mix(in srgb, var(--hero-remove) 18%, transparent),
+    0 10px 26px -18px var(--hero-shadow);
+}
+.gitvision-hero .hero-keycap {
+  background: var(--hero-surface-elevated);
+  box-shadow:
+    inset 0 1px 0 var(--hero-rim),
+    0 1px 0 var(--hero-border-strong);
+}
+
+/* Tactile stats rail */
+.gitvision-hero .hero-stats-rail {
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Preview bezel: quiet single hairline highlight along the top edge */
+.gitvision-hero .hero-workbench-shell {
+  position: relative;
+  border-radius: 18px;
+  padding: 1px;
+  background: linear-gradient(
+    180deg,
+    var(--hero-border-strong) 0%,
+    var(--border) 42%,
+    color-mix(in srgb, var(--border) 55%, transparent) 100%
+  );
+  box-shadow:
+    0 32px 80px -36px var(--hero-shadow),
+    0 2px 10px -2px color-mix(in srgb, var(--hero-shadow) 45%, transparent);
+}
+.gitvision-hero .hero-workbench-shell::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  left: 16%;
+  right: 16%;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--hero-bezel-edge),
+    transparent
+  );
+}
+.gitvision-hero .hero-workbench {
+  box-shadow: inset 0 1px 0 var(--hero-rim);
+}
+
+/* Syntax & diff utilities (verified >= 4.5:1 across card, inset, cited & diff washes) */
+.gitvision-hero .hero-syntax-plain {
+  color: var(--hero-syntax-plain);
+}
+.gitvision-hero .hero-syntax-keyword {
+  color: var(--hero-syntax-keyword);
+}
 .gitvision-hero .hero-syntax-function {
-  color: var(--hero-wire);
+  color: var(--hero-syntax-function);
+}
+.gitvision-hero .hero-syntax-string {
+  color: var(--hero-syntax-string);
+}
+.gitvision-hero .hero-syntax-comment {
+  color: var(--hero-syntax-comment);
+}
+.gitvision-hero .hero-syntax-lineno {
+  color: var(--hero-syntax-lineno);
 }
 .gitvision-hero .hero-diff-add {
   color: var(--hero-add);
@@ -703,130 +930,178 @@ body {
 .gitvision-hero .hero-diff-remove {
   color: var(--hero-remove);
 }
-.gitvision-hero .hero-syntax-keyword {
-  color: var(--hero-accent);
+.gitvision-hero .hero-diff-mod {
+  color: var(--hero-mod);
 }
-.gitvision-hero .hero-syntax-string {
-  color: var(--hero-ember);
+.gitvision-hero .hero-line-add {
+  background: var(--hero-add-wash);
 }
-.gitvision-hero .hero-syntax-muted {
-  color: var(--muted-foreground);
+.gitvision-hero .hero-line-remove {
+  background: var(--hero-remove-wash);
 }
-.gitvision-hero .hero-grid {
-  background-image:
-    linear-gradient(
-      color-mix(in srgb, var(--foreground) 5%, transparent) 1px,
-      transparent 1px
-    ),
-    linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--foreground) 5%, transparent) 1px,
-      transparent 1px
-    );
-  background-size: 72px 72px;
-  mask-image: radial-gradient(ellipse 65% 48% at 50% 22%, black, transparent);
+.gitvision-hero .hero-line-cited {
+  background: color-mix(in srgb, var(--hero-cited-wash) 42%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--hero-accent) 60%, transparent);
 }
-.gitvision-hero .hero-noise {
-  opacity: 0.025;
-  background-image: repeating-radial-gradient(
-    circle at 17% 32%,
-    var(--foreground) 0 0.5px,
-    transparent 0.5px 3px
-  );
-  background-size: 7px 11px;
-  mask-image: linear-gradient(black, transparent 70%);
+.gitvision-hero .hero-line-cited-active {
+  background: var(--hero-cited-wash);
+  box-shadow: inset 2px 0 0 var(--hero-accent);
 }
-.gitvision-hero .hero-spotlight {
-  background: radial-gradient(
-    ellipse 50% 35% at 50% 20%,
-    color-mix(in oklch, var(--primary) 8%, transparent),
-    transparent
-  );
-}
-.gitvision-hero .hero-workbench {
-  box-shadow:
-    0 30px 80px -30px var(--hero-shadow),
-    0 0 0 5px color-mix(in srgb, var(--border) 20%, transparent);
-}
-.gitvision-hero .hero-control {
+
+/* Tactile button system — GPU-friendly transform, opacity & matched 3-layer shadows */
+.gitvision-hero .hero-btn-primary,
+.gitvision-hero .hero-btn-secondary,
+.gitvision-hero .hero-btn-ghost {
   position: relative;
   cursor: pointer;
   transition:
-    transform var(--hero-feedback) ease-out,
-    opacity var(--hero-feedback) ease-out;
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-position 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.gitvision-hero .hero-control::after {
-  content: "";
+
+.gitvision-hero .hero-btn-primary {
+  overflow: hidden;
+  border: 1px solid var(--hero-primary-border);
+  background-image: linear-gradient(
+    180deg,
+    var(--hero-primary-top) 0%,
+    var(--hero-primary-bg) 50%,
+    var(--hero-primary-hover-bottom) 100%
+  );
+  background-size: 100% 200%;
+  background-position: 0 0;
+  color: #ffffff;
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-position 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow:
+    inset 0 1px 0 var(--hero-primary-inset),
+    0 1px 2px var(--hero-primary-shadow),
+    0 6px 16px -6px var(--hero-primary-glow);
+}
+.gitvision-hero .hero-btn-primary:disabled {
+  background-image: none;
+  background-color: var(--hero-primary-disabled-bg);
+  border-color: var(--border);
+  color: var(--hero-primary-disabled-ink);
+  box-shadow: none;
+  transform: none;
+  cursor: not-allowed;
+}
+.gitvision-hero .hero-btn-sheen {
   pointer-events: none;
   position: absolute;
   inset: 0;
-  border-radius: inherit;
-  border-top: 1px solid var(--hero-accent);
   opacity: 0;
-  transform: scaleX(0);
-  transform-origin: left;
-  transition:
-    transform var(--hero-sweep) ease-out,
-    opacity var(--hero-feedback) ease-out;
+  transform: translateX(-110%);
+  background: linear-gradient(
+    105deg,
+    transparent 20%,
+    rgb(255 255 255 / 0.16) 50%,
+    transparent 80%
+  );
+  transition: none;
 }
-.gitvision-hero .hero-control:active:not(:disabled) {
-  transform: scale(var(--hero-press));
+
+.gitvision-hero .hero-btn-secondary {
+  border: 1px solid var(--border);
+  background: var(--hero-surface-elevated);
+  color: var(--foreground);
+  box-shadow:
+    inset 0 1px 0 var(--hero-rim),
+    0 1px 2px rgb(0 0 0 / 0.08);
 }
-.gitvision-hero .hero-control:disabled::after {
-  display: none;
+
+.gitvision-hero .hero-btn-ghost {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted-foreground);
 }
+
 .gitvision-hero :where(a, button, input):focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 4px;
+  outline: 2px solid var(--hero-accent);
+  outline-offset: 3px;
 }
-.gitvision-hero .hero-primary {
-  background: var(--primary);
-  color: var(--ink-950);
-}
-.gitvision-hero .hero-search {
-  transition:
-    border-color var(--hero-feedback) ease-out,
-    box-shadow var(--hero-feedback) ease-out;
-}
-.gitvision-hero .hero-search :where(input):focus-visible {
+.gitvision-hero .hero-search input:focus-visible {
   outline: none;
+  outline-width: 0;
 }
-.gitvision-hero .hero-search:focus-within {
-  border-color: var(--hero-accent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hero-accent) 35%, transparent);
-}
-.gitvision-hero .hero-search[data-invalid="true"] {
-  border-style: dashed;
-  border-color: var(--foreground);
-}
-.gitvision-hero .hero-tree-highlight {
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
-  border-color: var(--hero-accent);
-}
-.gitvision-hero .hero-line-add {
-  background: color-mix(in srgb, var(--hero-add) 7%, transparent);
-}
-.gitvision-hero .hero-line-remove {
-  background: color-mix(in srgb, var(--hero-remove) 7%, transparent);
-}
+
 @media (hover: hover) and (pointer: fine) {
   .gitvision-hero .hero-spotlight {
     background: radial-gradient(
-      ellipse 50% 35% at var(--spotlight-x, 50%) var(--spotlight-y, 20%),
-      color-mix(in oklch, var(--primary) 8%, transparent),
-      transparent
+      600px circle at var(--spotlight-x, 50%) var(--spotlight-y, 20%),
+      var(--hero-spotlight-wash),
+      transparent 70%
     );
   }
-  .gitvision-hero .hero-control:hover::after {
-    transform: scaleX(1);
-    opacity: 0.8;
+  .gitvision-hero .hero-btn-primary:hover:not(:disabled) {
+    background-position: 0 100%;
+    border-color: var(--hero-primary-border-hover);
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 1px 0 rgb(191 219 254 / 0.5),
+      0 2px 4px var(--hero-primary-shadow),
+      0 10px 22px -6px var(--hero-primary-glow-hover);
+  }
+  .gitvision-hero .hero-btn-primary:hover:not(:disabled) .hero-btn-sheen {
+    opacity: 1;
+    transform: translateX(110%);
+    transition:
+      transform 500ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 120ms ease-out;
+  }
+  .gitvision-hero .hero-btn-secondary:hover:not(:disabled) {
+    border-color: var(--hero-border-strong);
+    background: color-mix(in srgb, var(--hero-surface-elevated) 92%, var(--foreground));
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 1px 0 var(--hero-rim),
+      0 4px 10px -4px var(--hero-shadow);
+  }
+  .gitvision-hero .hero-btn-secondary:hover:not(:disabled) .hero-btn-icon {
+    color: var(--hero-accent);
+  }
+  .gitvision-hero .hero-btn-ghost:hover:not(:disabled) {
+    background: var(--hero-surface-elevated);
+    color: var(--foreground);
+  }
+  .gitvision-hero .hero-btn-ghost:hover:not(:disabled) .hero-btn-icon {
+    color: var(--hero-accent);
   }
 }
-@media (hover: none), (pointer: coarse) {
-  .gitvision-hero .hero-pointer-motion {
-    transform: none !important;
-  }
+
+/* Keep :active after :hover (LVHA order) so press feedback overrides hover lift on fine pointers. */
+.gitvision-hero .hero-btn-primary:active:not(:disabled) {
+  transform: translateY(1px) scale(0.97);
+  transition-duration: 90ms;
+  transition-timing-function: ease-out;
+  box-shadow:
+    inset 0 2px 4px rgb(0 0 0 / 0.38),
+    0 0 0 rgb(0 0 0 / 0),
+    0 1px 2px rgb(0 0 0 / 0.18);
 }
+.gitvision-hero .hero-btn-secondary:active:not(:disabled) {
+  transform: translateY(1px) scale(0.97);
+  transition-duration: 90ms;
+  transition-timing-function: ease-out;
+  box-shadow:
+    inset 0 2px 4px rgb(0 0 0 / 0.16),
+    0 0 0 rgb(0 0 0 / 0);
+}
+.gitvision-hero .hero-btn-ghost:active:not(:disabled) {
+  transform: scale(0.98);
+  transition-duration: 90ms;
+  transition-timing-function: ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .gitvision-hero *,
   .gitvision-hero *::before,
@@ -834,6 +1109,9 @@ body {
     animation: none !important;
     transition: none !important;
     transform: none !important;
+  }
+  .gitvision-hero .hero-btn-sheen {
+    display: none;
   }
 }
 

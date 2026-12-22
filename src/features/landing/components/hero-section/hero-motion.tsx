@@ -4,7 +4,6 @@ import {
   createContext,
   useContext,
   useEffect,
-  useRef,
   useState,
   type CSSProperties,
   type ReactNode,
@@ -13,9 +12,7 @@ import {
   LazyMotion,
   domAnimation,
   m,
-  useMotionValue,
   useReducedMotion,
-  useSpring,
 } from "framer-motion";
 import { HERO_MOTION as T } from "./motion-tokens";
 
@@ -67,8 +64,6 @@ export function HeroMotionProvider({ children }: { children: ReactNode }) {
   const reducedMotion = !environment.ready || environment.reduce;
   const style = {
     "--hero-feedback": `${T.feedback}s`,
-    "--hero-sweep": `${T.sweep}s`,
-    "--hero-press": T.press,
   } as CSSProperties;
   return (
     <LazyMotion features={domAnimation} strict>
@@ -116,65 +111,6 @@ export function HeroReveal({
         duration: reducedMotion ? 0 : headline ? T.headline : T.entrance,
         delay: headline || reducedMotion ? 0 : order * T.stagger,
         ease: T.ease,
-      }}
-    >
-      {children}
-    </m.div>
-  );
-}
-
-/** Keeps pointer sampling off React's render path. */
-export function HeroMagnetic({
-  children,
-  className = "",
-}: {
-  children: ReactNode;
-  className?: string;
-}) {
-  const { canMove, visible } = useHeroMotion();
-  const active = canMove && visible;
-  const rect = useRef<DOMRect | null>(null);
-  const x = useMotionValue(0);
-  const y = useMotionValue(0);
-  const springX = useSpring(x, T.springs.control);
-  const springY = useSpring(y, T.springs.control);
-  useEffect(() => {
-    if (!active) {
-      x.set(0);
-      y.set(0);
-    }
-  }, [active, x, y]);
-  return (
-    <m.div
-      className={`hero-pointer-motion inline-flex ${className}`}
-      style={{ x: active ? springX : 0, y: active ? springY : 0 }}
-      onPointerEnter={(event) => {
-        rect.current = event.currentTarget.getBoundingClientRect();
-      }}
-      onPointerMove={(event) => {
-        if (!active || event.pointerType !== "mouse" || !rect.current) return;
-        const bounds = rect.current;
-        const clamp = (value: number) =>
-          Math.max(-T.magnetic, Math.min(T.magnetic, value));
-        x.set(
-          clamp(
-            ((event.clientX - bounds.left) / bounds.width - 0.5) *
-              T.magnetic *
-              2,
-          ),
-        );
-        y.set(
-          clamp(
-            ((event.clientY - bounds.top) / bounds.height - 0.5) *
-              T.magnetic *
-              2,
-          ),
-        );
-      }}
-      onPointerLeave={() => {
-        x.set(0);
-        y.set(0);
-        rect.current = null;
       }}
     >
       {children}

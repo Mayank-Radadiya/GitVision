@@ -11,7 +11,7 @@ export default function HeroSection() {
   return (
     <section
       aria-labelledby="hero-heading"
-      className="gitvision-hero bg-background text-foreground relative isolate overflow-hidden pt-24 pb-16 sm:pt-28 sm:pb-24"
+      className="gitvision-hero bg-background text-foreground relative isolate overflow-hidden pt-[82px] pb-12 sm:pt-[84px] sm:pb-12"
     >
       {/* The awaited stats query is streamed behind the existing route loader.
           Reveal its completed HTML when React cannot run the stream handoff. */}
