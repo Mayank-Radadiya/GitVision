@@ -98,10 +98,10 @@ function ViewerTabStrip({ tabs, activePath, onSelect, onClose }: ViewerTabStripP
                 onClick={() => onSelect(tab.path)}
                 onKeyDown={(event) => handleKeyDown(event, index)}
                 className={cn(
-                  "flex max-w-48 cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors duration-150 outline-none",
-                  "focus-visible:ring-ring/70 focus-visible:ring-2 focus-visible:ring-inset",
+                  "flex max-w-48 cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs whitespace-nowrap transition-colors duration-150 outline-none",
+                  "focus-visible:ring-ring/70 focus-visible:ring-1 focus-visible:ring-inset",
                   isActive
-                    ? "bg-primary/10 text-primary font-medium"
+                    ? "bg-accent text-foreground font-medium"
                     : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
                 )}
               >
@@ -119,7 +119,7 @@ function ViewerTabStrip({ tabs, activePath, onSelect, onClose }: ViewerTabStripP
                       event.stopPropagation();
                       onClose(tab.path);
                     }}
-                    className="hover:bg-primary/20 -mr-1 shrink-0 cursor-pointer rounded p-0.5 transition-colors"
+                    className="hover:bg-foreground/15 -mr-1 shrink-0 cursor-pointer rounded p-0.5 transition-colors duration-150"
                   >
                     <X className="h-3 w-3" aria-hidden="true" />
                   </button>

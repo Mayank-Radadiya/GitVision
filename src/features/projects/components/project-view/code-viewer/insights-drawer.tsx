@@ -27,7 +27,7 @@
 
 import { memo, useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { FileCode2, Sparkles, X } from "lucide-react";
+import { FileCode2, BarChart3, X } from "lucide-react";
 import { CoverageMeter, type CoverageBands } from "../charts/coverage-meter";
 import { Segment, SegmentedBar } from "../charts/segmented-bar";
 import IndexDot from "./index-dot";
@@ -124,8 +124,8 @@ function InsightsDrawer({
           exit={{ width: 0, opacity: 0 }}
           transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
           aria-label="Index insights"
-          className="border-border/60 bg-card relative hidden shrink-0 overflow-hidden border-e lg:block"
-          style={{ borderInlineEndWidth: 1 }}
+          className="border-border/60 bg-card relative hidden shrink-0 overflow-hidden border-s lg:block"
+          style={{ borderInlineStartWidth: 1 }}
         >
           <div
             className="flex h-full w-[340px] min-w-0 flex-col"
@@ -133,7 +133,7 @@ function InsightsDrawer({
           >
             {/* ─── Header ─────────────────────────────────────────────── */}
             <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
-              <Sparkles className="text-muted-foreground h-3.5 w-3.5" aria-hidden="true" />
+              <BarChart3 className="text-muted-foreground h-3.5 w-3.5" aria-hidden="true" />
               <h2 className="text-foreground text-xs font-semibold tracking-tight">
                 Index insights
               </h2>

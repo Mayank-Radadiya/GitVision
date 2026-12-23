@@ -94,15 +94,15 @@ function FileActions({
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label="File actions"
+        title="More actions"
         className={cn(
-          "border-border/40 bg-background/50 text-muted-foreground hover:text-foreground hover:bg-accent/50",
-          "flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs transition-colors outline-none",
-          "focus-visible:ring-ring/70 focus-visible:ring-2 focus-visible:ring-inset",
-          "data-[state=open]:bg-accent/50 data-[state=open]:text-foreground",
+          "text-muted-foreground hover:text-foreground hover:bg-accent",
+          "flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors outline-none",
+          "focus-visible:ring-ring/70 focus-visible:ring-1",
+          "data-[state=open]:bg-accent data-[state=open]:text-foreground",
         )}
       >
         <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-        <span className="hidden sm:inline">Actions</span>
       </DropdownMenuTrigger>
 
       <DropdownMenuContent align="end" className="w-60">

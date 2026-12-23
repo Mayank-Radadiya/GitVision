@@ -1,30 +1,29 @@
 "use client";
 
 /**
- * Code Surface — the reading area.
+ * Code Surface — virtualized Shiki reading surface.
  *
- * Everything above this component (command bar, tab strip) exists to serve the
- * code, so this file owns exactly two jobs: turn the file into highlighted
- * lines, and window them so a 5,000-line module costs the same to render as a
- * 50-line one.
- *
- * Split out of the old `code-panel.tsx`, which had grown to hold the
- * breadcrumb, the facts row, the theme menu, the copy handler, the Shiki
- * pipeline, and the virtualizer. Those are five responsibilities; the code
- * surface keeps the two that are actually about code.
- *
- * Two behaviours are load-bearing and easy to lose in a refactor:
- *
- *   - **The `?line=` deep link targets a row the virtualizer may not have
- *     mounted.** Scrolling and tinting are therefore two passes: tell the
- *     virtualizer where to go, then tint once the row exists.
- *   - **A cold highlighter shimmers; a warm one never does.** The shimmer is
- *     gated on `isHighlighterReady()`, not on the absence of HTML, so
- *     navigating between cached files is instant.
+ * Features:
+ * - Virtualized lines for large files (@tanstack/react-virtual)
+ * - Selectable code text (gutter stays non-selectable)
+ * - Amber highlight for cited / `?line=` deep-link lines
+ * - Line selection (click line number, Shift+click range) with floating bar:
+ *   Explain, Copy, Copy link
+ * - Word wrap toggle
+ * - Find-in-file bar with match count and prev/next navigation
  */
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Link2,
+  MessageSquare,
+  X,
+} from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import {
   escapeHtml,
@@ -35,31 +34,55 @@ import {
 } from "./highlight";
 import { splitHighlightedLines } from "./utils";
 
+export interface LineRange {
+  start: number;
+  end: number;
+}
+
 interface CodeSurfaceProps {
   content: string;
   language: string;
-  /** Active Shiki theme id. */
   theme: string;
-  /** 1-based line to scroll to and tint, from the viewer's `?line=` deep link. */
+  /** 1-based line to scroll to and highlight in amber (`?line=` or citation). */
   highlightLine?: number;
-  /** Line count of the file, used to size the loading shimmer honestly. */
+  /** Optional range highlight (from citations or outline click). */
+  highlightRange?: LineRange | null;
   lineCount: number;
+  wrap?: boolean;
+  /** Skip Shiki tokenization for very large files so scrolling stays instant. */
+  plainText?: boolean;
+  findOpen?: boolean;
+  onCloseFind?: () => void;
+  selectedRange?: LineRange | null;
+  onSelectRange?: (range: LineRange | null) => void;
+  onExplainSelection?: (range: LineRange) => void;
+  onCopyLinkToRange?: (range: LineRange) => void;
   className?: string;
 }
 
-/** Row height in px — must match the rendered `leading-6` + 13px text. */
-const ROW_ESTIMATE = 24;
-const OVERSCAN = 15;
+const ROW_ESTIMATE = 22;
+const OVERSCAN = 18;
 
 function CodeSurface({
   content,
   language,
   theme,
   highlightLine,
+  highlightRange,
   lineCount,
+  wrap = false,
+  plainText = false,
+  findOpen = false,
+  onCloseFind,
+  selectedRange = null,
+  onSelectRange,
+  onExplainSelection,
+  onCopyLinkToRange,
   className,
 }: CodeSurfaceProps) {
   const codeAreaRef = useRef<HTMLDivElement>(null);
+  const findInputRef = useRef<HTMLInputElement>(null);
+  const anchorLineRef = useRef<number | null>(null);
 
   const initialCacheKey = getHighlightCacheKey(
     theme,
@@ -70,11 +93,21 @@ function CodeSurface({
     () => getCachedHighlight(initialCacheKey) || "",
   );
   const [isHighlighting, setIsHighlighting] = useState<boolean>(() => {
-    if (!content || getCachedHighlight(initialCacheKey)) return false;
+    if (plainText || !content || getCachedHighlight(initialCacheKey)) return false;
     return !isHighlighterReady();
   });
 
+  const [findQuery, setFindQuery] = useState("");
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const [copiedAction, setCopiedAction] = useState<"copy" | "link" | null>(null);
+
   useEffect(() => {
+    if (plainText) {
+      setHighlightedHtml("");
+      setIsHighlighting(false);
+      return;
+    }
+
     let cancelled = false;
     const cacheKey = getHighlightCacheKey(theme, language || "text", content);
     const cached = getCachedHighlight(cacheKey);
@@ -85,7 +118,6 @@ function CodeSurface({
       return;
     }
 
-    // Only show the shimmer when the highlighter itself is still warming up.
     if (!isHighlighterReady()) setIsHighlighting(true);
 
     async function highlight() {
@@ -96,7 +128,6 @@ function CodeSurface({
           setIsHighlighting(false);
         }
       } catch {
-        // Fallback: show raw code if Shiki fails for this language.
         if (!cancelled) {
           setHighlightedHtml(
             `<pre class="shiki"><code>${escapeHtml(content)}</code></pre>`,
@@ -106,108 +137,373 @@ function CodeSurface({
       }
     }
 
-    highlight();
+    void highlight();
     return () => {
       cancelled = true;
     };
-  }, [content, language, theme]);
+  }, [content, language, plainText, theme]);
 
+  useEffect(() => {
+    if (findOpen) {
+      requestAnimationFrame(() => findInputRef.current?.focus());
+    } else {
+      setFindQuery("");
+      setActiveMatchIdx(0);
+    }
+  }, [findOpen]);
+
+  const rawLines = useMemo(() => content.split("\n"), [content]);
   const highlighted = useMemo(
-    () => splitHighlightedLines(highlightedHtml, content),
-    [highlightedHtml, content],
+    () =>
+      plainText
+        ? {
+            preStyle: {} as React.CSSProperties,
+            lines: (content === "" ? [""] : rawLines).map(escapeHtml),
+          }
+        : splitHighlightedLines(highlightedHtml, content),
+    [content, highlightedHtml, plainText, rawLines],
   );
+
+  const matchLines = useMemo(() => {
+    const q = findQuery.trim().toLowerCase();
+    if (!q) return [] as number[];
+    const matches: number[] = [];
+    for (let i = 0; i < rawLines.length; i++) {
+      if (rawLines[i]?.toLowerCase().includes(q)) {
+        matches.push(i + 1);
+      }
+    }
+    return matches;
+  }, [findQuery, rawLines]);
+
+  const matchLineSet = useMemo(() => new Set(matchLines), [matchLines]);
+  const activeMatchLine =
+    matchLines.length > 0
+      ? matchLines[activeMatchIdx % matchLines.length]
+      : null;
 
   const virtualizer = useVirtualizer({
     count: highlighted.lines.length,
     getScrollElement: () => codeAreaRef.current,
     estimateSize: () => ROW_ESTIMATE,
     overscan: OVERSCAN,
+    measureElement: wrap
+      ? (el) => el.getBoundingClientRect().height
+      : undefined,
   });
-  const totalSize = virtualizer.getTotalSize();
-  const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
 
-  // ─── Deep-link line targeting (?line=) ───────────────────────────────────
+  // Scroll to deep-linked or cited line
   useEffect(() => {
-    if (!highlightLine || isHighlighting) return;
-    if (highlightLine > highlighted.lines.length) return;
-    virtualizer.scrollToIndex(highlightLine - 1, { align: "center" });
-    setHighlightedLine(highlightLine);
-    // `totalSize` is what causes the rows to mount, so it has to be a dep.
+    const target = highlightRange?.start ?? highlightLine;
+    if (!target || isHighlighting) return;
+    if (target < 1 || target > highlighted.lines.length) return;
+    virtualizer.scrollToIndex(target - 1, { align: "center" });
   }, [
-    highlighted.lines.length,
     highlightLine,
+    highlightRange?.start,
+    highlighted.lines.length,
     isHighlighting,
-    totalSize,
     virtualizer,
   ]);
 
+  // Scroll to active find match
   useEffect(() => {
-    if (highlightedLine === null) return;
-    const lineEl = codeAreaRef.current?.querySelector(
-      `[data-line="${highlightedLine}"]`,
-    );
-    if (!(lineEl instanceof HTMLElement)) return;
-    // bg-primary/10 is a literal elsewhere in the tree, so Tailwind emits it.
-    lineEl.classList.add("bg-primary/10");
-    return () => lineEl.classList.remove("bg-primary/10");
-  }, [highlightedLine, totalSize]);
+    if (!activeMatchLine || isHighlighting) return;
+    virtualizer.scrollToIndex(activeMatchLine - 1, { align: "center" });
+  }, [activeMatchLine, isHighlighting, virtualizer]);
+
+  const handleGutterClick = useCallback(
+    (lineNum: number, shiftKey: boolean) => {
+      if (!onSelectRange) return;
+      if (shiftKey && anchorLineRef.current !== null) {
+        const start = Math.min(anchorLineRef.current, lineNum);
+        const end = Math.max(anchorLineRef.current, lineNum);
+        onSelectRange({ start, end });
+      } else {
+        anchorLineRef.current = lineNum;
+        if (
+          selectedRange &&
+          selectedRange.start === lineNum &&
+          selectedRange.end === lineNum
+        ) {
+          onSelectRange(null);
+        } else {
+          onSelectRange({ start: lineNum, end: lineNum });
+        }
+      }
+    },
+    [onSelectRange, selectedRange],
+  );
+
+  const handleCopySelection = useCallback(async () => {
+    if (!selectedRange) return;
+    const text = rawLines
+      .slice(selectedRange.start - 1, selectedRange.end)
+      .join("\n");
+    try {
+      await navigator.clipboard?.writeText(text);
+      setCopiedAction("copy");
+      setTimeout(() => setCopiedAction(null), 1500);
+    } catch {
+      // Clipboard unavailable
+    }
+  }, [rawLines, selectedRange]);
+
+  const handleCopyLink = useCallback(() => {
+    if (!selectedRange || !onCopyLinkToRange) return;
+    onCopyLinkToRange(selectedRange);
+    setCopiedAction("link");
+    setTimeout(() => setCopiedAction(null), 1500);
+  }, [onCopyLinkToRange, selectedRange]);
+
+  const jumpMatch = useCallback(
+    (delta: number) => {
+      if (matchLines.length === 0) return;
+      setActiveMatchIdx(
+        (prev) => (prev + delta + matchLines.length) % matchLines.length,
+      );
+    },
+    [matchLines.length],
+  );
+
+  const isCitedLine = (lineNum: number): boolean => {
+    if (highlightRange) {
+      return lineNum >= highlightRange.start && lineNum <= highlightRange.end;
+    }
+    return highlightLine === lineNum;
+  };
+
+  const isSelectedLine = (lineNum: number): boolean => {
+    if (!selectedRange) return false;
+    return lineNum >= selectedRange.start && lineNum <= selectedRange.end;
+  };
 
   if (isHighlighting) {
     return (
       <div
         role="status"
-        className={cn("bg-muted/20 space-y-2 p-4", className)}
+        className={cn("bg-background flex-1 space-y-2 p-4", className)}
       >
         <span className="sr-only">Highlighting {lineCount} lines…</span>
-        {Array.from({ length: Math.min(lineCount, 20) }).map((_, index) => (
-          <div
-            key={index}
-            className="flex gap-4"
-            style={{ opacity: 1 - index * 0.04 }}
-          >
-            <div className="bg-muted/50 h-4 w-8 animate-pulse rounded" />
+        {Array.from({ length: Math.min(Math.max(lineCount, 12), 20) }).map(
+          (_, index) => (
             <div
-              className="bg-muted/30 h-4 animate-pulse rounded"
-              style={{ width: `${30 + ((index * 37) % 50)}%` }}
-            />
-          </div>
-        ))}
+              key={index}
+              className="flex gap-4"
+              style={{ opacity: Math.max(0.25, 1 - index * 0.04) }}
+            >
+              <div className="bg-muted h-4 w-8 animate-pulse rounded" />
+              <div
+                className="bg-muted/60 h-4 animate-pulse rounded"
+                style={{ width: `${28 + ((index * 37) % 52)}%` }}
+              />
+            </div>
+          ),
+        )}
       </div>
     );
   }
 
   return (
-    <div
-      ref={codeAreaRef}
-      className={cn("bg-muted/20 relative flex-1 overflow-auto", className)}
-    >
-      <div className="relative text-[13px]" style={highlighted.preStyle}>
+    <div className={cn("bg-background relative flex min-h-0 flex-1 flex-col", className)}>
+      {/* ─── Inline Find in File bar ───────────────────────────────────── */}
+      {findOpen && (
         <div
-          className="absolute top-0 left-0 w-full"
-          style={{ height: totalSize }}
+          role="search"
+          aria-label="Find in file"
+          className="border-border bg-card flex shrink-0 items-center gap-1.5 border-b px-3 py-1.5"
         >
-          {virtualizer.getVirtualItems().map((item) => (
-            <div
-              key={item.key}
-              data-line={item.index + 1}
-              className="line absolute top-0 left-0 flex w-full leading-6 select-none"
-              style={{
-                height: item.size,
-                transform: `translateY(${item.start}px)`,
-              }}
+          <input
+            ref={findInputRef}
+            type="text"
+            value={findQuery}
+            onChange={(e) => {
+              setFindQuery(e.target.value);
+              setActiveMatchIdx(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                onCloseFind?.();
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                jumpMatch(e.shiftKey ? -1 : 1);
+              }
+            }}
+            placeholder="Find in file…"
+            className="bg-background border-border text-foreground placeholder:text-muted-foreground h-7 min-w-0 flex-1 max-w-xs rounded border px-2 font-mono text-xs outline-none focus:ring-1 focus:ring-ring"
+          />
+          <span className="text-muted-foreground shrink-0 font-mono text-[11px] tabular-nums">
+            {findQuery.trim()
+              ? matchLines.length > 0
+                ? `${(activeMatchIdx % matchLines.length) + 1}/${matchLines.length}`
+                : "0 matches"
+              : ""}
+          </span>
+          <button
+            type="button"
+            aria-label="Previous match"
+            disabled={matchLines.length === 0}
+            onClick={() => jumpMatch(-1)}
+            className="text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer rounded p-1 disabled:opacity-40"
+          >
+            <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Next match"
+            disabled={matchLines.length === 0}
+            onClick={() => jumpMatch(1)}
+            className="text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer rounded p-1 disabled:opacity-40"
+          >
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Close find bar"
+            onClick={onCloseFind}
+            className="text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer rounded p-1"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* ─── Floating selection action bar ─────────────────────────────── */}
+      {selectedRange && (
+        <div
+          role="toolbar"
+          aria-label="Selected line actions"
+          className="border-border bg-card absolute right-4 bottom-3 z-20 flex items-center gap-1 rounded-md border px-2 py-1 shadow-sm"
+        >
+          <span className="text-muted-foreground mr-1 font-mono text-[11px] tabular-nums">
+            {selectedRange.start === selectedRange.end
+              ? `L${selectedRange.start}`
+              : `L${selectedRange.start}–L${selectedRange.end}`}
+          </span>
+          {onExplainSelection && (
+            <button
+              type="button"
+              onClick={() => onExplainSelection(selectedRange)}
+              className="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors"
             >
-              <span
-                aria-hidden
-                className="text-muted-foreground/40 sticky left-0 w-12 shrink-0 pr-4 text-right tabular-nums"
-              >
-                {item.index + 1}
-              </span>
-              <span
-                className="min-w-0 flex-1 whitespace-pre"
-                dangerouslySetInnerHTML={{ __html: highlighted.lines[item.index] }}
-              />
-            </div>
-          ))}
+              <MessageSquare className="h-3 w-3" aria-hidden="true" />
+              Explain
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleCopySelection()}
+            className="text-foreground hover:bg-accent inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors"
+          >
+            {copiedAction === "copy" ? (
+              <Check className="h-3 w-3 text-emerald-500" aria-hidden="true" />
+            ) : (
+              <Copy className="h-3 w-3" aria-hidden="true" />
+            )}
+            {copiedAction === "copy" ? "Copied" : "Copy"}
+          </button>
+          {onCopyLinkToRange && (
+            <button
+              type="button"
+              onClick={handleCopyLink}
+              className="text-foreground hover:bg-accent inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors"
+            >
+              {copiedAction === "link" ? (
+                <Check className="h-3 w-3 text-emerald-500" aria-hidden="true" />
+              ) : (
+                <Link2 className="h-3 w-3" aria-hidden="true" />
+              )}
+              {copiedAction === "link" ? "Copied" : "Copy link"}
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="Clear line selection"
+            onClick={() => onSelectRange?.(null)}
+            className="text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer rounded p-1"
+          >
+            <X className="h-3 w-3" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* ─── Virtualized Code Body ─────────────────────────────────────── */}
+      <div
+        ref={codeAreaRef}
+        className="bg-background relative flex-1 overflow-auto font-mono antialiased"
+      >
+        <div
+          className="relative py-2.5 text-[12px] sm:text-[13px]"
+          style={{
+            ...highlighted.preStyle,
+            backgroundColor: "transparent",
+            fontVariantLigatures: "none",
+          }}
+        >
+          <div
+            className="relative w-full"
+            style={{ height: virtualizer.getTotalSize() }}
+          >
+            {virtualizer.getVirtualItems().map((item) => {
+              const lineNum = item.index + 1;
+              const cited = isCitedLine(lineNum);
+              const selected = isSelectedLine(lineNum);
+              const isMatch = matchLineSet.has(lineNum);
+              const isCurrentMatch = activeMatchLine === lineNum;
+
+              return (
+                <div
+                  key={item.key}
+                  data-index={item.index}
+                  ref={wrap ? virtualizer.measureElement : undefined}
+                  data-line={lineNum}
+                  className={cn(
+                    "line absolute top-0 left-0 flex w-full leading-[22px] transition-colors duration-150",
+                    cited && "bg-[var(--cv-cited-bg)]",
+                    !cited && selected && "bg-[var(--cv-selected-bg)]",
+                    !cited &&
+                      !selected &&
+                      isCurrentMatch &&
+                      "bg-[var(--cv-cited-bg)]",
+                    !cited &&
+                      !selected &&
+                      !isCurrentMatch &&
+                      isMatch &&
+                      "bg-[var(--cv-match-bg)]",
+                  )}
+                  style={{
+                    minHeight: item.size,
+                    transform: `translateY(${item.start}px)`,
+                  }}
+                >
+                  <button
+                    type="button"
+                    aria-label={`Select line ${lineNum}`}
+                    onClick={(e) => handleGutterClick(lineNum, e.shiftKey)}
+                    className={cn(
+                      "text-muted-foreground/55 hover:text-foreground sticky left-0 z-10 w-12 shrink-0 cursor-pointer pr-3 text-right font-mono tabular-nums select-none outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                      cited
+                        ? "bg-[var(--cv-cited-gutter)] text-[var(--cv-cited)] font-medium shadow-[inset_2px_0_0_var(--cv-cited-border)]"
+                        : selected
+                          ? "bg-[var(--cv-selected-gutter)] text-foreground font-medium shadow-[inset_2px_0_0_var(--cv-selected-border)]"
+                          : "bg-background",
+                    )}
+                  >
+                    {lineNum}
+                  </button>
+                  <span
+                    className={cn(
+                      "min-w-0 flex-1 pl-2 pr-8 select-text",
+                      wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",
+                    )}
+                    dangerouslySetInnerHTML={{
+                      __html: highlighted.lines[item.index] ?? "",
+                    }}
+                  />
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

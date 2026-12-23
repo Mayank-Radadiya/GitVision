@@ -43,10 +43,11 @@ const SECTIONS: { title: string; rows: ShortcutRow[] }[] = [
   {
     title: "Viewer",
     rows: [
-      { keys: ["⌘", "K"], label: "Command palette" },
-      { keys: ["t"], label: "Toggle index insights" },
+      { keys: ["⌘", "P"], label: "Quick open file" },
+      { keys: ["/"], label: "Search file tree" },
+      { keys: ["T"], label: "Toggle Ask & Outline panel" },
       { keys: ["⌘", "B"], label: "Toggle file explorer" },
-      { keys: ["?"], label: "This sheet" },
+      { keys: ["?"], label: "Keyboard shortcuts" },
       { keys: ["Esc"], label: "Close" },
     ],
   },

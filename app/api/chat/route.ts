@@ -7,7 +7,7 @@ import {
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { auth } from "@clerk/nextjs/server";
 import { db } from "@/db";
-import { projectChats, chatMessages, projectTables } from "@/db/schema";
+import { projectChats, chatMessages, projectTables, projectFiles } from "@/db/schema";
 import { eq, and, desc, inArray } from "drizzle-orm";
 import { assertProjectOwnership, ProjectAccessError } from "@/src/lib/guards";
 import { enforceLimits } from "@/src/lib/rate-limit";
@@ -388,7 +388,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const { messages, chatId, projectId, mode, trigger } = parsed.data;
+    const { messages, chatId, projectId, mode, trigger, filePath, lineRange } = parsed.data;
     const isRegenerate = trigger === "regenerate-message";
     const normalizedMessages = normalizeMessagesForModel(messages);
     const includeHistoryInPrompt = normalizedMessages.length <= 1;
@@ -694,6 +694,52 @@ export async function POST(req: Request) {
                   priorConversationHistory,
                   { isPartial, includeHistoryInPrompt },
                 );
+              }
+
+              // If the request comes from the code viewer with a focused file
+              // (or selected line range), attach that exact slice inside the
+              // untrusted data fence so answers stay anchored to what is on
+              // screen without changing retrieval for general chat turns.
+              if (filePath) {
+                const trimmedPath = filePath.trim().replace(/^\/+/, "");
+                if (trimmedPath) {
+                  const candidateNames = [trimmedPath, `/${trimmedPath}`];
+                  const [focusedFile] = await db
+                    .select({
+                      fileName: projectFiles.fileName,
+                      code: projectFiles.code,
+                    })
+                    .from(projectFiles)
+                    .where(
+                      and(
+                        eq(projectFiles.projectId, projectId),
+                        inArray(projectFiles.fileName, candidateNames),
+                      ),
+                    )
+                    .limit(1);
+
+                  if (focusedFile) {
+                    const allLines = focusedFile.code.split("\n");
+                    const start = lineRange
+                      ? Math.max(1, Math.min(lineRange.start, allLines.length))
+                      : 1;
+                    const end = lineRange
+                      ? Math.max(start, Math.min(lineRange.end, allLines.length))
+                      : allLines.length;
+                    const slice = allLines
+                      .slice(start - 1, end)
+                      .map((line, i) => `${start + i}: ${line}`)
+                      .join("\n")
+                      .slice(0, 12_000);
+                    const rangeLabel = lineRange
+                      ? `${focusedFile.fileName}:${start}-${end}`
+                      : focusedFile.fileName;
+                    systemPrompt += `\n\nFOCUSED CODE (${rangeLabel}):\nWhen citing code, prefer exact \`path:line\` format (for example \`${focusedFile.fileName}:${start}\`).\n${fenceContext(slice)}`;
+                    if (!relatedFiles.includes(focusedFile.fileName)) {
+                      relatedFiles = [focusedFile.fileName, ...relatedFiles];
+                    }
+                  }
+                }
               }
             }
           } catch (ragError) {

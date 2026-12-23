@@ -6,14 +6,14 @@ import {
 } from "@/features/projects/components/project-view/code-viewer/viewer-keys";
 
 describe("resolveViewerCommand", () => {
-  it("binds ⌘K and Ctrl+K to the palette, in either case", () => {
-    expect(resolveViewerCommand({ key: "k", metaKey: true, typing: false })).toBe(
+  it("binds ⌘P and Ctrl+P to quick open, in either case", () => {
+    expect(resolveViewerCommand({ key: "p", metaKey: true, typing: false })).toBe(
       "open-palette",
     );
-    expect(resolveViewerCommand({ key: "K", ctrlKey: true, typing: false })).toBe(
+    expect(resolveViewerCommand({ key: "P", ctrlKey: true, typing: false })).toBe(
       "open-palette",
     );
-    expect(resolveViewerCommand({ key: "k", ctrlKey: true, typing: false })).toBe(
+    expect(resolveViewerCommand({ key: "p", ctrlKey: true, typing: false })).toBe(
       "open-palette",
     );
   });
@@ -27,13 +27,8 @@ describe("resolveViewerCommand", () => {
     );
   });
 
-  /**
-   * This is the case that matters most in practice: the explorer's search box
-   * is an input, and a reader who has just typed there presses ⌘K expecting
-   * the palette, not a literal "k" in the box.
-   */
   it("honours chords while typing", () => {
-    expect(resolveViewerCommand({ key: "k", metaKey: true, typing: true })).toBe(
+    expect(resolveViewerCommand({ key: "p", metaKey: true, typing: true })).toBe(
       "open-palette",
     );
     expect(resolveViewerCommand({ key: "b", ctrlKey: true, typing: true })).toBe(
@@ -42,16 +37,9 @@ describe("resolveViewerCommand", () => {
   });
 
   it("never binds a bare key while typing", () => {
-    // "/" and "t" are ordinary characters in a search query.
-    expect(
-      resolveViewerCommand({ key: "/", typing: true }),
-    ).toBeNull();
-    expect(
-      resolveViewerCommand({ key: "t", typing: true }),
-    ).toBeNull();
-    expect(
-      resolveViewerCommand({ key: "?", typing: true }),
-    ).toBeNull();
+    expect(resolveViewerCommand({ key: "/", typing: true })).toBeNull();
+    expect(resolveViewerCommand({ key: "t", typing: true })).toBeNull();
+    expect(resolveViewerCommand({ key: "?", typing: true })).toBeNull();
   });
 
   it("binds /, t/T and ? when not typing", () => {
@@ -82,15 +70,13 @@ describe("resolveViewerCommand", () => {
   });
 
   it("ignores chords it does not bind", () => {
-    expect(resolveViewerCommand({ key: "p", metaKey: true, typing: false })).toBeNull();
+    expect(resolveViewerCommand({ key: "k", metaKey: true, typing: false })).toBeNull();
     expect(resolveViewerCommand({ key: "a", altKey: true, typing: false })).toBeNull();
     expect(resolveViewerCommand({ key: "t", ctrlKey: true, typing: false })).toBeNull();
   });
 
-  it("treats any modifier plus K/B as the binding, so AltGr still reaches it", () => {
-    // Alt+K is a common alternative chord, and on Windows AltGr reports
-    // Ctrl+Alt — resolving the letter rather than the modifier keeps both.
-    expect(resolveViewerCommand({ key: "k", altKey: true, typing: false })).toBe(
+  it("treats any modifier plus P/B as the binding, so AltGr still reaches it", () => {
+    expect(resolveViewerCommand({ key: "p", altKey: true, typing: false })).toBe(
       "open-palette",
     );
   });

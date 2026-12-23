@@ -138,6 +138,18 @@ export const chatRequestSchema = z
     mode: z.enum(["general", "project"]).default("general"),
     trigger: z.enum(["submit-message", "regenerate-message"]).optional(),
     messageId: z.string().max(128).optional(),
+    /** Optional code-viewer focus: active file path (repo-relative or leading slash). */
+    filePath: z.string().max(1024).optional(),
+    /** Optional 1-based line selection inside `filePath`. */
+    lineRange: z
+      .object({
+        start: z.number().int().min(1),
+        end: z.number().int().min(1),
+      })
+      .refine((range) => range.end >= range.start, {
+        message: "lineRange.end must be >= lineRange.start",
+      })
+      .optional(),
   })
   .superRefine((value, ctx) => {
     // `mode` and `projectId` have to agree. The route gates every project
