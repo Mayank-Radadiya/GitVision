@@ -20,7 +20,10 @@ import {
   OPEN_COMMAND_EVENT,
   PROJECT_SECTIONS,
 } from "@/features/projects/components/project-view/workspace-navigation";
-import { PRIMARY_NAVIGATION } from "./sidebar/sidebar.constants";
+import {
+  PRIMARY_NAVIGATION,
+  SECONDARY_NAVIGATION,
+} from "./sidebar/sidebar.constants";
 
 /**
  * Every shortcut the app actually handles, with the page each one is scoped to.
@@ -155,7 +158,7 @@ export function CommandPalette() {
         )}
 
         <CommandGroup heading="Navigation">
-          {PRIMARY_NAVIGATION.map((item) => {
+          {[...PRIMARY_NAVIGATION, ...SECONDARY_NAVIGATION].map((item) => {
             const Icon = item.icon;
             return (
               <CommandItem key={item.href} onSelect={() => navigate(item.href)}>
@@ -192,9 +195,9 @@ export function CommandPalette() {
         <CommandGroup heading="Keyboard Shortcuts">
           {SHORTCUTS.map((shortcut) => (
             <CommandItem key={shortcut.keys} disabled>
-              {shortcut.label}
-              <span className="text-muted-foreground text-xs">
-                {shortcut.scope}
+              <span className="min-w-0 truncate">{shortcut.label}</span>
+              <span className="text-muted-foreground shrink-0 text-xs">
+                ({shortcut.scope})
               </span>
               <CommandShortcut>{shortcut.keys}</CommandShortcut>
             </CommandItem>

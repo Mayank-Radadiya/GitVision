@@ -66,11 +66,11 @@ export function SidebarFooter({ user, isCollapsed }: SidebarFooterProps) {
         )}
       >
         {!isCollapsed && (
-          <span className="text-muted-foreground/55 font-mono text-xs select-none">
+          <span className="text-muted-foreground font-mono text-xs select-none">
             {APP_VERSION}
           </span>
         )}
-        <ModeToggle className="border-border/70 hover:bg-sidebar-accent size-8 rounded-lg border bg-transparent ring-0 backdrop-blur-none dark:border-white/[0.08]" />
+        <ModeToggle className="border-sidebar-border hover:bg-sidebar-accent size-8 rounded-lg border bg-transparent ring-0 backdrop-blur-none" />
       </div>
     </div>
   );

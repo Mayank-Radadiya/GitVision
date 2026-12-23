@@ -151,10 +151,12 @@ test.describe("accessibility (signed out)", () => {
 test.describe("accessibility (authenticated)", () => {
   // Inherits storageState: "e2e/.auth/user.json" from playwright.config.ts.
   for (const route of AUTHENTICATED_ROUTES) {
-    test.fixme(
-      true,
-      `blocked on pre-existing app-code violation: ${route.rule} — see the FINDINGS block above`,
-    );
+    if (route.path !== "/dashboard") {
+      test.fixme(
+        true,
+        `blocked on pre-existing app-code violation: ${route.rule} — see the FINDINGS block above`,
+      );
+    }
     test(`${route.name} (${route.path}) has no critical or serious WCAG 2.1 A/AA violations`, async ({
       page,
     }) => {

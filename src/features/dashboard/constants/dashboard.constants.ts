@@ -1,108 +1,42 @@
 /**
- * Dashboard constants — colors, animations, and configuration.
+ * Dashboard constants — configuration, sort options, and thresholds.
  * Keep all magic values here to maintain a single source of truth.
  */
 
-import {
-  FolderGit2,
-  FileCode2,
-  GitCommitHorizontal,
-  Coins,
-} from "lucide-react";
 import type {
-  StatCardConfig,
+  ChartWindowDays,
   ProjectSortOption,
-  StatColor,
 } from "../types/dashboard.types";
-
-// ─── Stat Card Configuration ─────────────────────────────────────────────────
-
-/** Configuration for each stat card in the bento grid */
-export const STAT_CARDS: StatCardConfig[] = [
-  {
-    label: "Projects",
-    icon: FolderGit2,
-    color: "blue",
-    description: "Tracked repos",
-    getValue: (s) => s.totalProjects,
-  },
-  {
-    label: "Files",
-    icon: FileCode2,
-    color: "cyan",
-    description: "Indexed files",
-    getValue: (s) => s.totalFiles,
-  },
-  {
-    label: "Commits",
-    icon: GitCommitHorizontal,
-    color: "amber",
-    description: "Analyzed",
-    getValue: (s) => s.totalCommits,
-  },
-  {
-    label: "Credits",
-    icon: Coins,
-    color: "emerald",
-    description: "Available",
-    getValue: (s) => s.userCredits,
-  },
-];
 
 // ─── Sort Options ────────────────────────────────────────────────────────────
 
 export const SORT_OPTIONS: ProjectSortOption[] = [
   { value: "recent", label: "Most Recent" },
-  { value: "name", label: "Name (A-Z)" },
+  { value: "name", label: "Name (A–Z)" },
   { value: "commits", label: "Most Commits" },
-  { value: "stars", label: "Most Stars" },
+  { value: "synced", label: "Recently Synced" },
 ];
 
-// ─── Color Tokens ────────────────────────────────────────────────────────────
+// ─── Thresholds ──────────────────────────────────────────────────────────────
 
-/** Tailwind class mappings for each stat color theme */
-export const COLOR_TOKENS: Record<
-  StatColor,
-  {
-    bg: string;
-    text: string;
-    border: string;
-    gradient: string;
-    glow: string;
-  }
-> = {
-  blue: {
-    bg: "bg-blue-500/10",
-    text: "text-blue-400",
-    border: "border-border/50",
-    gradient: "from-blue-500 to-blue-600",
-    glow: "shadow-blue-500/20",
-  },
-  emerald: {
-    bg: "bg-emerald-500/10",
-    text: "text-emerald-400",
-    border: "border-border/50",
-    gradient: "from-emerald-500 to-emerald-600",
-    glow: "shadow-emerald-500/20",
-  },
-  amber: {
-    bg: "bg-amber-500/10",
-    text: "text-amber-400",
-    border: "border-border/50",
-    gradient: "from-amber-500 to-amber-600",
-    glow: "shadow-amber-500/20",
-  },
-  cyan: {
-    bg: "bg-cyan-500/10",
-    text: "text-cyan-400",
-    border: "border-border/50",
-    gradient: "from-cyan-500 to-cyan-600",
-    glow: "shadow-cyan-500/20",
-  },
-};
+/** Matches `STALE_RESYNC_AFTER_DAYS` in `src/lib/inngest/functions.ts`. */
+export const STALE_RESYNC_AFTER_DAYS = 30;
+export const STALE_RESYNC_AFTER_MS = STALE_RESYNC_AFTER_DAYS * 24 * 60 * 60 * 1000;
+
+/** A never-synced repo is only flagged after its initial 24h window. */
+export const NEVER_SYNCED_GRACE_MS = 24 * 60 * 60 * 1000;
+
+/** Credits threshold for warning/attention state (matches sidebar). */
+export const LOW_CREDITS_THRESHOLD = 20;
+
+/** Fallback claim top-up amount shown before claim status loads (matches `CLAIM_AMOUNT`). */
+export const DEFAULT_CLAIM_AMOUNT = 50;
 
 /** Skeleton count for loading states */
 export const SKELETON_COUNT = 4;
 
-/** Days to show in commit chart */
-export const CHART_DAYS = 7;
+/** Default days to show in commit chart */
+export const CHART_DAYS: ChartWindowDays = 7;
+
+/** Available filter windows for the commit activity chart */
+export const CHART_WINDOWS: ChartWindowDays[] = [7, 30, 90];

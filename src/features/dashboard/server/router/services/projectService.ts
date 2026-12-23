@@ -950,8 +950,12 @@ export function createProjectService() {
      * commit_message column, which is still in there.
      */
     async getDashboardData(userId: string) {
-      const since = new Date();
-      since.setDate(since.getDate() - 7);
+      const now = new Date();
+      const chartUntil = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+      );
+      const chartSince = new Date(chartUntil);
+      chartSince.setUTCDate(chartSince.getUTCDate() - 6);
 
       const [
         projectRows,
@@ -959,7 +963,7 @@ export function createProjectService() {
         commitRows,
         chartRows,
         chatRows,
-        issueRows,
+        lastCommitRows,
       ] = await db.batch([
         db
           .select({
@@ -974,6 +978,12 @@ export function createProjectService() {
             totalFiles: projectTables.totalFiles,
             languages: projectTables.languages,
             embeddingStatus: projectTables.embeddingStatus,
+            embeddingProgress: projectTables.embeddingProgress,
+            indexedFileCount: projectTables.indexedFileCount,
+            totalFileCount: projectTables.totalFileCount,
+            embeddingError: projectTables.embeddingError,
+            lastEmbeddingAttempt: projectTables.lastEmbeddingAttempt,
+            lastSyncedAt: projectTables.lastSyncedAt,
             createdAt: projectTables.createdAt,
             updatedAt: projectTables.updatedAt,
           })
@@ -990,20 +1000,20 @@ export function createProjectService() {
         db
           .select({
             id: commitsTable.id,
+            commitHash: commitsTable.commitHash,
             commitMessage: commitsTable.commitMessage,
+            aiSummary: commitsTable.aiSummary,
             authorName: commitsTable.authorName,
             authorAvatar: commitsTable.authorAvatar,
             authorDate: commitsTable.authorDate,
             projectId: commitsTable.projectId,
             projectName: projectTables.projectName,
-            // For the pick-up card, not the activity list — stripped below.
-            hasSummary: sql<boolean>`${commitsTable.aiSummary} IS NOT NULL`,
           })
           .from(commitsTable)
           .innerJoin(projectTables, eq(commitsTable.projectId, projectTables.id))
           .where(eq(projectTables.ownerId, userId))
           .orderBy(desc(commitsTable.authorDate))
-          .limit(8),
+          .limit(6),
 
         db
           .select({
@@ -1015,7 +1025,7 @@ export function createProjectService() {
           .where(
             and(
               eq(projectTables.ownerId, userId),
-              sql`${commitsTable.authorDate} >= ${since}`,
+              gte(commitsTable.authorDate, chartSince),
             ),
           )
           .groupBy(sql`date_trunc('day', ${commitsTable.authorDate})`)
@@ -1028,70 +1038,99 @@ export function createProjectService() {
             projectId: projectChats.projectId,
             projectName: projectTables.projectName,
             updatedAt: projectChats.updatedAt,
+            firstUserMessage: sql<string | null>`(
+              SELECT m.content
+                FROM chat_messages m
+               WHERE m.chat_id = ${projectChats.id}
+                 AND m.role = 'user'
+               ORDER BY m.created_at ASC
+               LIMIT 1
+            )`,
           })
           .from(projectChats)
           .leftJoin(projectTables, eq(projectChats.projectId, projectTables.id))
           .where(eq(projectChats.userId, userId))
           .orderBy(desc(projectChats.updatedAt))
-          .limit(1),
+          .limit(5),
 
         db
           .select({
-            id: issuesTable.id,
-            title: issuesTable.title,
-            issueNumber: issuesTable.issueNumber,
-            isPullRequest: issuesTable.isPullRequest,
-            authorLogin: issuesTable.authorLogin,
-            authorAvatar: issuesTable.authorAvatar,
-            projectId: issuesTable.projectId,
-            projectName: projectTables.projectName,
-            githubUpdatedAt: issuesTable.githubUpdatedAt,
-            aiComplexity: issuesTable.aiComplexity,
-            aiTags: issuesTable.aiTags,
-            // Window counts over the whole open-issue set, stripped below.
-            openIssues: sql<number>`count(*) FILTER (WHERE ${issuesTable.isPullRequest} = false) OVER ()`,
-            openPRs: sql<number>`count(*) FILTER (WHERE ${issuesTable.isPullRequest} = true) OVER ()`,
+            projectId: commitsTable.projectId,
+            lastCommitDate: sql<Date | string | null>`max(${commitsTable.authorDate})`,
           })
-          .from(issuesTable)
-          .innerJoin(projectTables, eq(issuesTable.projectId, projectTables.id))
-          .where(
-            and(
-              eq(projectTables.ownerId, userId),
-              eq(issuesTable.state, "open"),
-            ),
-          )
-          .orderBy(desc(issuesTable.githubUpdatedAt))
-          .limit(8),
+          .from(commitsTable)
+          .innerJoin(projectTables, eq(commitsTable.projectId, projectTables.id))
+          .where(eq(projectTables.ownerId, userId))
+          .groupBy(commitsTable.projectId),
       ]);
 
-      const firstIssue = issueRows[0];
+      const lastCommitByProject = new Map<string, Date>();
+      let globalLastCommitDate: Date | null = null;
+      for (const row of lastCommitRows) {
+        if (!row.projectId || !row.lastCommitDate) continue;
+        let parsed: Date;
+        if (row.lastCommitDate instanceof Date) {
+          parsed = row.lastCommitDate;
+        } else {
+          const trimmed = row.lastCommitDate.trim();
+          const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+          parsed = new Date(
+            hasZone ? trimmed : `${trimmed.replace(" ", "T")}Z`,
+          );
+        }
+        if (Number.isNaN(parsed.getTime())) continue;
+        lastCommitByProject.set(row.projectId, parsed);
+        if (
+          !globalLastCommitDate ||
+          parsed.getTime() > globalLastCommitDate.getTime()
+        ) {
+          globalLastCommitDate = parsed;
+        }
+      }
+
+      const enrichedProjects = projectRows.map((p) => ({
+        ...p,
+        lastCommitDate: lastCommitByProject.get(p.id) ?? null,
+      }));
 
       return {
         stats: {
-          totalProjects: projectRows.length,
-          totalCommits: projectRows.reduce(
+          totalProjects: enrichedProjects.length,
+          totalCommits: enrichedProjects.reduce(
             (sum, p) => sum + (p.totalCommits ?? 0),
             0,
           ),
-          totalFiles: projectRows.reduce(
+          totalFiles: enrichedProjects.reduce(
             (sum, p) => sum + (p.totalFiles ?? 0),
             0,
           ),
           userCredits: creditRows[0]?.credits ?? 0,
         },
-        projects: projectRows,
-        commitChart: chartRows.map((r) => ({
-          date: r.date,
-          commits: Number(r.commits),
+        projects: enrichedProjects,
+        commitChart: densifyDailySeries(chartRows, chartSince, chartUntil),
+        lastCommitDate: globalLastCommitDate,
+        languages: aggregateLanguages(enrichedProjects),
+        recentChats: chatRows.map((row) => ({
+          id: row.id,
+          title: row.title,
+          projectId: row.projectId ?? null,
+          projectName: row.projectName ?? null,
+          updatedAt: row.updatedAt,
+          preview: row.firstUserMessage
+            ? truncateSubject(row.firstUserMessage)
+            : null,
         })),
-        languages: aggregateLanguages(projectRows),
-        attention: {
-          openIssuesCount: Number(firstIssue?.openIssues ?? 0),
-          openPRsCount: Number(firstIssue?.openPRs ?? 0),
-          items: issueRows.map(
-            ({ openIssues: _issues, openPRs: _prs, ...item }) => item,
-          ),
-        },
+        recentCommits: commitRows.map((row) => ({
+          id: row.id,
+          commitHash: row.commitHash,
+          message: truncateSubject(row.commitMessage),
+          aiSummary: row.aiSummary?.trim() || null,
+          authorName: row.authorName,
+          authorAvatar: row.authorAvatar,
+          authorDate: row.authorDate,
+          projectId: row.projectId,
+          projectName: row.projectName,
+        })),
       };
     },
 
@@ -1139,9 +1178,13 @@ export function createProjectService() {
      * to prefer it. See db/migrations/0003_commits_project_id_author_date_idx.notes.md.
      */
     async getCommitChart(userId: string, days = 7) {
-      const safeDays = Math.min(days, 365);
-      const since = new Date();
-      since.setDate(since.getDate() - safeDays);
+      const safeDays = Math.min(Math.max(Math.floor(days), 1), 365);
+      const now = new Date();
+      const until = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+      );
+      const since = new Date(until);
+      since.setUTCDate(since.getUTCDate() - (safeDays - 1));
 
       const result = await db
         .select({
@@ -1153,13 +1196,13 @@ export function createProjectService() {
         .where(
           and(
             eq(projectTables.ownerId, userId),
-            sql`${commitsTable.authorDate} >= ${since}`,
+            gte(commitsTable.authorDate, since),
           ),
         )
         .groupBy(sql`date_trunc('day', ${commitsTable.authorDate})`)
         .orderBy(sql`date_trunc('day', ${commitsTable.authorDate})`);
 
-      return result.map((r) => ({ date: r.date, commits: Number(r.commits) }));
+      return densifyDailySeries(result, since, until);
     },
 
     /**

@@ -57,7 +57,7 @@ export function SidebarNavSection({
       {!isCollapsed && (
         <h2
           id={headingId}
-          className="text-muted-foreground/65 mb-2 px-3 text-xs font-semibold tracking-wide select-none"
+          className="text-muted-foreground mb-2 px-3 text-xs font-semibold tracking-wide select-none"
         >
           {label}
         </h2>

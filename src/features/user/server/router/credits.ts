@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { claimCredits } from "@/src/lib/credits";
+import { claimCredits, getCreditClaimStatus } from "@/src/lib/credits";
 import { createTRPCRouter, protectedProcedure } from "../../../../lib/trpc/init";
 
 /**
@@ -10,6 +10,14 @@ import { createTRPCRouter, protectedProcedure } from "../../../../lib/trpc/init"
  * router key — a procedure on `userRouter` would surface as `user.claim`.
  */
 export const creditsRouter = createTRPCRouter({
+  /**
+   * Current credit balance plus rolling 24-hour claim eligibility and next
+   * claim timestamp. Used by the sidebar credit readout.
+   */
+  getClaimStatus: protectedProcedure.query(async ({ ctx }) => {
+    return getCreditClaimStatus(ctx.userId);
+  }),
+
   /**
    * Claim the 24-hour credit top-up.
    *

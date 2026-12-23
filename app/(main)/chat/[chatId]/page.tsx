@@ -6,7 +6,7 @@ import { ChatRoom } from "@/src/features/chat/components/chat-room";
 
 interface ChatPageProps {
   params: Promise<{ chatId: string }>;
-  searchParams: Promise<{ file?: string }>;
+  searchParams: Promise<{ file?: string | string[]; q?: string | string[] }>;
 }
 
 export default async function ChatDetailPage({
@@ -17,9 +17,12 @@ export default async function ChatDetailPage({
   if (!userId) redirect("/sign-in");
 
   const { chatId } = await params;
-  // F-09: the code viewer's "Ask About This File" lands here. Read on the
+  // F-09: the code viewer's "Ask About This File" lands here (?file=), and
+  // the dashboard "Ask your codebase" box lands here (?q=). Read on the
   // server so no client component consumes search params (no Suspense needed).
-  const { file } = await searchParams;
+  const { file, q } = await searchParams;
+  const initialFilePath = Array.isArray(file) ? file[0] : file;
+  const initialQuestion = Array.isArray(q) ? q[0] : q;
 
   let chatData;
   try {
@@ -44,7 +47,8 @@ export default async function ChatDetailPage({
       projectEmbeddingError={chatData.embeddingError ?? null}
       projectLanguages={chatData.languages}
       projectDependencies={chatData.dependencies}
-      initialFilePath={file}
+      initialFilePath={initialFilePath}
+      initialQuestion={initialQuestion}
       type={chatData.type as "project" | "general"}
       title={chatData.title}
       hasMoreMessages={chatData.hasMoreMessages}

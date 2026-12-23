@@ -35,7 +35,11 @@ vi.mock("next-themes", () => ({
 vi.mock("@/src/lib/trpc/client", () => ({
   trpc: {
     useUtils: () => ({
-      project: { getCredits: { invalidate: vi.fn() } },
+      project: {
+        getCredits: { invalidate: vi.fn() },
+        getDashboardData: { invalidate: vi.fn() },
+      },
+      credits: { getClaimStatus: { invalidate: vi.fn() } },
       user: { getCreditHistory: { invalidate: vi.fn() } },
     }),
     project: {
@@ -44,6 +48,19 @@ vi.mock("@/src/lib/trpc/client", () => ({
       },
     },
     credits: {
+      getClaimStatus: {
+        useQuery: () => ({
+          data: {
+            balance: 64,
+            maxCredits: 100,
+            claimAmount: 50,
+            dailyGrant: 5,
+            lastClaimedAt: null,
+            nextClaimAt: null,
+            canClaim: true,
+          },
+        }),
+      },
       claim: {
         useMutation: () => ({
           mutate: claimMutate,

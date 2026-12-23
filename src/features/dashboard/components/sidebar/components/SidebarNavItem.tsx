@@ -64,13 +64,13 @@ export function SidebarNavItem({
           : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
       )}
     >
-      {/* Animated Active Surface */}
+      {/* Animated Active Surface — subtle blue outline + soft translucent blue tint */}
       {isActive && (
         <motion.span
           layoutId={`sidebar-active-surface-${instanceId}`}
           transition={ACTIVE_INDICATOR_SPRING}
           aria-hidden="true"
-          className="bg-primary/[0.11] absolute inset-0 rounded-xl dark:bg-white/[0.07]"
+          className="absolute inset-0 rounded-xl border border-blue-500/40 bg-blue-500/10 dark:border-blue-500/45 dark:bg-blue-500/12"
         />
       )}
 
@@ -80,7 +80,7 @@ export function SidebarNavItem({
           layoutId={`sidebar-active-indicator-${instanceId}`}
           transition={ACTIVE_INDICATOR_SPRING}
           aria-hidden="true"
-          className="bg-primary absolute top-1/2 left-0 h-5 w-[3px] -translate-y-1/2 rounded-full"
+          className="absolute top-1/2 left-0 h-5 w-[3px] -translate-y-1/2 rounded-full bg-blue-600 dark:bg-blue-500"
         />
       )}
 
@@ -98,10 +98,10 @@ export function SidebarNavItem({
           aria-hidden="true"
           strokeWidth={isActive ? 2.1 : 1.85}
           className={cn(
-            "h-5 w-5 shrink-0 transition-all duration-200 group-hover:scale-110 motion-reduce:transform-none",
+            "h-5 w-5 shrink-0 transition-all duration-200 group-hover:scale-105 motion-reduce:transform-none",
             isActive
-              ? "text-primary"
-              : "text-muted-foreground group-hover:text-primary/90",
+              ? "text-blue-600 dark:text-blue-400"
+              : "text-muted-foreground group-hover:text-foreground",
           )}
         />
 
@@ -110,7 +110,7 @@ export function SidebarNavItem({
             initial={false}
             animate={{ opacity: 1 }}
             transition={FADE_TRANSITION}
-            className="truncate tracking-[-0.01em] whitespace-nowrap"
+            className="truncate leading-snug tracking-[-0.01em] whitespace-nowrap"
           >
             {item.name}
           </motion.span>

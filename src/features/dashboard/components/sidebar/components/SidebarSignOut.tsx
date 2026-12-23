@@ -42,7 +42,7 @@ export function SidebarSignOut({ isCollapsed }: SidebarSignOutProps) {
           size="icon"
           aria-label="Sign out"
           className={cn(
-            "group/signout text-muted-foreground/80 group-hover/profile:text-muted-foreground hover:bg-destructive/10 hover:text-destructive shrink-0 cursor-pointer rounded-lg transition-all duration-150 active:scale-[0.94] motion-reduce:transform-none",
+            "group/signout text-muted-foreground hover:bg-status-bad-bg hover:text-status-bad shrink-0 cursor-pointer rounded-lg transition-all duration-150 active:scale-[0.94] motion-reduce:transform-none",
             isCollapsed ? "h-8.5 w-8.5" : "h-8 w-8",
           )}
         >

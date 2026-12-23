@@ -22,8 +22,18 @@ export default function CustomToggleButton({ className }: ModeToggleProps = {}) 
     setMounted(true);
   }, []);
 
-  // If mounted is false, it means the component is not yet mounted
-  if (!mounted) return null; // or return fallback JSX
+  // Reserve button space before mount to prevent footer layout shift on hydration.
+  if (!mounted) {
+    return (
+      <div
+        aria-hidden="true"
+        className={cn(
+          "bg-muted/30 ring-border/50 size-9 shrink-0 rounded-full ring-1",
+          className,
+        )}
+      />
+    );
+  }
 
   return (
     <div>

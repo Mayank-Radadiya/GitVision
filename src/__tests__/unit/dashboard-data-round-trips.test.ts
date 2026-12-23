@@ -1,38 +1,23 @@
 /**
  * T-030 — the consolidated dashboard read must cost one Neon round-trip, and
- * the payload it returns must not change while it gets there.
- *
- * Before this, `getDashboardData` fanned out through `Promise.all` to seven
- * service calls that issued ten queries between them. They overlapped, so
- * wall-clock cost was the slowest one, not the sum — but each query was still
- * its own stateless HTTP request to the `neon-http` driver (D-11 option (a)),
- * and the T-029 inventory showed `projects` and `commits ⋈ projects` being
- * read three times each for data the first read already contained.
- *
- * The payload is the contract: seven keys, each shaped for a specific widget.
- * These tests pin both the round-trip count and that shape, so the
- * consolidation cannot quietly drop a field.
+ * expose the redesigned dashboard payload in a single `db.batch()`.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-/** Rows each mocked query resolves to, keyed by the table it selects from. */
+/** Rows each mocked query resolves to, keyed by call sequence inside `db.batch`. */
 const ROWS: Record<string, unknown[]> = {
   projects: [],
   users: [],
   commits: [],
+  chart: [],
   chats: [],
-  issues: [],
+  lastCommits: [],
 };
 
-/** How many times `db.batch` was called, and with how many queries. */
 let batchCalls = 0;
 let batchSize = 0;
 
-/**
- * A query builder that no-ops the drizzle chain methods and resolves to
- * `rows`. `db.batch` awaits each one, so the batch resolves in order.
- */
 function chain(rows: unknown[]) {
   const builder: Record<string, unknown> = {
     then: (resolve: (v: unknown) => unknown) =>
@@ -54,15 +39,21 @@ function chain(rows: unknown[]) {
 
 vi.mock("@/db", async () => {
   const schema = await import("@/db/schema");
+  let commitsCallIndex = 0;
   return {
     db: {
       select: () => ({
         from: (table: unknown) => {
           if (table === schema.projectTables) return chain(ROWS.projects);
           if (table === schema.usersTable) return chain(ROWS.users);
-          if (table === schema.commitsTable) return chain(ROWS.commits);
+          if (table === schema.commitsTable) {
+            commitsCallIndex += 1;
+            const mod = (commitsCallIndex - 1) % 3;
+            if (mod === 0) return chain(ROWS.commits);
+            if (mod === 1) return chain(ROWS.chart);
+            return chain(ROWS.lastCommits);
+          }
           if (table === schema.projectChats) return chain(ROWS.chats);
-          if (table === schema.issuesTable) return chain(ROWS.issues);
           return chain([]);
         },
       }),
@@ -92,55 +83,60 @@ import { createProjectService } from "@/features/dashboard/server/router/service
 const PROJECT = {
   id: "proj_1",
   projectName: "gitvision",
+  githubUrl: "https://github.com/acme/gitvision",
+  star: 1,
+  forks: 2,
   totalCommits: 10,
+  totalBranches: 2,
+  totalContributors: 3,
   totalFiles: 100,
   languages: [
-    { name: "TypeScript", color: "#3178c6", size: 800 },
-    { name: "Rust", color: "#dea584", size: 200 },
+    { name: "TypeScript", color: "#3178c6", size: 800, percentage: 80 },
+    { name: "Rust", color: "#dea584", size: 200, percentage: 20 },
   ],
+  embeddingStatus: "completed",
+  embeddingProgress: 100,
+  indexedFileCount: 100,
+  totalFileCount: 100,
+  embeddingError: null,
+  lastEmbeddingAttempt: null,
+  lastSyncedAt: new Date("2026-01-03T00:00:00.000Z"),
+  createdAt: new Date("2026-01-01T00:00:00.000Z"),
+  updatedAt: new Date("2026-01-03T00:00:00.000Z"),
 };
 
 const COMMIT = {
   id: "commit_1",
-  commitMessage: "fix: proxy allowlist",
+  commitHash: "abc1234567890",
+  commitMessage: "fix: proxy allowlist\n\nLong body omitted from dashboard feed.",
+  aiSummary: null,
   authorName: "dev",
   authorAvatar: "https://example.test/a.png",
   authorDate: new Date("2026-01-02T00:00:00.000Z"),
   projectId: "proj_1",
   projectName: "gitvision",
-  hasSummary: false,
 };
 
 const CHAT = {
   id: "chat_1",
-  title: "Where is the auth middleware",
+  title: "Auth middleware",
   projectId: "proj_1",
   projectName: "gitvision",
   updatedAt: new Date("2026-01-03T00:00:00.000Z"),
+  firstUserMessage: "Where is the auth middleware defined?",
 };
 
-const ISSUE = {
-  id: "issue_1",
-  title: "Flaky webhook test",
-  issueNumber: 42,
-  isPullRequest: false,
-  authorLogin: "dev",
-  authorAvatar: "https://example.test/d.png",
-  projectId: "proj_1",
-  projectName: "gitvision",
-  githubUpdatedAt: new Date("2026-01-04T00:00:00.000Z"),
-  aiComplexity: "medium",
-  aiTags: ["testing"],
-  openIssues: 4,
-  openPRs: 2,
-};
+const LAST_COMMIT_DATE = new Date("2026-01-02T12:00:00.000Z");
 
 function seed() {
   ROWS.projects = [{ ...PROJECT }];
   ROWS.users = [{ credits: 77 }];
   ROWS.commits = [{ ...COMMIT }];
+  ROWS.chart = [{ date: new Date().toISOString().slice(0, 10), commits: 3 }];
   ROWS.chats = [{ ...CHAT }];
-  ROWS.issues = [{ ...ISSUE }];
+  ROWS.lastCommits = [
+    { projectId: "proj_1", lastCommitDate: LAST_COMMIT_DATE },
+  ];
 }
 
 function dashboard() {
@@ -154,25 +150,27 @@ describe("getDashboardData round-trips", () => {
     seed();
   });
 
-  it("is one batched request, not seven parallel service calls", async () => {
+  it("is one batched request with 6 statements", async () => {
     await dashboard();
 
-    // One `db.batch` is one HTTP request to the neon-http driver. The ten
-    // queries that used to be ten requests are now statements inside it.
     expect(batchCalls).toBe(1);
     expect(batchSize).toBe(6);
   });
 
-  it("keeps the five-key payload", async () => {
+  it("returns the redesigned payload without pickUp or recentActivity", async () => {
     const data = await dashboard();
 
     expect(Object.keys(data).sort()).toEqual([
-      "attention",
       "commitChart",
       "languages",
+      "lastCommitDate",
       "projects",
+      "recentChats",
+      "recentCommits",
       "stats",
     ]);
+    expect((data as Record<string, unknown>).pickUp).toBeUndefined();
+    expect((data as Record<string, unknown>).recentActivity).toBeUndefined();
   });
 });
 
@@ -192,13 +190,23 @@ describe("getDashboardData derives instead of re-querying", () => {
 
     const { stats } = await dashboard();
 
-    // The old SQL did SUM(total_commits) / SUM(total_files) / COUNT(id) over
-    // the same `WHERE owner_id = ?` rows, so JS over those rows is the same
-    // number without a second read of the table.
     expect(stats.totalProjects).toBe(2);
     expect(stats.totalCommits).toBe(15);
     expect(stats.totalFiles).toBe(150);
     expect(stats.userCredits).toBe(0);
+  });
+
+  it("attaches per-project and global lastCommitDate", async () => {
+    const data = await dashboard();
+
+    expect(data.projects[0]?.lastCommitDate).toEqual(LAST_COMMIT_DATE);
+    expect(data.lastCommitDate).toEqual(LAST_COMMIT_DATE);
+  });
+
+  it("densifies the 7-day UTC commit chart", async () => {
+    const data = await dashboard();
+    expect(data.commitChart).toHaveLength(7);
+    expect(data.commitChart[6]?.commits).toBe(3);
   });
 
   it("builds the language breakdown from the same project rows", async () => {
@@ -210,27 +218,36 @@ describe("getDashboardData derives instead of re-querying", () => {
     ]);
   });
 
-  it("does not leak the window-count columns into the attention items", async () => {
-    const { attention } = await dashboard();
+  it("truncates recent commit messages and preserves nullable aiSummary", async () => {
+    const { recentCommits } = await dashboard();
 
-    expect(attention).toEqual({
-      openIssuesCount: 4,
-      openPRsCount: 2,
-      items: [
-        {
-          id: "issue_1",
-          title: "Flaky webhook test",
-          issueNumber: 42,
-          isPullRequest: false,
-          authorLogin: "dev",
-          authorAvatar: "https://example.test/d.png",
-          projectId: "proj_1",
-          projectName: "gitvision",
-          githubUpdatedAt: new Date("2026-01-04T00:00:00.000Z"),
-          aiComplexity: "medium",
-          aiTags: ["testing"],
-        },
-      ],
-    });
+    expect(recentCommits).toEqual([
+      {
+        id: "commit_1",
+        commitHash: "abc1234567890",
+        message: "fix: proxy allowlist",
+        aiSummary: null,
+        authorName: "dev",
+        authorAvatar: "https://example.test/a.png",
+        authorDate: new Date("2026-01-02T00:00:00.000Z"),
+        projectId: "proj_1",
+        projectName: "gitvision",
+      },
+    ]);
+  });
+
+  it("returns recentChats with truncated user prompt preview", async () => {
+    const { recentChats } = await dashboard();
+
+    expect(recentChats).toEqual([
+      {
+        id: "chat_1",
+        title: "Auth middleware",
+        projectId: "proj_1",
+        projectName: "gitvision",
+        updatedAt: new Date("2026-01-03T00:00:00.000Z"),
+        preview: "Where is the auth middleware defined?",
+      },
+    ]);
   });
 });

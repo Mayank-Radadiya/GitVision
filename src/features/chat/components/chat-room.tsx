@@ -95,6 +95,8 @@ interface ChatRoomProps {
   oldestCursor?: { createdAt: string; id: string } | null;
   /** File path from `?file=` — code viewer's "Ask About This File" (F-09). */
   initialFilePath?: string;
+  /** Pre-filled question from `?q=` — dashboard "Ask your codebase" box. */
+  initialQuestion?: string;
   initialMessages?: Array<{
     id: string;
     role: "user" | "assistant" | "system";
@@ -188,6 +190,7 @@ export function ChatRoom({
   type,
   title,
   initialFilePath,
+  initialQuestion,
   hasMoreMessages = false,
   messageLimit = 100,
   oldestCursor: initialOldestCursor = null,
@@ -244,12 +247,17 @@ export function ChatRoom({
     "rewriting" | "searching" | "ranking"
   >("searching");
 
-  // F-09: pre-fill input from ?file= on a fresh conversation only
-  const [input, setInput] = useState(() =>
-    initialFilePath && initialMessages.length === 0
-      ? `Explain the role and key functions in "${initialFilePath}".`
-      : "",
-  );
+  // Pre-fill input from ?q= (dashboard ask box) or ?file= (F-09) on a fresh
+  // conversation only. Never auto-submits, so navigating/refreshing cannot
+  // double-charge credits.
+  const [input, setInput] = useState(() => {
+    if (initialMessages.length > 0) return "";
+    if (initialQuestion?.trim()) return initialQuestion.trim().slice(0, MAX_CHAT_INPUT_CHARS);
+    if (initialFilePath) {
+      return `Explain the role and key functions in "${initialFilePath}".`;
+    }
+    return "";
+  });
 
   const [chatError, setChatError] = useState<ChatErrorInfo | null>(null);
 

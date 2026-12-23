@@ -7,6 +7,17 @@ vi.mock("@/src/features/dashboard/hooks/use-dashboard", () => ({
   useUserProjects,
 }));
 
+vi.mock("@/src/lib/trpc/client", () => ({
+  trpc: {
+    useUtils: () => ({
+      project: { getDashboardData: { invalidate: vi.fn() } },
+    }),
+    project: {
+      resync: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
+    },
+  },
+}));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));

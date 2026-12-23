@@ -68,10 +68,10 @@ describe("project card", () => {
         id="p1"
         projectName="demo"
         githubUrl="https://github.com/acme/demo"
-        star={1}
-        forks={2}
         totalCommits={3}
         totalContributors={4}
+        totalFiles={12}
+        embeddingStatus="completed"
         createdAt={new Date()}
         index={0}
       />,

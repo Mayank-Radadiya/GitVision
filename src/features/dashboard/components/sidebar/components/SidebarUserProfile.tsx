@@ -96,12 +96,12 @@ export function SidebarUserProfile({
       {avatar}
 
       <div className="min-w-0 flex-1">
-        <p className="text-foreground truncate text-sm leading-tight font-medium">
+        <p className="text-foreground truncate text-sm leading-snug font-medium">
           {displayName}
         </p>
         {email && (
           <p
-            className="text-muted-foreground/80 truncate text-xs leading-tight"
+            className="text-muted-foreground truncate text-xs leading-snug"
             title={email}
           >
             {email}

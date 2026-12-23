@@ -88,6 +88,82 @@ export const CLAIM_AMOUNT = 50;
 /** Credits the daily cron grants to any account below the ceiling. */
 export const DAILY_CREDIT_GRANT = 5;
 
+/** Cooldown between claims in milliseconds (rolling 24 hours). */
+export const CLAIM_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+export interface CreditClaimStatus {
+  balance: number;
+  maxCredits: number;
+  claimAmount: number;
+  dailyGrant: number;
+  lastClaimedAt: Date | null;
+  nextClaimAt: Date | null;
+  canClaim: boolean;
+}
+
+type ClaimStatusRow = {
+  balance: number;
+  last_claimed_at: Date | string | null;
+};
+
+function parseUtcTimestamp(raw: Date | string | null | undefined): Date | null {
+  if (!raw) return null;
+  if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  // Postgres `timestamp without time zone` over neon-http omits the TZ suffix.
+  // JS parses that in local time unless normalized to UTC.
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  const normalized = hasZone ? trimmed : `${trimmed.replace(" ", "T")}Z`;
+  const parsed = new Date(normalized);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/**
+ * Reads the user's current credit balance and rolling 24-hour claim eligibility
+ * in a single round-trip.
+ */
+export async function getCreditClaimStatus(
+  userId: string,
+): Promise<CreditClaimStatus> {
+  const result = await db.execute<ClaimStatusRow>(sql`
+    SELECT
+      u.credits AS balance,
+      (
+        SELECT t.created_at
+          FROM credit_transactions t
+         WHERE t.user_id = u.id
+           AND t.reason = 'claim'
+         ORDER BY t.created_at DESC
+         LIMIT 1
+      ) AS last_claimed_at
+    FROM users u
+    WHERE u.id = ${userId}
+    LIMIT 1
+  `);
+
+  const row = result.rows[0];
+  const balance = Number(row?.balance ?? 0);
+  const lastClaimedAt = parseUtcTimestamp(row?.last_claimed_at);
+
+  const nextClaimAt = lastClaimedAt
+    ? new Date(lastClaimedAt.getTime() + CLAIM_COOLDOWN_MS)
+    : null;
+  const now = Date.now();
+  const isCoolingDown = nextClaimAt !== null && nextClaimAt.getTime() > now;
+  const canClaim = balance < MAX_FREE_CREDITS && !isCoolingDown;
+
+  return {
+    balance,
+    maxCredits: MAX_FREE_CREDITS,
+    claimAmount: CLAIM_AMOUNT,
+    dailyGrant: DAILY_CREDIT_GRANT,
+    lastClaimedAt,
+    nextClaimAt: isCoolingDown ? nextClaimAt : null,
+    canClaim,
+  };
+}
+
 /**
  * The row shape the CTEs below return. Drizzle's `db.execute` hands back the
  * driver result un-mapped, so the generic is what gives `rows[0]` a type.

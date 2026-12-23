@@ -1,10 +1,8 @@
 import { trpc } from "@/src/lib/trpc/client";
+import type { ChartWindowDays } from "../types/dashboard.types";
 
-// Dashboard aggregates do not change under the user while they are on the page,
-// so it opts for twice the hydration default rather than restating the reasoning
-// for that default.
 const DASHBOARD_STALE_TIME = 60_000;
-const DASHBOARD_GC_TIME = 5 * 60_000; // 5min — keep in cache for quick revisits
+const DASHBOARD_GC_TIME = 5 * 60_000;
 
 // ─── Core consolidated query ──────────────────────────────────────────────────
 
@@ -12,7 +10,7 @@ const DASHBOARD_GC_TIME = 5 * 60_000; // 5min — keep in cache for quick revisi
  * Single query that loads ALL dashboard data.
  * All derived hooks project from this one query — no extra HTTP calls.
  */
-const useDashboardData = () =>
+export const useDashboardData = () =>
   trpc.project.getDashboardData.useQuery(undefined, {
     staleTime: DASHBOARD_STALE_TIME,
     gcTime: DASHBOARD_GC_TIME,
@@ -35,17 +33,42 @@ export const useCommitChart = () => {
   return { data: data?.commitChart, ...rest };
 };
 
+export const useLastCommitDate = () => {
+  const { data, ...rest } = useDashboardData();
+  return { data: data?.lastCommitDate ?? null, ...rest };
+};
+
 export const useLanguageBreakdown = () => {
   const { data, ...rest } = useDashboardData();
   return { data: data?.languages, ...rest };
 };
 
-export const useNeedsAttention = () => {
+export const useRecentChats = () => {
   const { data, ...rest } = useDashboardData();
-  return { data: data?.attention, ...rest };
+  return { data: data?.recentChats, ...rest };
 };
 
-// ─── Standalone query ────────────────────────────────────────────────────────
+export const useRecentCommits = () => {
+  const { data, ...rest } = useDashboardData();
+  return { data: data?.recentCommits, ...rest };
+};
+
+/**
+ * Windowed commit activity query. For the default 7-day view, callers should
+ * read the pre-fetched slice from `useCommitChart()` so initial load issues
+ * zero extra requests.
+ */
+export const useCommitChartWindow = (days: ChartWindowDays) =>
+  trpc.project.getCommitChart.useQuery(
+    { days },
+    {
+      enabled: days !== 7,
+      staleTime: DASHBOARD_STALE_TIME,
+      gcTime: DASHBOARD_GC_TIME,
+    },
+  );
+
+// ─── Standalone queries ───────────────────────────────────────────────────────
 
 /**
  * The credit balance alone. Kept out of the consolidated query on purpose: the
@@ -54,6 +77,15 @@ export const useNeedsAttention = () => {
  */
 export const useCredits = () =>
   trpc.project.getCredits.useQuery(undefined, {
+    staleTime: DASHBOARD_STALE_TIME,
+    gcTime: DASHBOARD_GC_TIME,
+  });
+
+/**
+ * Full claim eligibility status for the sidebar credits card.
+ */
+export const useCreditClaimStatus = () =>
+  trpc.credits.getClaimStatus.useQuery(undefined, {
     staleTime: DASHBOARD_STALE_TIME,
     gcTime: DASHBOARD_GC_TIME,
   });

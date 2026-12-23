@@ -1,6 +1,5 @@
 /**
  * Skeleton loading state for the project list.
- * Pure presentational — memoized to prevent unnecessary rerenders.
  */
 
 import { memo } from "react";
@@ -9,18 +8,22 @@ import { SKELETON_COUNT } from "@/features/dashboard/constants/dashboard.constan
 
 function ProjectListSkeleton() {
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       {Array.from({ length: SKELETON_COUNT }, (_, i) => (
         <div
           key={i}
-          className="border-border/40 bg-card/50 flex items-center gap-4 rounded-2xl border p-5"
+          className="border-border bg-card flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 sm:px-5 sm:py-4"
         >
-          <Skeleton className="h-11 w-11 shrink-0 rounded-xl" />
-          <div className="flex-1 space-y-2">
-            <Skeleton className="h-5 w-48 rounded" />
-            <Skeleton className="h-3 w-32 rounded" />
+          <Skeleton className="h-10 w-10 shrink-0 rounded-xl" />
+          <div className="min-w-0 flex-1 space-y-2">
+            <Skeleton className="h-4 w-40 rounded" />
+            <Skeleton className="h-3 w-52 max-w-full rounded" />
           </div>
-          <Skeleton className="h-4 w-4 shrink-0 rounded" />
+          <div className="hidden items-center gap-3 sm:flex">
+            <Skeleton className="h-3.5 w-16 rounded" />
+            <Skeleton className="h-3.5 w-14 rounded" />
+            <Skeleton className="h-3.5 w-18 rounded" />
+          </div>
         </div>
       ))}
     </div>

@@ -58,19 +58,18 @@ export function SidebarLogo({ isCollapsed, onToggle }: SidebarLogoProps) {
             isCollapsed && "justify-center px-0.5",
           )}
         >
-          {/* Original Logo Icon Container */}
-          <div className="from-primary/20 via-primary/10 ring-primary/20 group-hover:ring-primary/40 group-hover:shadow-primary/10 relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-linear-to-br to-transparent ring-1 transition-all duration-300 group-hover:shadow-lg">
-            <div className="from-primary/5 absolute inset-0 rounded-xl bg-linear-to-br to-transparent" />
+          {/* Colored GitHub Logo Icon Container */}
+          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-105 motion-reduce:transform-none">
             <Image
               src="/Github.svg"
               alt="GitVision Logo"
-              width={24}
-              height={24}
-              className="relative z-10 transition-transform duration-300 group-hover:scale-110 motion-reduce:transform-none"
+              width={28}
+              height={28}
+              className="relative z-10 h-7 w-7"
             />
           </div>
 
-          {/* Original Brand Text */}
+          {/* Crisp Blue Brand Text */}
           <AnimatePresence mode="wait" initial={false}>
             {!isCollapsed && (
               <motion.span
@@ -78,9 +77,9 @@ export function SidebarLogo({ isCollapsed, onToggle }: SidebarLogoProps) {
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: -8 }}
                 transition={FADE_TRANSITION}
-                className="from-foreground to-foreground/70 bg-linear-to-r bg-clip-text text-lg font-bold tracking-tight whitespace-nowrap text-transparent select-none"
+                className="text-lg font-semibold tracking-tight whitespace-nowrap text-[#2563eb] select-none dark:text-[#3b82f6]"
               >
-                Git<span className="text-primary">Vision</span>
+                GitVision
               </motion.span>
             )}
           </AnimatePresence>
