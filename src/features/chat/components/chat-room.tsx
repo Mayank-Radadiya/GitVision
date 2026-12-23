@@ -3,6 +3,7 @@
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import {
+  memo,
   useEffect,
   useMemo,
   useRef,
@@ -26,7 +27,6 @@ import {
 } from "lucide-react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import toast from "react-hot-toast";
-import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/src/shared/components/ui/button";
 import { Badge } from "@/src/shared/components/ui/badge";
 import { ChatMessage } from "./chat-message";
@@ -49,12 +49,21 @@ import {
   type IndexingProgressEvent,
 } from "@/src/lib/embedding-progress";
 import { extractMessageText } from "@/src/shared/lib/message-extractor";
-import { MAX_CHAT_INPUT_CHARS } from "@/src/lib/validation/schemas";
+import {
+  MAX_CHAT_INPUT_CHARS,
+  MAX_CHAT_MESSAGE_CHARS,
+} from "@/src/lib/validation/schemas";
 import { trpc } from "@/src/lib/trpc/client";
 import { logger } from "@/src/lib/logger";
+import {
+  fetchEmbeddingStatus,
+  invalidateEmbeddingStatus,
+} from "../lib/embedding-cache";
+import { consumePendingChatPrompt } from "../lib/pending-prompt";
 
 const MAX_WIRE_MESSAGES = 40;
 const MAX_WIRE_CHARS = Math.floor(MAX_CHAT_INPUT_CHARS * 0.85);
+const EMPTY_FILES: string[] = [];
 
 /**
  * Keep the trailing window of messages sent to `/api/chat` inside the route's
@@ -179,6 +188,46 @@ function RetrievalSkeleton({
   );
 }
 
+interface ChatComposerProps {
+  initialValue: string;
+  isLoading: boolean;
+  placeholder: string;
+  onStop?: () => void;
+  onSubmit: (text: string) => void;
+}
+
+/**
+ * Isolated composer state so typing keystrokes never re-render the message
+ * transcript, history sidebar, or actions menu.
+ */
+const ChatComposer = memo(function ChatComposer({
+  initialValue,
+  isLoading,
+  placeholder,
+  onStop,
+  onSubmit,
+}: ChatComposerProps) {
+  const [value, setValue] = useState(initialValue);
+
+  const handleSubmit = useCallback(() => {
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    setValue("");
+    onSubmit(trimmed);
+  }, [value, onSubmit]);
+
+  return (
+    <ChatInput
+      value={value}
+      onChange={setValue}
+      onSubmit={handleSubmit}
+      onStop={onStop}
+      isLoading={isLoading}
+      placeholder={placeholder}
+    />
+  );
+});
+
 export function ChatRoom({
   chatId,
   projectId,
@@ -206,13 +255,33 @@ export function ChatRoom({
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
 
-  // Optimistic title updated on rename or auto-rename after first turn
+  // Optimistic title updated on rename or auto-rename after first turn.
+  // Ref prevents stale closures inside useChat's onFinish callback.
   const [displayTitle, setDisplayTitle] = useState(title);
+  const displayTitleRef = useRef(title);
+  useEffect(() => {
+    displayTitleRef.current = displayTitle;
+  }, [displayTitle]);
 
-  // Earlier message pagination state
+  // Earlier message pagination state (ref guard blocks synchronous double-clicks)
   const [hasMoreOlder, setHasMoreOlder] = useState(hasMoreMessages);
   const [oldestCursor, setOldestCursor] = useState(initialOldestCursor);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const loadingOlderRef = useRef(false);
+  const pendingPromptSentRef = useRef(false);
+
+  // Minimal project options for the History sidebar's project filter dropdown.
+  const chatOptionsQuery = trpc.project.getChatOptions.useQuery(undefined, {
+    staleTime: 60_000,
+  });
+  const historyProjects = useMemo(
+    () =>
+      (chatOptionsQuery.data ?? []).map((p) => ({
+        id: p.id,
+        name: p.name,
+      })),
+    [chatOptionsQuery.data],
+  );
 
   // Live project indexing state (verifies stale rows + supports retry/re-index)
   const [indexingState, setIndexingState] = useState<IndexingStateInfo | null>(
@@ -248,16 +317,28 @@ export function ChatRoom({
   >("searching");
 
   // Pre-fill input from ?q= (dashboard ask box) or ?file= (F-09) on a fresh
-  // conversation only. Never auto-submits, so navigating/refreshing cannot
-  // double-charge credits.
-  const [input, setInput] = useState(() => {
+  // conversation only. Clamped to MAX_CHAT_MESSAGE_CHARS (20,000). Never
+  // auto-submits from URL params so refreshing cannot double-charge credits.
+  const initialComposerValue = useMemo(() => {
     if (initialMessages.length > 0) return "";
-    if (initialQuestion?.trim()) return initialQuestion.trim().slice(0, MAX_CHAT_INPUT_CHARS);
+    if (initialQuestion?.trim()) {
+      return initialQuestion.trim().slice(0, MAX_CHAT_MESSAGE_CHARS);
+    }
     if (initialFilePath) {
       return `Explain the role and key functions in "${initialFilePath}".`;
     }
     return "";
-  });
+  }, [initialMessages.length, initialQuestion, initialFilePath]);
+
+  const initialChatMessages = useMemo(
+    () =>
+      initialMessages.map((m) => ({
+        id: m.id,
+        role: m.role,
+        parts: [{ type: "text" as const, text: m.content }],
+      })),
+    [initialMessages],
+  );
 
   const [chatError, setChatError] = useState<ChatErrorInfo | null>(null);
 
@@ -297,12 +378,9 @@ export function ChatRoom({
   const { messages, setMessages, sendMessage, regenerate, stop, status } =
     useChat({
       id: chatId,
+      throttle: 50,
       transport,
-      messages: initialMessages.map((m) => ({
-        id: m.id,
-        role: m.role,
-        parts: [{ type: "text" as const, text: m.content }],
-      })),
+      messages: initialChatMessages,
       onError(err) {
         setChatError(parseChatError(err));
         hasFirstTokenRef.current = false;
@@ -373,13 +451,13 @@ export function ChatRoom({
           }));
         }
 
-        // Refresh auto-generated chat title after first completed turn.
+        // Refresh auto-generated chat title via lightweight endpoint.
         if (
-          displayTitle === "General Chat" ||
-          displayTitle === "Project Chat"
+          displayTitleRef.current === "General Chat" ||
+          displayTitleRef.current === "Project Chat"
         ) {
-          void utils.chat.getById
-            .fetch({ chatId, messageLimit: 1 })
+          void utils.chat.getTitle
+            .fetch({ chatId })
             .then((fresh) => {
               if (fresh?.title) setDisplayTitle(fresh.title);
             })
@@ -411,41 +489,67 @@ export function ChatRoom({
       },
     });
 
-  // Verify live project indexing state on mount (self-repairs stale rows)
+  // Verify live project indexing state on mount (cached + abortable).
   useEffect(() => {
     if (type !== "project" || !projectId) return;
-    let cancelled = false;
+    const controller = new AbortController();
 
     const loadStatus = async () => {
       try {
-        const res = await fetch(`/api/embeddings?projectId=${projectId}`);
-        if (!res.ok || cancelled) return;
-        const data = await res.json();
-        if (cancelled) return;
+        const data = await fetchEmbeddingStatus(projectId, {
+          signal: controller.signal,
+        });
+        if (!data || controller.signal.aborted) return;
         setIndexingState({
           status: data.status,
-          progress: data.progress ?? 0,
+          progress: data.progress,
           error: data.error,
-          indexedFileCount: data.indexedFileCount ?? 0,
-          totalFileCount: data.totalFileCount ?? 0,
+          indexedFileCount: data.indexedFileCount,
+          totalFileCount: data.totalFileCount,
         });
         if (data.status === "processing") setSseProjectId(projectId);
-      } catch {
-        // Non-blocking status check
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
       }
     };
 
     void loadStatus();
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [type, projectId]);
 
-  // Live SSE progress while indexing inside chat room
+  // Live SSE progress while indexing inside chat room (with snapshot fallback on error)
   useEffect(() => {
     if (!sseProjectId) return;
+    const activeProjectId = sseProjectId;
+    const controller = new AbortController();
+
+    const readSnapshot = async () => {
+      try {
+        invalidateEmbeddingStatus(activeProjectId);
+        const data = await fetchEmbeddingStatus(activeProjectId, {
+          signal: controller.signal,
+          skipCache: true,
+        });
+        if (!data || controller.signal.aborted) return;
+        setIndexingState({
+          status: data.status,
+          progress: data.progress,
+          error: data.error,
+          indexedFileCount: data.indexedFileCount,
+          totalFileCount: data.totalFileCount,
+        });
+        if (isTerminalStatus(data.status)) {
+          setSseProjectId(null);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setSseProjectId(null);
+        }
+      }
+    };
+
     const source = new EventSource(
-      `/api/embeddings/progress?projectId=${sseProjectId}`,
+      `/api/embeddings/progress?projectId=${encodeURIComponent(activeProjectId)}`,
     );
 
     source.onmessage = (message) => {
@@ -463,6 +567,7 @@ export function ChatRoom({
         totalFileCount: event.totalFileCount ?? 0,
       });
       if (isTerminalStatus(event.status)) {
+        invalidateEmbeddingStatus(activeProjectId);
         source.close();
         setSseProjectId(null);
       }
@@ -470,14 +575,18 @@ export function ChatRoom({
 
     source.onerror = () => {
       source.close();
-      setSseProjectId(null);
+      void readSnapshot();
     };
 
-    return () => source.close();
+    return () => {
+      controller.abort();
+      source.close();
+    };
   }, [sseProjectId]);
 
   const startIndexing = async () => {
     if (!projectId) return;
+    invalidateEmbeddingStatus(projectId);
     setIndexingState({ status: "processing", progress: 0 });
     setSseProjectId(projectId);
     try {
@@ -491,6 +600,7 @@ export function ChatRoom({
         throw new Error(data.error || "Failed to start indexing");
       }
     } catch (err) {
+      invalidateEmbeddingStatus(projectId);
       setSseProjectId(null);
       setIndexingState({
         status: "failed",
@@ -506,10 +616,12 @@ export function ChatRoom({
   const cancelIndexing = async () => {
     if (!projectId) return;
     try {
-      const res = await fetch(`/api/embeddings?projectId=${projectId}`, {
-        method: "DELETE",
-      });
+      const res = await fetch(
+        `/api/embeddings?projectId=${encodeURIComponent(projectId)}`,
+        { method: "DELETE" },
+      );
       if (!res.ok) throw new Error("Failed to cancel");
+      invalidateEmbeddingStatus(projectId);
       setSseProjectId(null);
       setIndexingState({ status: "pending", progress: 0 });
       toast.success("Indexing cancelled");
@@ -557,11 +669,20 @@ export function ChatRoom({
     void regenerate();
   };
 
-  const sendPrompt = async (text: string) => {
+  const isLoadingRef = useRef(isLoading);
+  const stopRef = useRef(stop);
+  const sendMessageRef = useRef(sendMessage);
+  useEffect(() => {
+    isLoadingRef.current = isLoading;
+    stopRef.current = stop;
+    sendMessageRef.current = sendMessage;
+  }, [isLoading, stop, sendMessage]);
+
+  const sendPrompt = useCallback(async (text: string) => {
     const prompt = text.trim();
     if (!prompt) return;
-    if (isLoading && stop) {
-      await stop();
+    if (isLoadingRef.current && stopRef.current) {
+      await stopRef.current();
     }
     hasFirstTokenRef.current = false;
     setHasFirstToken(false);
@@ -570,12 +691,36 @@ export function ChatRoom({
     setRetrievalPhase("searching");
     setChatError(null);
     isNearBottomRef.current = true;
-    setInput("");
-    void sendMessage({ text: prompt });
-  };
+    void sendMessageRef.current({ text: prompt });
+  }, []);
+
+  const handleComposerSubmit = useCallback(
+    (text: string) => {
+      void sendPrompt(text);
+    },
+    [sendPrompt],
+  );
+
+  // Auto-send once when arriving from `/chat` composer handoff via sessionStorage.
+  // Consumed synchronously and ref-guarded so refresh / StrictMode never double-bills.
+  useEffect(() => {
+    if (pendingPromptSentRef.current || initialMessages.length > 0) return;
+    const pending = consumePendingChatPrompt(chatId);
+    if (!pending) return;
+    pendingPromptSentRef.current = true;
+    hasFirstTokenRef.current = false;
+    setHasFirstToken(false);
+    pendingSourcesRef.current = [];
+    setLiveSources([]);
+    setRetrievalPhase("searching");
+    setChatError(null);
+    isNearBottomRef.current = true;
+    void sendMessage({ text: pending });
+  }, [chatId, initialMessages.length, sendMessage]);
 
   const loadEarlierMessages = async () => {
-    if (!oldestCursor || loadingOlder) return;
+    if (!oldestCursor || loadingOlder || loadingOlderRef.current) return;
+    loadingOlderRef.current = true;
     setLoadingOlder(true);
     // Keep the user anchored at the top instead of letting the auto-scroll
     // effect snap back to the latest message after prepending.
@@ -625,6 +770,7 @@ export function ChatRoom({
     } catch {
       toast.error("Could not load earlier messages");
     } finally {
+      loadingOlderRef.current = false;
       setLoadingOlder(false);
     }
   };
@@ -652,35 +798,42 @@ export function ChatRoom({
     }
   }, [messages, status, scrollToBottom]);
 
-  const getRelatedFiles = (
-    message: { id: string; parts?: Array<{ type?: string; data?: unknown }> },
-    isLiveMessage: boolean,
-  ): string[] => {
-    const stored = sourcesByMessageId[message.id];
-    if (stored && stored.length > 0) return stored;
-    const partFiles = (message.parts ?? []).find(
-      (p) => p.type === "data-sources",
-    )?.data as { files?: unknown } | undefined;
-    if (Array.isArray(partFiles?.files)) {
-      const files = partFiles.files.filter(
-        (f): f is string => typeof f === "string",
-      );
-      if (files.length > 0) return files;
-    }
-    if (isLiveMessage && liveSources.length > 0) return liveSources;
-    return [];
-  };
+  const getRelatedFiles = useCallback(
+    (
+      message: { id: string; parts?: Array<{ type?: string; data?: unknown }> },
+      isLiveMessage: boolean,
+    ): string[] => {
+      const stored = sourcesByMessageId[message.id];
+      if (stored && stored.length > 0) return stored;
+      const partFiles = (message.parts ?? []).find(
+        (p) => p.type === "data-sources",
+      )?.data as { files?: unknown } | undefined;
+      if (Array.isArray(partFiles?.files)) {
+        const files = partFiles.files.filter(
+          (f): f is string => typeof f === "string",
+        );
+        if (files.length > 0) return files;
+      }
+      if (isLiveMessage && liveSources.length > 0) return liveSources;
+      return EMPTY_FILES;
+    },
+    [sourcesByMessageId, liveSources],
+  );
 
-  const exportMessages = messages
-    .filter((m) => m.role === "user" || m.role === "assistant")
-    .map((m) => ({
-      role: m.role as "user" | "assistant",
-      content: getMessageText(m),
-      relatedFiles: getRelatedFiles(
-        m,
-        m.id === lastMsg?.id && m.role === "assistant" && isLoading,
-      ),
-    }));
+  const exportMessages = useMemo(
+    () =>
+      messages
+        .filter((m) => m.role === "user" || m.role === "assistant")
+        .map((m) => ({
+          role: m.role as "user" | "assistant",
+          content: getMessageText(m),
+          relatedFiles: getRelatedFiles(
+            m,
+            m.id === lastMsg?.id && m.role === "assistant" && isLoading,
+          ),
+        })),
+    [messages, getRelatedFiles, lastMsg?.id, isLoading],
+  );
 
   const isRetrieving = isLoading && lastMsg?.role === "user";
   const isStreaming =
@@ -698,22 +851,22 @@ export function ChatRoom({
     indexingState.status !== "completed";
 
   return (
-    <div className="bg-background flex h-dvh overflow-hidden">
+    <div className="bg-background flex h-dvh overflow-hidden dark:bg-[#0f0f12]">
       {/* Desktop collapsible conversation history rail */}
       {sidebarOpen && (
         <aside
           aria-label="Chat history sidebar"
-          className="border-border bg-card/40 hidden w-72 shrink-0 flex-col border-r p-3 lg:flex"
+          className="border-border bg-card/40 hidden w-72 shrink-0 flex-col border-r p-3 lg:flex dark:border-white/[0.07] dark:bg-[#15151a]/80"
         >
           <div className="mb-3 flex items-center justify-between gap-2 px-1">
-            <span className="text-foreground text-xs font-semibold tracking-wider uppercase">
+            <span className="text-foreground text-xs font-semibold tracking-wider uppercase dark:text-zinc-300">
               Conversations
             </span>
             <Button
               asChild
               variant="outline"
               size="sm"
-              className="h-7 gap-1 px-2 text-xs"
+              className="h-7 gap-1 rounded-lg px-2 text-xs dark:border-white/[0.08] dark:bg-[#1e1e24]"
             >
               <Link href="/chat">
                 <Plus className="h-3 w-3" />
@@ -723,6 +876,7 @@ export function ChatRoom({
           </div>
           <ChatHistoryList
             activeChatId={chatId}
+            projects={historyProjects}
             compact
             onActiveRenamed={setDisplayTitle}
             className="min-h-0 flex-1"
@@ -737,7 +891,7 @@ export function ChatRoom({
       >
         <DialogPrimitive.Portal>
           <DialogPrimitive.Overlay className="bg-background/75 fixed inset-0 z-50 backdrop-blur-xs lg:hidden" />
-          <DialogPrimitive.Content className="border-border bg-card fixed inset-y-0 right-0 z-50 flex w-[85vw] max-w-sm flex-col border-l p-4 shadow-2xl outline-none lg:hidden">
+          <DialogPrimitive.Content className="border-border bg-card fixed inset-y-0 right-0 z-50 flex w-[85vw] max-w-sm flex-col border-l p-4 shadow-2xl outline-none lg:hidden dark:border-white/[0.08] dark:bg-[#15151a]">
             <div className="mb-3 flex items-center justify-between gap-2">
               <DialogPrimitive.Title className="text-foreground text-sm font-semibold">
                 Conversation History
@@ -746,7 +900,7 @@ export function ChatRoom({
                 asChild
                 variant="outline"
                 size="sm"
-                className="h-7 gap-1 px-2 text-xs"
+                className="h-7 gap-1 rounded-lg px-2 text-xs dark:border-white/[0.08] dark:bg-[#1e1e24]"
                 onClick={() => setMobileHistoryOpen(false)}
               >
                 <Link href="/chat">
@@ -757,6 +911,7 @@ export function ChatRoom({
             </div>
             <ChatHistoryList
               activeChatId={chatId}
+              projects={historyProjects}
               compact
               onNavigate={() => setMobileHistoryOpen(false)}
               onActiveRenamed={setDisplayTitle}
@@ -769,7 +924,7 @@ export function ChatRoom({
       {/* Main chat column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Sticky header */}
-        <header className="border-border bg-card/70 flex shrink-0 items-center gap-2 border-b px-3 py-2.5 pl-14 backdrop-blur-xs sm:px-4 md:pl-4">
+        <header className="border-border bg-card/70 flex shrink-0 items-center gap-2 border-b px-3 py-2.5 pl-14 backdrop-blur-xs sm:px-4 md:pl-4 dark:border-white/[0.07] dark:bg-[#0f0f12]/90">
           <Button
             variant="ghost"
             size="icon"
@@ -957,47 +1112,27 @@ export function ChatRoom({
               </div>
             ) : (
               <div className="mx-auto max-w-3xl pb-6">
-                <AnimatePresence initial={false}>
-                  {messages.map((m, i) => {
-                    const isLastMsg = i === messages.length - 1;
-                    const isLiveAssistantMsg =
-                      isLastMsg && m.role === "assistant" && isLoading;
+                {messages.map((m, i) => {
+                  const isLastMsg = i === messages.length - 1;
+                  const isLiveAssistantMsg =
+                    isLastMsg && m.role === "assistant" && isLoading;
 
-                    return (
-                      <motion.div
-                        key={m.id}
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.18 }}
-                      >
-                        <ChatMessage
-                          role={m.role as "user" | "assistant" | "system"}
-                          content={getMessageText(m)}
-                          relatedFiles={getRelatedFiles(
-                            m,
-                            isLiveAssistantMsg,
-                          )}
-                          projectId={projectId}
-                          isStreaming={
-                            isLiveAssistantMsg &&
-                            (isStreaming || getMessageText(m).length === 0)
-                          }
-                        />
-                      </motion.div>
-                    );
-                  })}
+                  return (
+                    <ChatMessage
+                      key={m.id}
+                      role={m.role as "user" | "assistant" | "system"}
+                      content={getMessageText(m)}
+                      relatedFiles={getRelatedFiles(m, isLiveAssistantMsg)}
+                      projectId={projectId}
+                      isStreaming={
+                        isLiveAssistantMsg &&
+                        (isStreaming || getMessageText(m).length === 0)
+                      }
+                    />
+                  );
+                })}
 
-                  {isRetrieving && (
-                    <motion.div
-                      key="retrieval-skeleton"
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.15 }}
-                    >
-                      <RetrievalSkeleton phase={retrievalPhase} />
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                {isRetrieving && <RetrievalSkeleton phase={retrievalPhase} />}
               </div>
             )}
           </div>
@@ -1029,12 +1164,11 @@ export function ChatRoom({
         )}
 
         {/* Composer */}
-        <footer className="border-border bg-background/95 shrink-0 border-t px-4 py-3 backdrop-blur-xs">
+        <footer className="border-border bg-background/95 shrink-0 border-t px-4 py-3 backdrop-blur-xs dark:border-white/[0.07] dark:bg-[#0f0f12]/95">
           <div className="mx-auto max-w-3xl">
-            <ChatInput
-              value={input}
-              onChange={setInput}
-              onSubmit={() => void sendPrompt(input)}
+            <ChatComposer
+              initialValue={initialComposerValue}
+              onSubmit={handleComposerSubmit}
               onStop={stop}
               isLoading={isLoading}
               placeholder={

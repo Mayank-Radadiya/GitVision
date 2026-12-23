@@ -120,6 +120,13 @@
       "when": 1797922000000,
       "tag": "0016_chat_integrity_and_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798014000000,
+      "tag": "0017_chat_search_trgm_and_cursor_idx",
+      "breakpoints": true
     }
   ]
 }

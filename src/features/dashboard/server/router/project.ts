@@ -36,6 +36,10 @@ export const projectRouter = createTRPCRouter({
     return projectService.getAllProjects(ctx.userId);
   }),
 
+  getChatOptions: protectedProcedure.query(async ({ ctx }) => {
+    return projectService.getChatOptions(ctx.userId);
+  }),
+
   getDashboardInfo: protectedProcedure.query(async ({ ctx }) => {
     return projectService.getDashboardInfo(ctx.userId);
   }),

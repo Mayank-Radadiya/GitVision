@@ -147,6 +147,10 @@ export const projectTables = pgTable(
   (table) => {
     return {
       ownerIdIdx: index("owner_id_idx").on(table.ownerId),
+      nameTrgmIdx: index("projects_name_trgm_idx").using(
+        "gin",
+        table.projectName.op("gin_trgm_ops"),
+      ),
       // A user may only track a given repository once. Without this, a
       // double-submit (or two concurrent requests) inserts two project rows
       // and bills 10 credits twice. Credits are a real balance, so the
@@ -324,6 +328,15 @@ export const projectChats = pgTable(
         table.userId,
         table.updatedAt,
       ),
+      userIdUpdatedAtIdIdx: index("chats_user_id_updated_at_id_idx").on(
+        table.userId,
+        table.updatedAt.desc(),
+        table.id.desc(),
+      ),
+      titleTrgmIdx: index("project_chats_title_trgm_idx").using(
+        "gin",
+        table.title.op("gin_trgm_ops"),
+      ),
       typeIdx: index("chats_type_idx").on(table.type),
       typeCheck: check(
         "project_chats_type_check",
@@ -359,6 +372,10 @@ export const chatMessages = pgTable(
         table.chatId,
         table.createdAt,
         table.id,
+      ),
+      contentTrgmIdx: index("chat_messages_content_trgm_idx").using(
+        "gin",
+        table.content.op("gin_trgm_ops"),
       ),
       roleCheck: check(
         "chat_messages_role_check",

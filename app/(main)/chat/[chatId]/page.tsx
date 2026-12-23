@@ -3,6 +3,7 @@ import { redirect, notFound } from "next/navigation";
 import { TRPCError } from "@trpc/server";
 import { caller } from "@/src/lib/trpc/server";
 import { ChatRoom } from "@/src/features/chat/components/chat-room";
+import { MAX_CHAT_MESSAGE_CHARS } from "@/src/lib/validation/schemas";
 
 interface ChatPageProps {
   params: Promise<{ chatId: string }>;
@@ -22,7 +23,10 @@ export default async function ChatDetailPage({
   // server so no client component consumes search params (no Suspense needed).
   const { file, q } = await searchParams;
   const initialFilePath = Array.isArray(file) ? file[0] : file;
-  const initialQuestion = Array.isArray(q) ? q[0] : q;
+  const rawQuestion = Array.isArray(q) ? q[0] : q;
+  const initialQuestion = rawQuestion
+    ? rawQuestion.slice(0, MAX_CHAT_MESSAGE_CHARS)
+    : undefined;
 
   let chatData;
   try {
