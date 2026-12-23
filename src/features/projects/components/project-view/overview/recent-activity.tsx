@@ -62,7 +62,8 @@ export function describeRecency(
     return {
       recency: "just-now",
       label: "Just now",
-      chipClassName: "text-gv-moss border-gv-moss/25 bg-gv-moss/10",
+      chipClassName:
+        "text-gv-moss border-[var(--ws-ok-border)] bg-[var(--ws-ok-bg)]",
       dotClassName: "bg-gv-moss",
       sentence: "A commit landed within the last two hours.",
     };
@@ -71,7 +72,8 @@ export function describeRecency(
     return {
       recency: "active",
       label: "Active",
-      chipClassName: "text-gv-moss border-gv-moss/25 bg-gv-moss/10",
+      chipClassName:
+        "text-gv-moss border-[var(--ws-ok-border)] bg-[var(--ws-ok-bg)]",
       dotClassName: "bg-gv-moss",
       sentence: "The most recent commit landed within the last week.",
     };
@@ -80,7 +82,8 @@ export function describeRecency(
     return {
       recency: "settled",
       label: "Settled",
-      chipClassName: "text-muted-foreground border-border bg-muted/40",
+      chipClassName:
+        "text-muted-foreground border-border bg-[var(--ws-surface-inset)]",
       dotClassName: "bg-muted-foreground/60",
       sentence: "The most recent commit landed between a week and a month ago.",
     };
@@ -88,7 +91,8 @@ export function describeRecency(
   return {
     recency: "dormant",
     label: "Dormant",
-    chipClassName: "text-gv-amber border-gv-amber/25 bg-gv-amber/10",
+    chipClassName:
+      "text-gv-amber border-[var(--ws-warn-border)] bg-[var(--ws-warn-bg)]",
     dotClassName: "bg-gv-amber",
     sentence: "Nothing has landed for over a month.",
   };
@@ -140,15 +144,21 @@ function RecentActivity({
 
   if (!commits || commits.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-6 text-center">
-        <Inbox
-          className="text-muted-foreground mb-2 size-5"
+      <div className="bg-[var(--ws-surface-inset)]/60 border-border flex items-center gap-3 rounded-lg border border-dashed px-4 py-4">
+        <span
+          className="border-border bg-card text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-lg border"
           aria-hidden="true"
-        />
-        <p className="text-sm font-medium">Nothing has landed yet</p>
-        <p className="text-muted-foreground mt-1 max-w-56 text-xs">
-          No commits have been indexed for this repository.
-        </p>
+        >
+          <Inbox className="size-4" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-foreground text-xs font-medium">
+            Nothing has landed yet
+          </p>
+          <p className="text-muted-foreground mt-0.5 text-[11px]">
+            No commits have been indexed for this repository.
+          </p>
+        </div>
       </div>
     );
   }
@@ -210,7 +220,7 @@ function RecentActivity({
         {commits.map((commit) => (
           <li
             key={commit.id}
-            className="group hover:bg-muted/25 focus-within:bg-muted/25 relative flex items-start gap-3 px-1 py-3.5 transition-colors"
+            className="group hover:bg-[var(--ws-surface-inset)]/60 focus-within:bg-[var(--ws-surface-inset)]/60 relative flex items-start gap-3 rounded-md px-2 py-3 transition-colors duration-150"
           >
             <span className="text-muted-foreground border-border bg-background mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border">
               <GitCommitHorizontal className="size-3.5" aria-hidden="true" />
@@ -221,15 +231,16 @@ function RecentActivity({
                   href={`${repoBase}/commit/${encodeURIComponent(commit.hash)}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-foreground hover:text-primary flex items-start gap-2 rounded-sm text-sm leading-relaxed font-medium transition-colors"
+                  className="text-foreground hover:text-[var(--ws-accent-text)] flex items-start gap-2 rounded-sm text-sm leading-relaxed font-medium transition-colors"
                 >
                   <span className="min-w-0 flex-1 break-words">
                     {commit.message || "Untitled commit"}
                   </span>
                   <ArrowUpRight
                     className="text-muted-foreground mt-1 size-3 shrink-0 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
-                    aria-label="Open commit on GitHub"
+                    aria-hidden="true"
                   />
+                  <span className="sr-only"> (opens on GitHub)</span>
                 </a>
               ) : (
                 <p className="text-[13px] leading-relaxed font-medium break-words">
@@ -255,11 +266,13 @@ function RecentActivity({
                   {commit.hash.slice(0, 7)}
                 </code>
                 <time
-                  dateTime={
-                    commit.authorDate
-                      ? new Date(commit.authorDate).toISOString()
-                      : undefined
-                  }
+                  dateTime={(() => {
+                    if (!commit.authorDate) return undefined;
+                    const parsed = new Date(commit.authorDate);
+                    return Number.isNaN(parsed.getTime())
+                      ? undefined
+                      : parsed.toISOString();
+                  })()}
                   title={
                     commit.authorDate
                       ? formatShortDate(commit.authorDate)
@@ -287,7 +300,7 @@ function RecentActivity({
           <button
             type="button"
             onClick={onViewAll}
-            className="text-foreground hover:text-primary focus-visible:ring-ring inline-flex shrink-0 items-center gap-1 rounded font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none"
+            className="text-foreground hover:text-[var(--ws-accent-text)] focus-visible:ring-ring inline-flex shrink-0 items-center gap-1 rounded font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none"
           >
             <GitCommitHorizontal className="size-3" aria-hidden="true" />
             All commits

@@ -1,24 +1,45 @@
 "use client";
 
 import { memo } from "react";
-import { ArrowRight, RefreshCw, AlertCircle } from "lucide-react";
+import { RefreshCw, AlertCircle } from "lucide-react";
 import { Button } from "@/shared/components/ui/button";
-import { formatCount, formatShortDate } from "@/shared/lib/format";
+import { formatCount } from "@/shared/lib/format";
+import { cn } from "@/shared/lib/utils";
 import type { LanguageEntry, RepoBriefing } from "@/db/schema";
 import type { ProjectTab } from "@/features/projects/types/project.types";
-import { IndexHealth } from "./index-health";
+import { AiIntelligenceStrip } from "./ai-intelligence-strip";
 import {
   ActivityPanel,
   ActivityWindowControl,
   type ActivityWindow,
 } from "./activity-panel";
 import { MetricStrip, type MetricStripData } from "./metric-strip";
-import { WorkItems, type WorkSummary } from "./work-items";
+import { ReadinessPanel } from "./readiness-panel";
+import { type WorkSummary } from "./work-items";
 import { Composition } from "./composition";
 import { TopContributors, type ContributorRowData } from "./top-contributors";
 import { RepoBriefingSection } from "./repo-briefing";
 import { RecentActivity, type RecentCommit } from "./recent-activity";
-import { ProjectPanel, PanelHeading, SectionHeading } from "../workspace-ui";
+import { PanelHeading } from "../workspace-ui";
+
+const utcShortDate = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+const utcDateWithYear = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+function formatUtcShortDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.getUTCFullYear() === new Date().getUTCFullYear()
+    ? utcShortDate.format(date)
+    : utcDateWithYear.format(date);
+}
 
 export interface OverviewInsights {
   days?: number;
@@ -45,9 +66,11 @@ export interface OverviewInsights {
 export interface OverviewDashboardProps {
   githubUrl?: string;
   onAskAI?: () => void;
+  onAskAIWithPrompt?: (prompt: string) => void;
   isAskingAI?: boolean;
   onSync?: () => void;
   isSyncing?: boolean;
+  onOpenDetails?: () => void;
   onRetryInsights?: () => void;
   isPlaceholderData?: boolean;
   insights: OverviewInsights | undefined;
@@ -101,14 +124,20 @@ function OverviewDashboard({
   totalCommits,
   totalContributors,
   estimatedTokens,
+  star,
+  forks,
+  totalBranches,
+  lastSyncedAt,
   languages,
   briefing,
   onNavigate,
   githubUrl,
   onAskAI,
+  onAskAIWithPrompt,
   isAskingAI,
   onSync,
   isSyncing,
+  onOpenDetails,
   onRetryInsights,
   isPlaceholderData,
 }: OverviewDashboardProps) {
@@ -120,9 +149,6 @@ function OverviewDashboard({
       ? servedWindow
       : window;
   const series = insights?.series ?? [];
-  const hasSearchableIndex = ["completed", "partial"].includes(
-    embeddingStatus ?? "",
-  );
   const metricData: MetricStripData = {
     totalCommits,
     commitsInWindow: insights?.totals?.commitsInWindow,
@@ -132,40 +158,68 @@ function OverviewDashboard({
     indexedFiles: indexedFileCount,
     work,
   };
+  const hasExtendedBriefing = Boolean(
+    briefing &&
+      (briefing.techStack.length > 0 ||
+        briefing.description ||
+        briefing.architecture ||
+        briefing.keyComponents.length > 0),
+  );
+  const showBriefingCard = !briefing || hasExtendedBriefing;
+
   return (
-    <div className="min-w-0 space-y-6">
-      <SectionHeading
-        title="Project overview"
-        description="A clear view of activity, open work, and repository readiness."
-        action={
-          <div className="flex items-center gap-2">
-            <ActivityWindowControl days={window} onChange={onWindowChange} />
-            {onRetryInsights && (
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={onRetryInsights}
-                disabled={isInsightsFetching}
-                aria-label="Refresh project insights"
-              >
-                <RefreshCw
-                  className={`size-4 ${isInsightsFetching ? "animate-spin" : ""}`}
-                />
-              </Button>
-            )}
-          </div>
-        }
-      />
+    <div className="min-w-0 space-y-4">
+      <div className="flex flex-nowrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-baseline gap-2.5">
+          <h2 className="text-foreground shrink-0 text-sm font-semibold tracking-tight">
+            Project overview
+          </h2>
+          <span className="text-[var(--ws-subtle)] hidden truncate font-mono text-[11px] lg:inline">
+            {displayedWindow}d activity · all-time totals labeled
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <ActivityWindowControl days={window} onChange={onWindowChange} />
+          {onRetryInsights && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onRetryInsights}
+              disabled={isInsightsFetching}
+              aria-label="Refresh project insights"
+              title="Refresh project insights"
+              className="text-muted-foreground hover:text-foreground size-8 rounded-lg transition-all duration-150 active:scale-95"
+            >
+              <RefreshCw
+                className={cn(
+                  "size-3.5",
+                  isInsightsFetching &&
+                    "animate-spin motion-reduce:animate-none",
+                )}
+                aria-hidden="true"
+              />
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {isPlaceholderData && (
+        <p role="status" className="sr-only">
+          Loading the {window}-day view. Showing the previous {displayedWindow}
+          -day period until it is ready.
+        </p>
+      )}
+
       {insightsError && (
         <div
           role="alert"
-          className="border-gv-amber/20 bg-gv-amber/5 flex flex-wrap items-center gap-3 rounded-lg border px-4 py-3 text-sm"
+          className="border-[var(--ws-warn-border)] bg-[var(--ws-warn-bg)] flex flex-wrap items-center gap-3 rounded-lg border px-4 py-3 text-sm"
         >
           <AlertCircle
             className="text-gv-amber size-4 shrink-0"
             aria-hidden="true"
           />
-          <p className="min-w-0 flex-1">
+          <p className="text-foreground min-w-0 flex-1 text-xs sm:text-sm">
             {insights
               ? "Insights could not be refreshed. Showing the last available data."
               : "Activity and work insights are unavailable. Repository details are still available."}
@@ -182,57 +236,100 @@ function OverviewDashboard({
           )}
         </div>
       )}
-      {isPlaceholderData && (
-        <p role="status" className="text-muted-foreground text-xs">
-          Loading the {window}-day view. Showing the previous {displayedWindow}
-          -day period until it is ready.
-        </p>
-      )}
-      <MetricStrip
-        data={metricData}
-        isLoading={isInsightsLoading}
-        onNavigate={onNavigate}
-      />
-      <div className="overview-row">
-        <ProjectPanel aria-busy={isInsightsFetching}>
+
+      <div
+        className="overview-enter"
+        style={{ "--enter-i": 0 } as React.CSSProperties}
+      >
+        <AiIntelligenceStrip
+          embeddingStatus={embeddingStatus}
+          indexedFileCount={indexedFileCount}
+          totalFileCount={totalFileCount}
+          totalFiles={totalFiles}
+          embeddingProgress={embeddingProgress}
+          embeddingError={embeddingError}
+          lastEmbeddingAttempt={lastEmbeddingAttempt}
+          lastSyncedAt={lastSyncedAt}
+          chunks={insights?.index?.chunks}
+          tokens={insights?.index?.tokens ?? estimatedTokens}
+          languages={languages}
+          briefing={briefing}
+          isLoading={isInsightsLoading && !embeddingStatus}
+          onAskAI={onAskAI}
+          onAskAIWithPrompt={onAskAIWithPrompt}
+          isAskingAI={isAskingAI}
+          onSync={onSync}
+          isSyncing={isSyncing}
+          onNavigate={onNavigate}
+        />
+      </div>
+
+      <div
+        className="overview-enter"
+        style={{ "--enter-i": 1 } as React.CSSProperties}
+      >
+        <MetricStrip
+          data={metricData}
+          isLoading={isInsightsLoading}
+          onNavigate={onNavigate}
+        />
+      </div>
+
+      <div
+        className="overview-row overview-enter"
+        style={{ "--enter-i": 2 } as React.CSSProperties}
+      >
+        <div
+          aria-busy={isInsightsFetching}
+          className="overview-panel flex min-w-0 flex-col justify-between p-5"
+        >
           <ActivityPanel
             series={series}
             prior={insights?.priorSeries}
             summary={insights?.totals}
             days={displayedWindow}
             onWindowChange={onWindowChange}
+            onSync={onSync}
+            isSyncing={isSyncing}
+            onOpenCommits={onNavigate ? () => onNavigate("commits") : undefined}
             showWindowControl={false}
             isLoading={isInsightsLoading}
             isFetching={isInsightsFetching}
             hasFailed={insightsFailed}
           />
-          {series.length > 0 && (
-            <p className="text-muted-foreground mt-4 text-xs">
-              {formatShortDate(series[0]!.date)} –{" "}
-              {formatShortDate(series[series.length - 1]!.date)} · synced
+          {series.length > 0 && !insightsFailed && !isInsightsLoading && (
+            <p className="text-[var(--ws-subtle)] mt-3 font-mono text-[10px]">
+              {formatUtcShortDate(series[0]!.date)} –{" "}
+              {formatUtcShortDate(series[series.length - 1]!.date)} · synced
               history · daily totals in UTC
             </p>
           )}
-        </ProjectPanel>
-        <ProjectPanel aria-labelledby="open-work-heading">
-          <PanelHeading
-            id="open-work-heading"
-            title="Open work"
-            description="Current backlog · all time"
-          />
-          <WorkItems
-            work={work}
-            isLoading={isInsightsLoading && !work}
-            hasFailed={insightsFailed}
-            onOpenIssues={onNavigate ? () => onNavigate("issues") : undefined}
-            onOpenPullRequests={
-              onNavigate ? () => onNavigate("pull-requests") : undefined
-            }
-          />
-        </ProjectPanel>
+        </div>
+
+        <ReadinessPanel
+          work={work}
+          isWorkLoading={isInsightsLoading && !work}
+          workFailed={insightsFailed}
+          onNavigate={onNavigate}
+          onOpenDetails={onOpenDetails}
+          star={star}
+          forks={forks}
+          totalBranches={totalBranches}
+          totalContributors={totalContributors}
+          firstCommitAt={insights?.lifecycle?.firstCommitAt}
+          lastActivityAt={insights?.lastActivityAt}
+          spanDays={insights?.lifecycle?.spanDays}
+        />
       </div>
-      <div className="overview-row">
-        <ProjectPanel aria-labelledby="recent-activity-heading">
+
+      <div
+        className="overview-secondary overview-enter"
+        style={{ "--enter-i": 3 } as React.CSSProperties}
+      >
+        <section
+          aria-labelledby="recent-activity-heading"
+          className="overview-panel flex min-w-0 flex-col p-5"
+        >
           <PanelHeading
             id="recent-activity-heading"
             title="Recent commits"
@@ -249,8 +346,12 @@ function OverviewDashboard({
             hasFailed={insightsFailed}
             onViewAll={onNavigate ? () => onNavigate("commits") : undefined}
           />
-        </ProjectPanel>
-        <ProjectPanel aria-labelledby="contributors-heading">
+        </section>
+
+        <section
+          aria-labelledby="contributors-heading"
+          className="overview-panel flex min-w-0 flex-col p-5"
+        >
           <PanelHeading
             id="contributors-heading"
             title="Contributors"
@@ -258,84 +359,47 @@ function OverviewDashboard({
           />
           <TopContributors
             totalCommitsInWindow={insights?.totals?.commitsInWindow}
+            totalContributors={totalContributors}
             contributors={insights?.contributors ?? []}
             windowLabel={`the last ${displayedWindow} days`}
             isLoading={isInsightsLoading && !insights?.contributors}
             hasFailed={insightsFailed}
             onOpenTeam={onNavigate ? () => onNavigate("team") : undefined}
           />
-        </ProjectPanel>
+        </section>
       </div>
-      <div className="border-border border-t pt-6">
-        <h2 className="text-muted-foreground mb-5 text-sm font-semibold">
-          Repository context
-        </h2>
-        <div className="overview-context">
-          <ProjectPanel aria-labelledby="index-heading">
-            <PanelHeading
-              id="index-heading"
-              title="AI readiness"
-              description="What the repository index can answer"
-            />
-            <IndexHealth
-              status={embeddingStatus}
-              indexedFileCount={indexedFileCount}
-              totalFileCount={totalFileCount}
-              totalFiles={totalFiles}
-              embeddingProgress={embeddingProgress}
-              embeddingError={embeddingError}
-              lastEmbeddingAttempt={lastEmbeddingAttempt}
-              chunks={insights?.index?.chunks}
-              tokens={insights?.index?.tokens ?? estimatedTokens}
-              isLoading={isInsightsLoading && !embeddingStatus}
-            />
-            <div className="mt-5 flex flex-wrap gap-2">
-              {onAskAI && hasSearchableIndex ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={onAskAI}
-                  disabled={isAskingAI}
-                >
-                  {isAskingAI ? "Opening…" : "Ask about this repository"}
-                  <ArrowRight className="size-3.5" />
-                </Button>
-              ) : (
-                onNavigate && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => onNavigate("files")}
-                  >
-                    Explore available files
-                    <ArrowRight className="size-3.5" />
-                  </Button>
-                )
-              )}
-              {embeddingStatus === "failed" && onSync && (
-                <Button size="sm" onClick={onSync} disabled={isSyncing}>
-                  {isSyncing ? "Queueing…" : "Retry file sync"}
-                </Button>
-              )}
-            </div>
-          </ProjectPanel>
-          <ProjectPanel aria-labelledby="composition-heading">
-            <PanelHeading
-              id="composition-heading"
-              title="Languages"
-              description="Repository composition and stored source files"
-            />
-            <Composition
-              languages={languages}
-              fileCounts={insights?.fileLanguages ?? []}
-            />
-          </ProjectPanel>
-        </div>
+
+      <div
+        className={cn(
+          "overview-context overview-enter",
+          !showBriefingCard && "overview-context-single",
+        )}
+        style={{ "--enter-i": 4 } as React.CSSProperties}
+      >
+        <section
+          aria-labelledby="composition-heading"
+          className="overview-panel min-w-0 p-5"
+        >
+          <PanelHeading
+            id="composition-heading"
+            title="Languages"
+            description="Repository composition and stored source files"
+          />
+          <Composition
+            languages={languages}
+            fileCounts={insights?.fileLanguages ?? []}
+          />
+        </section>
+
+        {showBriefingCard && (
+          <RepoBriefingSection
+            briefing={briefing}
+            embeddingStatus={embeddingStatus}
+            hideSummary={Boolean(briefing?.summary)}
+            className="overview-panel rounded-xl"
+          />
+        )}
       </div>
-      <RepoBriefingSection
-        briefing={briefing}
-        embeddingStatus={embeddingStatus}
-      />
     </div>
   );
 }

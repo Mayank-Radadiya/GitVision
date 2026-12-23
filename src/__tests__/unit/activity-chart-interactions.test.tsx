@@ -8,24 +8,28 @@ const series = [
 ];
 afterEach(cleanup);
 describe("daily activity chart", () => {
-  it("renders discrete counts within the plot and includes a separate previous-period line", () => {
+  it("renders a smooth area/line series with ordered coordinates within the plot bounds and a dashed prior line", () => {
     const { container } = render(
       <ActivityChart
         series={series}
         prior={series.map((p) => ({ ...p, commits: 3 }))}
       />,
     );
-    const bars = container.querySelectorAll("rect");
-    expect(bars).toHaveLength(2);
-    expect(Number(bars[0].getAttribute("height"))).toBeGreaterThan(
-      Number(bars[1].getAttribute("height")),
+    const current = container.querySelector('path[data-series="current"]');
+    expect(current).not.toBeNull();
+    const d = current!.getAttribute("d") ?? "";
+    const coords = [...d.matchAll(/(?:^M| )([\d.]+),([\d.]+)(?= C|$)/g)].map(
+      (match) => ({ x: Number(match[1]), y: Number(match[2]) }),
     );
-    for (const bar of bars) {
-      expect(Number(bar.getAttribute("x"))).toBeGreaterThanOrEqual(0);
-      expect(
-        Number(bar.getAttribute("x")) + Number(bar.getAttribute("width")),
-      ).toBeLessThanOrEqual(640);
+    expect(coords).toHaveLength(3);
+    // Screen y grows downward: 12 commits sits higher (smaller y) than 6, which sits higher than 0.
+    expect(coords[1]!.y).toBeLessThan(coords[2]!.y);
+    expect(coords[2]!.y).toBeLessThan(coords[0]!.y);
+    for (const point of coords) {
+      expect(point.x).toBeGreaterThanOrEqual(0);
+      expect(point.x).toBeLessThanOrEqual(640);
     }
+    expect(container.querySelector("linearGradient")).not.toBeNull();
     expect(
       container.querySelector('path[stroke-dasharray="3 3"]'),
     ).not.toBeNull();

@@ -199,6 +199,7 @@ interface WorkItemsProps {
    * "not asked".
    */
   hasFailed?: boolean;
+  compact?: boolean;
   onOpenIssues?: () => void;
   onOpenPullRequests?: () => void;
 }
@@ -207,18 +208,15 @@ function WorkItems({
   work,
   isLoading,
   hasFailed,
+  compact = false,
   onOpenIssues,
   onOpenPullRequests,
 }: WorkItemsProps) {
   if (isLoading) {
     return (
-      <div className="space-y-4" aria-hidden="true">
-        <div className="bg-muted/40 h-3 w-24 rounded" />
-        <div className="bg-muted/30 h-1.5 w-full rounded-full" />
-        <div className="bg-muted/40 h-3 w-24 rounded" />
-        <div className="bg-muted/30 h-1.5 w-full rounded-full" />
-        <div className="bg-muted/30 mt-2 h-2 w-full rounded-full" />
-        <div className="bg-muted/20 h-3 w-40 rounded" />
+      <div className="space-y-2.5" aria-hidden="true">
+        <div className="bg-muted/60 h-12 w-full rounded-lg" />
+        <div className="bg-muted/60 h-12 w-full rounded-lg" />
       </div>
     );
   }
@@ -227,7 +225,7 @@ function WorkItems({
     return (
       <p
         role="status"
-        className="text-muted-foreground bg-muted/30 rounded-md px-3 py-6 text-center text-xs"
+        className="border-border bg-[var(--ws-surface-inset)] text-muted-foreground rounded-lg border px-3 py-4 text-center text-xs"
       >
         Work-item counts couldn’t be loaded.
       </p>
@@ -236,7 +234,7 @@ function WorkItems({
 
   if (!work)
     return (
-      <p className="text-muted-foreground py-6 text-xs">
+      <p className="text-muted-foreground py-4 text-xs">
         Work data is unavailable.
       </p>
     );
@@ -247,26 +245,71 @@ function WorkItems({
     : null;
 
   return (
-    <div>
+    <div className="space-y-3">
       {openTotal === 0 ? (
-        <div className="bg-muted/25 mb-4 flex items-center gap-3 rounded-md px-4 py-5">
-          <Inbox
-            className="text-muted-foreground size-5 shrink-0"
-            aria-hidden="true"
-          />
-          <div>
-            <p className="text-sm font-medium">No open work</p>
-            <p className="text-muted-foreground mt-1 text-xs">
-              No open issues or pull requests in the synced history.
-            </p>
+        compact ? (
+          <div className="border-border bg-[var(--ws-surface-inset)]/40 rounded-lg border px-3 py-2.5">
+            <div className="flex items-center gap-2 text-xs">
+              <Inbox
+                className="text-gv-moss size-3.5 shrink-0"
+                aria-hidden="true"
+              />
+              <span className="text-foreground font-medium">All caught up</span>
+              <span className="text-[var(--ws-subtle)] ml-auto font-mono text-[11px] tabular-nums">
+                0 open
+              </span>
+            </div>
+            <div className="border-border/70 mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 border-t pt-2 text-[11px]">
+              {onOpenIssues ? (
+                <button
+                  type="button"
+                  onClick={onOpenIssues}
+                  className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 font-mono tabular-nums transition-colors"
+                >
+                  Issues · {formatCount(work.closedIssues)} closed
+                  <ArrowRight className="size-3" aria-hidden="true" />
+                </button>
+              ) : (
+                <span className="text-muted-foreground font-mono tabular-nums">
+                  Issues · {formatCount(work.closedIssues)} closed
+                </span>
+              )}
+              {onOpenPullRequests ? (
+                <button
+                  type="button"
+                  onClick={onOpenPullRequests}
+                  className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 font-mono tabular-nums transition-colors"
+                >
+                  PRs · {formatCount(work.mergedPullRequests)} closed
+                  <ArrowRight className="size-3" aria-hidden="true" />
+                </button>
+              ) : (
+                <span className="text-muted-foreground font-mono tabular-nums">
+                  PRs · {formatCount(work.mergedPullRequests)} closed
+                </span>
+              )}
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="bg-[var(--ws-surface-inset)] flex items-center gap-3 rounded-lg px-4 py-4">
+            <Inbox
+              className="text-muted-foreground size-4 shrink-0"
+              aria-hidden="true"
+            />
+            <div>
+              <p className="text-sm font-medium">No open work</p>
+              <p className="text-muted-foreground mt-0.5 text-xs">
+                No open issues or pull requests in the synced history.
+              </p>
+            </div>
+          </div>
+        )
       ) : (
-        <>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p
               className={cn(
-                "flex items-center gap-2 text-xs",
+                "flex items-center gap-1.5 text-xs",
                 olderWork && olderWork > 0
                   ? "text-gv-amber"
                   : "text-muted-foreground",
@@ -276,11 +319,11 @@ function WorkItems({
               {olderWork === null
                 ? `${formatCount(openTotal)} items currently open`
                 : olderWork > 0
-                  ? `${formatCount(olderWork)} ${olderWork === 1 ? "item has" : "items have"} been open for more than 30 days`
-                  : "All open work is 30 days old or newer"}
+                  ? `${formatCount(olderWork)} ${olderWork === 1 ? "item" : "items"} > 30d old`
+                  : "All open work is ≤ 30d old"}
             </p>
-            <p className="text-muted-foreground text-[11px] tabular-nums">
-              Median age{" "}
+            <p className="text-muted-foreground font-mono text-[11px] tabular-nums">
+              Median{" "}
               <span className="text-foreground font-medium">
                 {work.medianOpenAgeDays == null
                   ? "—"
@@ -294,9 +337,9 @@ function WorkItems({
                 segments={distribution.segments}
                 total={distribution.total}
                 ariaLabel={`Age of ${formatCount(distribution.total)} open items: ${distribution.legend.map((entry) => `${entry.value} ${entry.label}`).join(", ")}`}
-                barClassName="h-2"
+                barClassName="h-1.5"
               />
-              <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
+              <ul className="grid grid-cols-2 gap-x-4 gap-y-1.5">
                 {distribution.legend.map((entry) => (
                   <li
                     key={entry.key}
@@ -310,7 +353,7 @@ function WorkItems({
                       aria-hidden="true"
                     />
                     <span>{entry.label}</span>
-                    <span className="text-foreground ml-auto font-medium">
+                    <span className="text-foreground ml-auto font-mono font-medium">
                       {formatCount(entry.value)}
                     </span>
                   </li>
@@ -318,51 +361,65 @@ function WorkItems({
               </ul>
             </>
           )}
-        </>
+        </div>
       )}
-      <div className="mt-5 grid gap-2">
-        {[
-          {
-            label: "Issues",
-            count: work.openIssues,
-            resolved: work.closedIssues,
-            onClick: onOpenIssues,
-            Icon: CircleDot,
-          },
-          {
-            label: "Pull requests",
-            count: work.openPullRequests,
-            resolved: work.mergedPullRequests,
-            onClick: onOpenPullRequests,
-            Icon: GitPullRequest,
-          },
-        ].map(({ label, count, resolved, onClick, Icon }) => (
-          <button
-            key={label}
-            type="button"
-            onClick={onClick}
-            disabled={!onClick}
-            className="group border-border hover:bg-muted/40 flex items-center gap-2 rounded-md border px-3 py-2.5 text-left transition-colors disabled:cursor-default disabled:hover:bg-transparent"
-          >
-            <Icon
-              className="text-muted-foreground size-3.5 shrink-0"
-              aria-hidden="true"
-            />
-            <span className="flex-1 text-xs font-medium">
-              {label}
-              <span className="text-muted-foreground mt-0.5 block text-[10px] font-normal">
-                {formatCount(count)} open · {formatCount(resolved)} closed
-              </span>
-            </span>
-            {onClick && (
-              <ArrowRight
-                className="text-muted-foreground size-3.5 transition-transform group-hover:translate-x-0.5"
+      {!(compact && openTotal === 0) && (
+        <div className="grid gap-2">
+          {[
+            {
+              label: "Issues",
+              count: work.openIssues,
+              resolved: work.closedIssues,
+              onClick: onOpenIssues,
+              Icon: CircleDot,
+            },
+            {
+              label: "Pull requests",
+              count: work.openPullRequests,
+              resolved: work.mergedPullRequests,
+              onClick: onOpenPullRequests,
+              Icon: GitPullRequest,
+            },
+          ].map(({ label, count, resolved, onClick, Icon }) => (
+            <button
+              key={label}
+              type="button"
+              onClick={onClick}
+              disabled={!onClick}
+              className="group border-border bg-[var(--ws-surface-inset)]/55 hover:border-[var(--ws-border-strong)] hover:bg-[var(--ws-surface-inset)] flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-all duration-150 disabled:cursor-default disabled:hover:border-border disabled:hover:bg-[var(--ws-surface-inset)]/55"
+            >
+              <Icon
+                className="text-muted-foreground group-hover:text-[var(--ws-accent-text)] size-3.5 shrink-0 transition-colors"
                 aria-hidden="true"
               />
-            )}
-          </button>
-        ))}
-      </div>
+              <span className="min-w-0 flex-1">
+                <span className="text-foreground block text-xs font-medium">
+                  {label}
+                </span>
+                <span className="text-muted-foreground mt-0.5 block font-mono text-[11px] font-normal tabular-nums">
+                  {formatCount(count)} open · {formatCount(resolved)} closed
+                </span>
+              </span>
+              <span
+                className={cn(
+                  "rounded-md px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums",
+                  count > 0
+                    ? "bg-[var(--ws-accent-soft)] text-[var(--ws-accent-text)]"
+                    : "text-[var(--ws-subtle)]",
+                )}
+              >
+                {formatCount(count)}
+              </span>
+              {onClick && (
+                <ArrowRight
+                  className="text-muted-foreground group-hover:text-foreground size-3.5 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

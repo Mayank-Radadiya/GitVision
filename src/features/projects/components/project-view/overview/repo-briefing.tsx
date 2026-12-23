@@ -4,9 +4,14 @@ import { memo } from "react";
 import { BookOpen, ChevronDown, Clock } from "lucide-react";
 import type { RepoBriefing } from "@/db/schema";
 
+import { cn } from "@/shared/lib/utils";
+
 interface RepoBriefingSectionProps {
   briefing: RepoBriefing | null | undefined;
   embeddingStatus: string | null | undefined;
+  /** Suppress the one-paragraph summary when it is already surfaced above the fold. */
+  hideSummary?: boolean;
+  className?: string;
 }
 
 function describeMissing(status: string | null | undefined): {
@@ -32,12 +37,17 @@ function describeMissing(status: string | null | undefined): {
 function RepoBriefingSection({
   briefing,
   embeddingStatus,
+  hideSummary = false,
+  className,
 }: RepoBriefingSectionProps) {
   const missing = describeMissing(embeddingStatus);
   return (
     <section
       aria-label="Repository briefing"
-      className="border-border bg-card min-w-0 rounded-xl border px-5 py-5 sm:px-6"
+      className={cn(
+        "border-border bg-card min-w-0 rounded-xl border px-5 py-5 sm:px-6",
+        className,
+      )}
     >
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <BookOpen className="text-muted-foreground size-4" aria-hidden="true" />
@@ -45,38 +55,43 @@ function RepoBriefingSection({
           Repository briefing
         </h3>
         {briefing && (
-          <span className="text-muted-foreground border-border ml-auto rounded border px-1.5 py-0.5 text-xs">
+          <span className="border-border bg-[var(--ws-surface-inset)] text-muted-foreground ml-auto rounded-md border px-2 py-0.5 font-mono text-[10px]">
             AI generated
           </span>
         )}
       </div>
       {!briefing ? (
-        <div>
-          <p className="flex items-center gap-1.5 text-xs font-medium">
+        <div className="bg-[var(--ws-surface-inset)]/45 border-border rounded-lg border border-dashed px-4 py-3.5">
+          <p className="text-foreground flex items-center gap-1.5 text-xs font-medium">
             {(embeddingStatus === "pending" ||
               embeddingStatus === "processing") && (
               <Clock className="size-3" aria-hidden="true" />
             )}
             {missing.title}
           </p>
-          <p className="text-muted-foreground mt-1 text-xs leading-relaxed">
+          <p className="text-muted-foreground mt-1 text-[11px] leading-relaxed">
             {missing.body}
           </p>
         </div>
       ) : (
         <>
-          <p className="text-muted-foreground max-w-4xl text-sm leading-7">
-            {briefing.summary}
-          </p>
+          {!hideSummary && (
+            <p className="text-muted-foreground max-w-4xl text-sm leading-7">
+              {briefing.summary}
+            </p>
+          )}
           {briefing.techStack.length > 0 && (
             <ul
               aria-label="Technology stack"
-              className="mt-4 flex flex-wrap gap-1.5"
+              className={cn(
+                "flex flex-wrap gap-1.5",
+                !hideSummary && "mt-4",
+              )}
             >
               {briefing.techStack.map((tech) => (
                 <li
                   key={tech}
-                  className="border-border bg-muted/25 rounded border px-2 py-1 text-xs font-medium"
+                  className="border-border bg-[var(--ws-surface-inset)] rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium"
                 >
                   {tech}
                 </li>
@@ -86,15 +101,21 @@ function RepoBriefingSection({
           {(briefing.description ||
             briefing.architecture ||
             briefing.keyComponents.length > 0) && (
-            <details className="group border-border mt-4 border-t pt-3">
+            <details
+              className={cn(
+                "group border-border",
+                (!hideSummary || briefing.techStack.length > 0) &&
+                  "mt-4 border-t pt-3",
+              )}
+            >
               <summary className="text-muted-foreground hover:text-foreground flex cursor-pointer list-none items-center gap-2 py-1 text-xs font-medium transition-colors [&::-webkit-details-marker]:hidden">
                 <ChevronDown
-                  className="size-3.5 transition-transform group-open:rotate-180"
+                  className="size-3.5 transition-transform duration-200 group-open:rotate-180"
                   aria-hidden="true"
                 />
                 Explore architecture and key components
               </summary>
-              <div className="mt-4 grid gap-6 lg:grid-cols-2">
+              <div className="overview-details-body mt-4 grid gap-6 lg:grid-cols-2">
                 <div className="space-y-5">
                   {briefing.description && (
                     <div>

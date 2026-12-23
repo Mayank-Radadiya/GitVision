@@ -31,7 +31,7 @@
  * geometry, just denser.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** Width used before measurement, and whenever measurement is unavailable. */
 export const FALLBACK_WIDTH = 640;
@@ -61,6 +61,12 @@ export function useElementSize(): ElementSize {
     if (!node) return;
     nodeRef.current = node;
 
+    const initial = Math.round(node.getBoundingClientRect().width);
+    if (initial > 0) {
+      setWidth(initial);
+      setMeasured(true);
+    }
+
     if (typeof ResizeObserver === "undefined") return;
 
     const observer = new ResizeObserver((entries) => {
@@ -79,6 +85,16 @@ export function useElementSize(): ElementSize {
 
     observer.observe(node);
     observerRef.current = observer;
+  }, []);
+
+  useLayoutEffect(() => {
+    const node = nodeRef.current;
+    if (!node) return;
+    const next = Math.round(node.getBoundingClientRect().width);
+    if (next > 0) {
+      setWidth(next);
+      setMeasured(true);
+    }
   }, []);
 
   useEffect(() => {

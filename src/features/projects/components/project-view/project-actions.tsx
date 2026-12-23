@@ -2,7 +2,9 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -35,6 +37,7 @@ export function useProjectActionController(
   const chatLock = useRef(false);
   const syncLock = useRef(false);
   const deleteLock = useRef(false);
+  const pendingPromptRef = useRef<string | null>(null);
   const deleteTrigger = useRef<HTMLElement | null>(null);
   const remove = trpc.project.delete.useMutation({
     // Deleting is not a flaky operation. Retrying it after a timeout risks a
@@ -82,53 +85,103 @@ export function useProjectActionController(
   });
   const chat = trpc.chat.create.useMutation({
     onSuccess: (data) => {
-      router.push(`/chat/${data.id}`);
+      const prompt = pendingPromptRef.current;
+      pendingPromptRef.current = null;
+      const href = prompt
+        ? `/chat/${data.id}?q=${encodeURIComponent(prompt)}`
+        : `/chat/${data.id}`;
+      router.push(href);
     },
-    onError: (error) =>
-      toast.error(error.message || "Couldn’t open a project chat"),
+    onError: (error) => {
+      pendingPromptRef.current = null;
+      toast.error(error.message || "Couldn’t open a project chat");
+    },
     onSettled: () => {
+      pendingPromptRef.current = null;
       chatLock.current = false;
     },
   });
   const canAsk = isSearchableIndexingStatus(status ?? "");
-  return {
-    canAsk,
-    asking: chat.isPending,
-    syncing: sync.isPending,
-    deleting: remove.isPending,
-    deleteOpen,
-    setDeleteOpen,
-    requestDelete: () => {
-      const active =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
-      deleteTrigger.current = active?.closest('[role="menu"]')
-        ? document.querySelector<HTMLElement>(
-            '[aria-label="Project actions menu"]',
-          )
-        : active;
-      setDeleteOpen(true);
-    },
-    restoreDeleteFocus: () => {
-      if (deleteTrigger.current?.isConnected) deleteTrigger.current.focus();
-    },
-    confirmDelete: () => {
-      if (deleteLock.current || syncLock.current) return;
-      deleteLock.current = true;
-      remove.mutate({ projectId });
-    },
-    syncProject: () => {
-      if (syncLock.current || deleteLock.current) return;
-      syncLock.current = true;
-      sync.mutate({ projectId });
-    },
-    askAI: () => {
+  const removeMutate = remove.mutate;
+  const syncMutate = sync.mutate;
+  const chatMutate = chat.mutate;
+
+  const requestDelete = useCallback(() => {
+    const active =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    deleteTrigger.current = active?.closest('[role="menu"]')
+      ? document.querySelector<HTMLElement>(
+          '[aria-label="Project actions menu"]',
+        )
+      : active;
+    setDeleteOpen(true);
+  }, []);
+
+  const restoreDeleteFocus = useCallback(() => {
+    if (deleteTrigger.current?.isConnected) deleteTrigger.current.focus();
+  }, []);
+
+  const confirmDelete = useCallback(() => {
+    if (deleteLock.current || syncLock.current) return;
+    deleteLock.current = true;
+    removeMutate({ projectId });
+  }, [projectId, removeMutate]);
+
+  const syncProject = useCallback(() => {
+    if (syncLock.current || deleteLock.current) return;
+    syncLock.current = true;
+    syncMutate({ projectId });
+  }, [projectId, syncMutate]);
+
+  const askAI = useCallback(() => {
+    if (!canAsk || chatLock.current || deleteLock.current) return;
+    pendingPromptRef.current = null;
+    chatLock.current = true;
+    chatMutate({ type: "project", projectId });
+  }, [canAsk, chatMutate, projectId]);
+
+  const askAIWithPrompt = useCallback(
+    (prompt: string) => {
       if (!canAsk || chatLock.current || deleteLock.current) return;
+      const trimmed = prompt.trim();
+      pendingPromptRef.current = trimmed.length > 0 ? trimmed : null;
       chatLock.current = true;
-      chat.mutate({ type: "project", projectId });
+      chatMutate({ type: "project", projectId });
     },
-  };
+    [canAsk, chatMutate, projectId],
+  );
+
+  return useMemo(
+    () => ({
+      canAsk,
+      asking: chat.isPending,
+      syncing: sync.isPending,
+      deleting: remove.isPending,
+      deleteOpen,
+      setDeleteOpen,
+      requestDelete,
+      restoreDeleteFocus,
+      confirmDelete,
+      syncProject,
+      askAI,
+      askAIWithPrompt,
+    }),
+    [
+      askAI,
+      askAIWithPrompt,
+      canAsk,
+      chat.isPending,
+      confirmDelete,
+      deleteOpen,
+      remove.isPending,
+      requestDelete,
+      restoreDeleteFocus,
+      sync.isPending,
+      syncProject,
+    ],
+  );
 }
 
 type ProjectActions = ReturnType<typeof useProjectActionController>;

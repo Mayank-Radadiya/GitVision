@@ -61,7 +61,7 @@ export function describeIndexHealth(
   const total = embedded + skipped + unconsidered;
   const searchable =
     total > 0
-      ? `${formatCount(embedded)} of ${formatCount(total)} files`
+      ? `${formatCount(embedded)} of ${formatCount(total)} ${total === 1 ? "file" : "files"}`
       : "no files counted";
 
   switch (status) {

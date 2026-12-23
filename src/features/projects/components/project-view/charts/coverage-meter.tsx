@@ -47,6 +47,8 @@ interface CoverageMeterProps {
   className?: string;
   /** Legend under the bar. Off where the numbers are already spelled out. */
   showLegend?: boolean;
+  /** Label for the unfilled track band (e.g. "Remaining" while indexing). */
+  remainderLabel?: string;
 }
 
 function CoverageMeter({
@@ -54,6 +56,7 @@ function CoverageMeter({
   progress,
   className,
   showLegend = true,
+  remainderLabel = "Not considered",
 }: CoverageMeterProps) {
   const total = bands.embedded + bands.skipped + bands.unconsidered;
   const coverage = total > 0 ? (bands.embedded / total) * 100 : 0;
@@ -86,12 +89,13 @@ function CoverageMeter({
 
       {progress !== null && progress !== undefined && progress < 100 && (
         <div className="text-muted-foreground flex items-center gap-2 text-[11px]">
+          <span className="shrink-0">Run progress</span>
           <div className="bg-muted/60 h-1 flex-1 overflow-hidden rounded-full">
             <motion.div
               className="bg-gv-wire h-full rounded-full"
               initial={{ width: 0 }}
               animate={{ width: `${Math.max(progress, 2)}%` }}
-              transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+              transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
             />
           </div>
           <span className="font-mono tabular-nums">{progress}%</span>
@@ -115,7 +119,7 @@ function CoverageMeter({
           {bands.unconsidered > 0 && (
             <LegendItem
               swatch="bg-muted-foreground/25"
-              label="Not considered"
+              label={remainderLabel}
               value={bands.unconsidered}
             />
           )}

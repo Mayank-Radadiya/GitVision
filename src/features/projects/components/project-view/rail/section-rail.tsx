@@ -55,14 +55,14 @@ function SectionRail({
   return (
     <nav
       aria-label="Project sections"
-      className="project-navigation border-border bg-background sticky top-0 z-20 border-b"
+      className="project-navigation border-border bg-background/90 sticky top-0 z-20 border-b backdrop-blur-md"
     >
-      <div className="mx-auto max-w-[1280px] px-4 md:px-8">
+      <div className="mx-auto max-w-[1280px] px-4 sm:px-6 lg:px-8">
         <div
           role="tablist"
           aria-orientation="horizontal"
           aria-label="Project sections"
-          className="flex scrollbar-none gap-5 overflow-x-auto sm:gap-6"
+          className="scrollbar-none flex gap-0.5 overflow-x-auto sm:gap-1.5"
         >
           {PROJECT_SECTIONS.map((section, index) => {
             const active = activeTab === section.id;
@@ -80,21 +80,39 @@ function SectionRail({
                 aria-selected={active}
                 aria-controls={tabPanelId(section.id)}
                 tabIndex={active ? 0 : -1}
+                title={
+                  section.id === "settings"
+                    ? "Project settings — rename, connection, and danger zone"
+                    : undefined
+                }
                 onKeyDown={onKeyDown}
                 onClick={() => onTabChange(section.id)}
                 className={cn(
-                  "group relative flex shrink-0 items-center gap-2 py-3.5 text-sm font-medium transition-colors",
+                  "group relative flex shrink-0 items-center gap-1.5 px-3 py-2.5 text-[13px] font-medium transition-colors duration-150",
                   active
                     ? "text-foreground"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <Icon className="size-3.5" aria-hidden="true" />
+                <Icon
+                  className={cn(
+                    "size-3.5 transition-colors duration-150",
+                    active
+                      ? "text-[var(--ws-accent-text)]"
+                      : "text-[var(--ws-subtle)] group-hover:text-muted-foreground",
+                  )}
+                  aria-hidden="true"
+                />
                 {section.label}
                 {count !== undefined && count > 0 && (
                   <span
-                    className="bg-muted rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
-                    aria-label={`${count} open`}
+                    className={cn(
+                      "rounded-full px-1.5 py-px font-mono text-[10px] leading-4 tabular-nums transition-colors duration-150",
+                      active
+                        ? "bg-[var(--ws-accent-soft)] text-[var(--ws-accent-text)]"
+                        : "bg-[var(--ws-surface-inset)] text-muted-foreground",
+                    )}
+                    aria-label={`${count} ${section.id === "files" ? "files" : "open"}`}
                   >
                     {count > 99 ? "99+" : count}
                   </span>
@@ -102,8 +120,8 @@ function SectionRail({
                 {active && (
                   <motion.span
                     layoutId="project-tab-indicator"
-                    className="bg-primary absolute inset-x-0 bottom-0 h-0.5"
-                    transition={{ duration: 0.15 }}
+                    className="bg-[var(--ws-accent-text)] absolute inset-x-2 bottom-0 h-[2px] rounded-full"
+                    transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
                   />
                 )}
               </button>

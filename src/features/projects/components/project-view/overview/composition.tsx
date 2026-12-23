@@ -30,9 +30,9 @@ function Composition({
   const [expanded, setExpanded] = useState(false);
   if (languages.length === 0)
     return (
-      <div className="py-3">
-        <p className="text-xs font-medium">No language data yet</p>
-        <p className="text-muted-foreground mt-1 text-[11px] leading-relaxed">
+      <div className="bg-[var(--ws-surface-inset)]/60 border-border rounded-lg border border-dashed px-4 py-3.5">
+        <p className="text-foreground text-xs font-medium">No language data yet</p>
+        <p className="text-muted-foreground mt-0.5 text-[11px] leading-relaxed">
           A source breakdown will appear when GitHub reports languages for this
           repository.
         </p>
@@ -98,8 +98,9 @@ function Composition({
               {entry.name}
             </span>
             {filesByLanguage.has(entry.name) && (
-              <span className="text-muted-foreground text-[10px] tabular-nums">
-                {formatCount(filesByLanguage.get(entry.name)!)} files
+              <span className="text-[var(--ws-subtle)] text-[10px] tabular-nums">
+                {formatCount(filesByLanguage.get(entry.name)!)}{" "}
+                {filesByLanguage.get(entry.name) === 1 ? "file" : "files"}
               </span>
             )}
             <span className="text-muted-foreground w-12 shrink-0 text-right font-mono text-[10px] tabular-nums">

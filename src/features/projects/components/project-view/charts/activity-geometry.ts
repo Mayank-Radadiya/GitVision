@@ -70,8 +70,8 @@ export interface ChartGeometry {
   xTickIndices: number[];
 }
 
-/** Padding inside the chart box. Right padding makes room for the y labels. */
-export const PLOT_PADDING = { top: 8, right: 26, bottom: 18, left: 0 } as const;
+/** Padding inside the chart box. Right padding makes room for y labels like "12.5k". */
+export const PLOT_PADDING = { top: 8, right: 34, bottom: 18, left: 0 } as const;
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));

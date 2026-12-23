@@ -119,6 +119,8 @@ function SegmentedBar({
               // Only the outermost visible band rounds the end it is on.
               index === 0 && "rounded-l-full",
               index === visible.length - 1 && "rounded-r-full",
+              index < visible.length - 1 &&
+                "shadow-[inset_-1px_0_0_var(--card)]",
             )}
             style={{
               width: bandWidth(segment.value, resolvedTotal),

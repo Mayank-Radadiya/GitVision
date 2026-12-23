@@ -2,6 +2,7 @@
 
 import { Badge } from "@/shared/components/ui/badge";
 import { Loader2 } from "lucide-react";
+import { cn } from "@/shared/lib/utils";
 
 interface IndexingStatusBadgeProps {
   embeddingStatus: string | null | undefined;
@@ -18,25 +19,41 @@ export function IndexingStatusBadge({
 }: IndexingStatusBadgeProps) {
   const waiting =
     embeddingStatus === "pending" || embeddingStatus === "processing";
+  const isReady = embeddingStatus === "completed";
+  const isPartial = embeddingStatus === "partial";
+  const isFailed = embeddingStatus === "failed";
   const total = totalFileCount || totalFiles;
-  const label =
-    embeddingStatus === "completed"
-      ? "AI ready"
-      : embeddingStatus === "partial"
-        ? total
-          ? `Partial index — indexed ${indexedFileCount ?? 0} of ${total} files`
-          : "Partial index — some files not indexed"
-        : embeddingStatus === "failed"
-          ? "Indexing failed"
-          : embeddingStatus === "processing"
-            ? "Indexing"
-            : embeddingStatus === "pending"
-              ? "Queued for indexing"
-              : "Index status unavailable";
+  const label = isReady
+    ? "AI ready"
+    : isPartial
+      ? total
+        ? `Partial index — indexed ${indexedFileCount ?? 0} of ${total} files`
+        : "Partial index — some files not indexed"
+      : isFailed
+        ? "Indexing failed"
+        : embeddingStatus === "processing"
+          ? "Indexing"
+          : embeddingStatus === "pending"
+            ? "Queued for indexing"
+            : "Index status unavailable";
+
   return (
     <Badge
       variant="outline"
-      className={`gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${embeddingStatus === "failed" ? "border-destructive/30 text-destructive" : "border-border bg-muted/40 text-foreground"}`}
+      className={cn(
+        "gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium",
+        isReady &&
+          "border-[var(--ws-ok-border)] bg-[var(--ws-ok-bg)] text-gv-moss",
+        (isPartial || waiting) &&
+          "border-[var(--ws-warn-border)] bg-[var(--ws-warn-bg)] text-gv-amber",
+        isFailed &&
+          "border-[var(--ws-bad-border)] bg-[var(--ws-bad-bg)] text-gv-ember",
+        !isReady &&
+          !isPartial &&
+          !waiting &&
+          !isFailed &&
+          "border-border bg-muted/60 text-muted-foreground",
+      )}
     >
       {waiting ? (
         <Loader2
@@ -45,7 +62,13 @@ export function IndexingStatusBadge({
         />
       ) : (
         <span
-          className={`size-1.5 rounded-full ${embeddingStatus === "failed" ? "bg-destructive" : embeddingStatus === "completed" ? "bg-primary" : "bg-muted-foreground"}`}
+          className={cn(
+            "size-1.5 shrink-0 rounded-full",
+            isReady && "bg-gv-moss",
+            isPartial && "bg-gv-amber",
+            isFailed && "bg-gv-ember",
+            !isReady && !isPartial && !isFailed && "bg-muted-foreground",
+          )}
           aria-hidden="true"
         />
       )}

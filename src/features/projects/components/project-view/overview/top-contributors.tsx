@@ -21,6 +21,8 @@ interface TopContributorsProps {
   contributors: ContributorRowData[];
   /** Commits in the same window across all authors, bots included. */
   totalCommitsInWindow?: number;
+  /** All-time contributor count from project metadata, shown when window is quiet. */
+  totalContributors?: number | null;
   windowLabel?: string;
   isLoading?: boolean;
   /**
@@ -57,6 +59,7 @@ function TopContributors({
   contributors,
   windowLabel = "this window",
   totalCommitsInWindow,
+  totalContributors,
   isLoading,
   hasFailed,
   onOpenTeam,
@@ -92,20 +95,41 @@ function TopContributors({
 
   if (contributors.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-6 text-center">
-        <Users
-          className="text-muted-foreground mb-2 size-5"
-          aria-hidden="true"
-        />
-        <p className="text-sm font-medium">
-          {totalCommitsInWindow === 0
-            ? "No activity in this period"
-            : "No contributor activity"}
-        </p>
-        <p className="text-muted-foreground mt-1 max-w-56 text-xs">
-          No contributor activity was found in {windowLabel}. Bot accounts are
-          excluded.
-        </p>
+      <div className="flex flex-1 flex-col justify-between gap-3">
+        <div className="bg-[var(--ws-surface-inset)]/45 border-border flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed px-4 py-5 text-center">
+          <span
+            className="border-border bg-card text-muted-foreground mb-2 flex size-8 shrink-0 items-center justify-center rounded-lg border"
+            aria-hidden="true"
+          >
+            <Users className="size-4" />
+          </span>
+          <p className="text-foreground text-xs font-medium">
+            {totalCommitsInWindow === 0
+              ? "No activity in this period"
+              : "No contributor activity"}
+          </p>
+          <p className="text-muted-foreground mt-0.5 max-w-xs text-[11px] leading-relaxed">
+            {totalContributors && totalContributors > 0
+              ? `No commits in ${windowLabel}. ${formatCount(totalContributors)} contributor${totalContributors === 1 ? "" : "s"} all time.`
+              : `No contributor activity was found in ${windowLabel}. Bot accounts are excluded.`}
+          </p>
+        </div>
+        {onOpenTeam && (
+          <div className="border-border/70 flex items-center justify-between gap-2 border-t pt-3 text-[11px]">
+            <span className="text-muted-foreground">
+              {totalContributors != null
+                ? `${formatCount(totalContributors)} all time`
+                : "Contributor list"}
+            </span>
+            <button
+              type="button"
+              onClick={onOpenTeam}
+              className="text-foreground hover:text-[var(--ws-accent-text)] focus-visible:ring-ring inline-flex shrink-0 items-center gap-1 rounded font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none"
+            >
+              View contributors
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -142,8 +166,10 @@ function TopContributors({
               <div className="bg-muted/40 mt-1 h-1 overflow-hidden rounded-full">
                 <div
                   className={cn(
-                    "h-full rounded-full",
-                    index === 0 ? "bg-primary" : "bg-primary/45",
+                    "h-full rounded-full transition-[width] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]",
+                    index === 0
+                      ? "bg-[var(--ws-accent-text)]"
+                      : "bg-[var(--ws-accent-text)]/45",
                   )}
                   style={{
                     width: `${Math.max((person.commits / max) * 100, 2)}%`,

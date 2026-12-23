@@ -13,6 +13,7 @@ import ProjectHeader from "./project-header";
 import SectionRail, { tabId, tabPanelId } from "./rail/section-rail";
 import ProjectError from "./project-error";
 import { SectionSkeleton } from "./workspace-skeleton";
+import OverviewDashboard from "./overview";
 import { OverviewSkeleton } from "./overview/overview-skeleton";
 import {
   PROJECT_COMMAND_EVENT,
@@ -29,12 +30,10 @@ import { SectionHeading, InlineError } from "./workspace-ui";
 import type { ProjectTab } from "@/features/projects/types/project.types";
 import type { ActivityWindow } from "./overview/activity-panel";
 
-// Overview gets its own skeleton because it is the only section whose loading
-// shape has to match a specific layout — the shared one is a generic 2-up grid
-// that would jump a screenful when insights resolve.
-const OverviewDashboard = dynamic(() => import("./overview"), {
-  loading: OverviewSkeleton,
-});
+// Secondary tabs stay code-split so initial load stays light; OverviewDashboard
+// is imported statically because it is the default route and the server already
+// prefetches its data — lazy-loading it would only add a chunk waterfall and a
+// skeleton flash after hydration.
 const CodeViewer = dynamic(() => import("./code-viewer"), {
   loading: SectionSkeleton,
 });
@@ -191,9 +190,12 @@ export default function ProjectPage() {
     );
 
   const work = insights?.work;
-  const railCounts = work
-    ? { issues: work.openIssues, "pull-requests": work.openPullRequests }
-    : undefined;
+  const railCounts = {
+    ...(work
+      ? { issues: work.openIssues, "pull-requests": work.openPullRequests }
+      : {}),
+    ...(project?.totalFiles ? { files: project.totalFiles } : {}),
+  };
 
   return (
     <MotionConfig reducedMotion="user" transition={{ duration: 0.2 }}>
@@ -223,7 +225,7 @@ export default function ProjectPage() {
             onTabChange={navigate}
             counts={railCounts}
           />
-          <div className="project-content mx-auto max-w-[1280px] px-4 pt-6 pb-12 md:px-8">
+          <div className="project-content mx-auto max-w-[1280px] px-4 pt-4 pb-12 sm:px-6 lg:px-8">
             {isError && project && (
               <div className="mb-5">
                 <InlineError
@@ -269,9 +271,11 @@ export default function ProjectPage() {
                             }}
                             githubUrl={project?.githubUrl}
                             onAskAI={actions.askAI}
+                            onAskAIWithPrompt={actions.askAIWithPrompt}
                             isAskingAI={actions.asking}
                             onSync={actions.syncProject}
                             isSyncing={actions.syncing}
+                            onOpenDetails={openDetails}
                             embeddingStatus={project?.embeddingStatus}
                             indexedFileCount={project?.indexedFileCount}
                             totalFileCount={project?.totalFileCount}
