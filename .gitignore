@@ -63,3 +63,4 @@ plan.md
 # testing token — a live session credential, so it must never be committed.
 # Re-generated on every `bun run test:e2e`.
 e2e/.auth/
+.originkit/

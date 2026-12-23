@@ -19,7 +19,7 @@ export function NavLink({ item, isActive }: NavLinkProps) {
           "relative cursor-pointer px-3 py-1.5 text-sm font-medium transition-colors duration-200",
           isActive
             ? "text-foreground"
-            : "text-muted-foreground/70 hover:text-foreground",
+            : "text-muted-foreground hover:text-foreground",
         )}
       >
         {item.name}

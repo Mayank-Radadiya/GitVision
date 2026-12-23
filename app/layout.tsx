@@ -33,15 +33,12 @@ const geistMono = Geist_Mono({
   preload: false,
 });
 
-// Bricolage Grotesque — the display face. One headline uses it, and it is the
-// only family here that is not also the body face, which is what makes the
-// hierarchy read as intentional rather than as a font stack that defaulted.
+// Bricolage Grotesque is the display face for the landing hero and project flow.
 const gvDisplay = Bricolage_Grotesque({
   variable: "--font-gv-display",
   subsets: ["latin"],
   display: "swap",
-  // It appears once, on a heading well below the fold. Preloading it would
-  // spend the connection the body face needs to paint.
+  // The fallback keeps headings visible during the font request.
   preload: false,
 });
 

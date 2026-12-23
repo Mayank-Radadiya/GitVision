@@ -683,39 +683,38 @@ body {
   }
 }
 
-/* Landing hero: local semantic aliases preserve the rest of the application.
- * Palette ratio: ~90% calm slate/paper · ~7% restrained light blue · ~3% semantic diff green/red. */
+/* Landing hero palette and workspace tokens. */
 .gitvision-hero {
-  --background: #f8fafc;
   --hero-seam: #ffffff;
-  --foreground: #0f172a;
+  --background: #f8f5ff;
+  --foreground: #1d1232;
   --card: #ffffff;
-  --card-foreground: #0f172a;
-  --muted: #eef2f7;
-  --muted-foreground: #475569;
-  --border: #dce3ee;
-  --hero-border-strong: #bac7da;
-  --primary: #1d4ed8;
+  --card-foreground: #1d1232;
+  --muted: #f0e9fa;
+  --muted-foreground: #59476f;
+  --border: #e3d8f0;
+  --hero-border-strong: #cbb7e6;
+  --primary: #6333bf;
   --primary-foreground: #ffffff;
-  --hero-surface-elevated: #f1f5f9;
-  --hero-surface-inset: #f4f7fb;
-  --hero-surface-glass: rgb(255 255 255 / 0.88);
-  --hero-accent: #0369a1;
-  --hero-accent-soft: #0284c7;
-  --hero-accent-muted: rgb(14 165 233 / 0.1);
-  --hero-accent-border: rgb(3 105 161 / 0.24);
-  --hero-cited-wash: rgb(14 165 233 / 0.1);
-  --hero-primary-top: #2563eb;
-  --hero-primary-bg: #1d4ed8;
-  --hero-primary-hover-bottom: #1e40af;
-  --hero-primary-disabled-bg: #e2e8f0;
-  --hero-primary-disabled-ink: #475569;
+  --hero-surface-elevated: #f6f0ff;
+  --hero-surface-inset: #f9f5ff;
+  --hero-surface-glass: #fcfaff;
+  --hero-accent: #6031b6;
+  --hero-accent-soft: #6b3cc2;
+  --hero-accent-muted: rgb(110 55 203 / 0.09);
+  --hero-accent-border: rgb(110 55 203 / 0.28);
+  --hero-cited-wash: rgb(110 55 203 / 0.09);
+  --hero-primary-top: #7944d5;
+  --hero-primary-bg: #6432b9;
+  --hero-primary-hover-bottom: #4f279b;
+  --hero-primary-disabled-bg: #ece3f7;
+  --hero-primary-disabled-ink: #59476f;
   --hero-primary-border: rgb(255 255 255 / 0.18);
   --hero-primary-border-hover: rgb(255 255 255 / 0.28);
-  --hero-primary-inset: rgb(191 219 254 / 0.45);
-  --hero-primary-shadow: rgb(15 23 42 / 0.16);
-  --hero-primary-glow: rgb(29 78 216 / 0.28);
-  --hero-primary-glow-hover: rgb(29 78 216 / 0.36);
+  --hero-primary-inset: rgb(233 214 255 / 0.45);
+  --hero-primary-shadow: rgb(43 22 80 / 0.16);
+  --hero-primary-glow: rgb(99 51 191 / 0.28);
+  --hero-primary-glow-hover: rgb(99 51 191 / 0.36);
   --hero-add: #116329;
   --hero-add-wash: rgb(17 99 41 / 0.06);
   --hero-remove: #be123c;
@@ -727,52 +726,46 @@ body {
   --hero-syntax-string: #0a3069;
   --hero-syntax-comment: #57606a;
   --hero-syntax-lineno: #57606a;
-  --hero-atmos-top: #eef6fd;
-  --hero-atmos-mid: #f8fafc;
-  --hero-dome: rgb(14 165 233 / 0.08);
-  --hero-dome-soft: rgb(56 189 248 / 0.05);
-  --hero-spotlight-wash: rgb(14 165 233 / 0.055);
-  --hero-grid-line: rgb(15 23 42 / 0.032);
-  --hero-noise-opacity: 0.02;
-  --hero-noise-blend: soft-light;
+  --hero-light-violet: #a272f2;
+  --hero-light-lilac: #bc97f8;
+  --hero-light-ice: #faf3ff;
+  --hero-light-opacity: 0.65;
   --hero-rim: rgb(255 255 255 / 0.92);
-  --hero-shadow: rgb(15 23 42 / 0.12);
-  --hero-bezel-edge: rgb(2 132 199 / 0.22);
-  --hero-dot-active: #0284c7;
+  --hero-shadow: rgb(47 24 79 / 0.28);
+  --hero-bezel-edge: #e5ccff;
+  --hero-dot-active: #7944d5;
   --ring: var(--hero-accent);
   color-scheme: light;
 }
 .dark .gitvision-hero {
-  --background: #0b0e14;
   --hero-seam: #0f0f12;
-  --foreground: #f0f4f8;
-  --card: #10141c;
-  --card-foreground: #f0f4f8;
-  --muted: #18202d;
-  --muted-foreground: #93a1b5;
-  --border: #222a38;
-  --hero-border-strong: #313c4f;
-  --primary: #1d4ed8;
-  --primary-foreground: #ffffff;
-  --hero-surface-elevated: #141923;
-  --hero-surface-inset: #0d1118;
-  --hero-surface-glass: rgb(16 20 28 / 0.86);
-  --hero-accent: #7cc0ff;
-  --hero-accent-soft: #7cc0ff;
-  --hero-accent-muted: rgb(124 192 255 / 0.12);
-  --hero-accent-border: rgb(124 192 255 / 0.3);
-  --hero-cited-wash: rgb(124 192 255 / 0.09);
-  --hero-primary-top: #2563eb;
-  --hero-primary-bg: #1d4ed8;
-  --hero-primary-hover-bottom: #1e40af;
-  --hero-primary-disabled-bg: #1c2432;
-  --hero-primary-disabled-ink: #8c9bb3;
+  --background: #090611;
+  --foreground: #f6f1ff;
+  --card: #141020;
+  --card-foreground: #f6f1ff;
+  --muted: #211832;
+  --muted-foreground: #c4b8d8;
+  --border: #342744;
+  --hero-border-strong: #72559b;
+  --hero-surface-elevated: #1d142e;
+  --hero-surface-inset: #100c1a;
+  --hero-surface-glass: #171024;
+  --hero-accent: #d0b5ff;
+  --hero-accent-soft: #c4a4ff;
+  --hero-accent-muted: rgb(193 153 255 / 0.12);
+  --hero-accent-border: rgb(193 153 255 / 0.35);
+  --hero-cited-wash: rgb(193 153 255 / 0.12);
+  --hero-primary-top: #864cdf;
+  --hero-primary-bg: #7339c7;
+  --hero-primary-hover-bottom: #5527a5;
+  --hero-primary-disabled-bg: #291d3b;
+  --hero-primary-disabled-ink: #c4b8d8;
   --hero-primary-border: rgb(255 255 255 / 0.14);
   --hero-primary-border-hover: rgb(255 255 255 / 0.24);
-  --hero-primary-inset: rgb(191 219 254 / 0.42);
+  --hero-primary-inset: rgb(233 214 255 / 0.42);
   --hero-primary-shadow: rgb(0 0 0 / 0.28);
-  --hero-primary-glow: rgb(37 99 235 / 0.38);
-  --hero-primary-glow-hover: rgb(29 78 216 / 0.46);
+  --hero-primary-glow: rgb(144 69 255 / 0.43);
+  --hero-primary-glow-hover: rgb(144 69 255 / 0.55);
   --hero-add: #3fb950;
   --hero-add-wash: rgb(63 185 80 / 0.08);
   --hero-remove: #f87171;
@@ -784,66 +777,65 @@ body {
   --hero-syntax-string: #a5d6ff;
   --hero-syntax-comment: #8b949e;
   --hero-syntax-lineno: #8b949e;
-  --hero-atmos-top: #101827;
-  --hero-atmos-mid: #0d121c;
-  --hero-dome: rgb(124 192 255 / 0.13);
-  --hero-dome-soft: rgb(56 189 248 / 0.06);
-  --hero-spotlight-wash: rgb(124 192 255 / 0.055);
-  --hero-grid-line: rgb(255 255 255 / 0.026);
-  --hero-noise-opacity: 0.028;
-  --hero-noise-blend: overlay;
-  --hero-rim: rgb(255 255 255 / 0.065);
-  --hero-shadow: rgb(0 0 0 / 0.62);
-  --hero-bezel-edge: rgb(124 192 255 / 0.28);
-  --hero-dot-active: #7cc0ff;
+  --hero-light-violet: #6020f5;
+  --hero-light-lilac: #a568ff;
+  --hero-light-ice: #ede1ff;
+  --hero-light-opacity: 0.86;
+  --hero-rim: rgb(237 225 255 / 0.1);
+  --hero-shadow: rgb(0 0 0 / 0.7);
+  --hero-bezel-edge: #c5a2ff;
+  --hero-dot-active: #c4a4ff;
   color-scheme: dark;
 }
 
-.gitvision-hero .hero-accent {
+.hero-accent {
   color: var(--hero-accent);
 }
 
-/* Realistic 4-layer atmosphere */
-.gitvision-hero .hero-atmosphere {
-  background: linear-gradient(
-    180deg,
-    var(--hero-atmos-top) 0%,
-    var(--hero-atmos-mid) 38%,
-    var(--background) 72%,
-    var(--hero-seam) 100%
-  );
+.hero-backdrop {
+  background: linear-gradient(to bottom, var(--background) 62%, var(--hero-seam));
 }
-.gitvision-hero .hero-horizon-dome {
+
+/* Soft vertical shafts converge into a lower, off-center sweep of light. */
+.hero-light-field {
+  height: clamp(46rem, 68vw, 60rem);
+  opacity: var(--hero-light-opacity);
   background:
-    radial-gradient(
-      ellipse 46% 42% at 50% 44%,
-      var(--hero-dome) 0%,
-      transparent 72%
-    ),
-    radial-gradient(
-      ellipse 34% 32% at 50% 20%,
-      var(--hero-dome-soft) 0%,
-      transparent 74%
-    );
+    radial-gradient(ellipse 39% 16% at 26% 80%, var(--hero-light-ice), transparent 100%),
+    radial-gradient(ellipse 53% 25% at 34% 77%, var(--hero-light-lilac), transparent 100%),
+    radial-gradient(ellipse 66% 38% at 43% 79%, var(--hero-light-violet), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 18%, #000 65%, transparent 100%);
 }
-.gitvision-hero .hero-grid {
-  background-image:
-    linear-gradient(to right, var(--hero-grid-line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--hero-grid-line) 1px, transparent 1px);
-  background-size: 24px 24px;
-  background-position: center top;
-  mask-image: radial-gradient(
-    ellipse 68% 52% at 50% 18%,
-    black 0%,
-    transparent 100%
-  );
+
+.hero-light-field::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 6% 60% at 11% 82%, var(--hero-light-violet), transparent 100%),
+    radial-gradient(ellipse 8% 58% at 22% 91%, var(--hero-light-lilac), transparent 100%),
+    radial-gradient(ellipse 8% 65% at 35% 94%, var(--hero-light-violet), transparent 100%),
+    radial-gradient(ellipse 10% 51% at 53% 98%, var(--hero-light-lilac), transparent 100%),
+    radial-gradient(ellipse 8% 58% at 71% 90%, var(--hero-light-violet), transparent 100%),
+    radial-gradient(ellipse 14% 48% at 84% 87%, var(--hero-light-lilac), transparent 100%);
+  filter: blur(18px);
+  opacity: 0.65;
 }
-.gitvision-hero .hero-grain {
-  opacity: var(--hero-noise-opacity);
-  mix-blend-mode: var(--hero-noise-blend);
+
+.hero-light-bloom {
+  height: clamp(37rem, 56vw, 51rem);
+  mask-image: linear-gradient(transparent 20%, black 48% 76%, transparent);
 }
-.gitvision-hero .hero-spotlight {
-  background: none;
+
+.hero-grain {
+  opacity: 0.1;
+  mix-blend-mode: soft-light;
+}
+
+@media (max-width: 39.99rem) {
+  .hero-light-field {
+    inset-inline: -40%;
+  }
 }
 
 /* Command bar & keycap */
@@ -889,7 +881,6 @@ body {
 /* Tactile stats rail */
 .gitvision-hero .hero-stats-rail {
   border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
 }
 
 /* Preview bezel: quiet single hairline highlight along the top edge */
@@ -1056,19 +1047,12 @@ body {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .gitvision-hero .hero-spotlight {
-    background: radial-gradient(
-      600px circle at var(--spotlight-x, 50%) var(--spotlight-y, 20%),
-      var(--hero-spotlight-wash),
-      transparent 70%
-    );
-  }
   .gitvision-hero .hero-btn-primary:hover:not(:disabled) {
     background-position: 0 100%;
     border-color: var(--hero-primary-border-hover);
     transform: translateY(-1px);
     box-shadow:
-      inset 0 1px 0 rgb(191 219 254 / 0.5),
+      inset 0 1px 0 var(--hero-primary-inset),
       0 2px 4px var(--hero-primary-shadow),
       0 10px 22px -6px var(--hero-primary-glow-hover);
   }

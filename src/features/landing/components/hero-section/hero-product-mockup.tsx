@@ -173,7 +173,7 @@ export function HeroProductMockup() {
   const mobileIndex = MOBILE_TABS.findIndex((t) => t.id === mobilePane);
 
   return (
-    <div className="relative mt-4 sm:mt-5">
+    <div className="relative mx-auto mt-3 max-w-[68rem]">
       <div className="hero-workbench-shell">
         <div
           role="region"

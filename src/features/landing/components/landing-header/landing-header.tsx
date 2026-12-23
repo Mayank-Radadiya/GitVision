@@ -2,10 +2,15 @@
 
 import { useState, useEffect, useCallback, memo } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/components/ui/button";
-import { MenuIcon, XIcon, ArrowRightIcon, ZapIcon } from "lucide-react";
+import {
+  GitBranch,
+  MenuIcon,
+  XIcon,
+  ArrowRightIcon,
+  ZapIcon,
+} from "lucide-react";
 import ModeToggle from "@/shared/components/theme/mode-toggle";
 import { useUser } from "@clerk/nextjs";
 import {
@@ -63,7 +68,7 @@ function LandingHeader() {
         <div
           className={cn(
             "transition-all duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]",
-            isScrolled
+            isScrolled || isMobileMenuOpen
               ? "bg-background/70 border-border/15 border-b shadow-[0_0_15px_rgba(0,0,0,0.04)] backdrop-blur-2xl"
               : "bg-transparent",
           )}
@@ -78,33 +83,29 @@ function LandingHeader() {
             <div className="via-primary/25 h-full bg-linear-to-r from-transparent to-transparent" />
           </div>
 
-          <nav className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
+          <nav className="mx-auto flex max-w-[76rem] items-center justify-between px-5 py-4 sm:px-6 lg:grid lg:grid-cols-[1fr_auto_1fr]">
             {/* Logo */}
-            <motion.div variants={childVariants} className="shrink-0">
-              <Link
-                href="/"
-                className="group flex cursor-pointer items-center gap-2.5"
-              >
-                <div className="bg-primary/10 ring-primary/20 group-hover:bg-primary/15 group-hover:ring-primary/30 group-hover:shadow-primary/25 relative flex h-9 w-9 items-center justify-center rounded-xl ring-1 transition-all duration-300 group-hover:shadow-[0_0_20px_-5px]">
-                  <Image
-                    src="/Github.svg"
-                    alt="GitVision"
-                    width={22}
-                    height={22}
-                    className="relative z-10 transition-transform duration-300 group-hover:scale-105"
-                  />
-                </div>
-                <span className="text-foreground text-lg font-semibold tracking-tight">
-                  Git
-                  <span className="text-primary">Vision</span>
+            <motion.div
+              variants={childVariants}
+              className="shrink-0 lg:justify-self-start"
+            >
+              <Link href="/" className="flex items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="flex size-9 items-center justify-center rounded-xl border border-violet-300/40 bg-linear-to-b from-violet-600 to-violet-800 text-white shadow-[inset_0_1px_0_#ffffff40,0_5px_16px_-6px_#7c3aedaa]"
+                >
+                  <GitBranch className="size-[18px]" />
+                </span>
+                <span className="font-gv-display text-foreground text-xl font-bold tracking-tight">
+                  GitVision
                 </span>
               </Link>
             </motion.div>
 
-            {/* Center nav — desktop pill */}
+            {/* Desktop navigation */}
             <motion.div
               variants={childVariants}
-              className="border-border/30 bg-muted/30 hidden items-center gap-1 rounded-full border px-1.5 py-1 md:flex"
+              className="hidden items-center gap-1 md:flex lg:gap-3"
             >
               {NAVIGATION.map((item) => (
                 <NavLink
@@ -116,7 +117,7 @@ function LandingHeader() {
             </motion.div>
 
             {/* Right section — desktop */}
-            <div className="hidden items-center gap-2 md:flex">
+            <div className="hidden items-center gap-2 md:flex lg:justify-self-end">
               <motion.div variants={childVariants}>
                 <GitHubStarBadge />
               </motion.div>
@@ -130,39 +131,40 @@ function LandingHeader() {
                 className="ml-0.5 flex items-center gap-2"
               >
                 {user ? (
-                  <Link href="/dashboard">
-                    <Button
-                      size="sm"
-                      className="shadow-primary/15 hover:shadow-primary/20 h-8 cursor-pointer rounded-full px-4 text-sm font-medium shadow-sm transition-all duration-200 hover:shadow-md"
-                    >
+                  <Button
+                    asChild
+                    size="sm"
+                    className="h-9 rounded-full bg-violet-700 px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-violet-800 dark:text-white"
+                  >
+                    <Link href="/dashboard">
                       <ZapIcon className="mr-1.5 h-3.5 w-3.5" />
                       Dashboard
-                    </Button>
-                  </Link>
+                    </Link>
+                  </Button>
                 ) : (
                   <>
-                    <Link href="/sign-in">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-muted-foreground hover:text-foreground h-8 cursor-pointer rounded-full px-3.5 text-sm font-medium transition-colors"
-                      >
-                        Log in
-                      </Button>
-                    </Link>
-                    <Link href="/sign-up">
-                      <Button
-                        size="sm"
-                        className="group bg-primary text-primary-foreground hover:bg-primary/90 shadow-primary/20 hover:shadow-primary/25 relative h-8 cursor-pointer overflow-hidden rounded-full px-4 text-sm font-medium shadow-sm transition-all duration-300 hover:shadow-lg"
-                      >
+                    <Button
+                      asChild
+                      variant="ghost"
+                      size="sm"
+                      className="text-muted-foreground hover:text-foreground h-9 rounded-full px-3.5 text-sm font-medium transition-colors"
+                    >
+                      <Link href="/sign-in">Log in</Link>
+                    </Button>
+                    <Button
+                      asChild
+                      size="sm"
+                      className="group relative h-9 overflow-hidden rounded-full border border-violet-300/25 bg-violet-700 px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-violet-800 dark:text-white"
+                    >
+                      <Link href="/sign-up">
                         {/* Shimmer effect */}
                         <span className="pointer-events-none absolute inset-0 -translate-x-full bg-linear-to-r from-transparent via-white/15 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
                         <span className="relative flex items-center gap-1">
                           Get Started
                           <ArrowRightIcon className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
                         </span>
-                      </Button>
-                    </Link>
+                      </Link>
+                    </Button>
                   </>
                 )}
               </motion.div>

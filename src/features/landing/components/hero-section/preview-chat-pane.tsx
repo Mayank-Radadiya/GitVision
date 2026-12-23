@@ -46,7 +46,7 @@ export function PreviewChatPane({
       <div className="flex flex-1 flex-col p-4">
         {/* Clickable question chips */}
         <div
-          className="mb-3.5 flex flex-wrap gap-1.5"
+          className="mb-2.5 flex flex-wrap gap-1.5"
           aria-label="Sample questions"
         >
           {questions.map((question) => {
@@ -75,7 +75,7 @@ export function PreviewChatPane({
           initial={false}
           animate={reducedMotion ? undefined : { opacity: [0.7, 1], y: [4, 0] }}
           transition={{ duration: T.feedback, ease: T.ease }}
-          className="border-border bg-[var(--hero-surface-inset)] text-foreground mb-3.5 rounded-xl border px-3.5 py-2.5 text-xs leading-5 font-medium"
+          className="border-border bg-[var(--hero-surface-inset)] text-foreground mb-2.5 rounded-xl border px-3.5 py-2.5 text-xs leading-5 font-medium"
           data-testid="hero-demo-query"
         >
           {activeQuestion.prompt}
@@ -110,7 +110,7 @@ export function PreviewChatPane({
 
         {/* Bidirectional citation buttons */}
         <div
-          className="mt-4 space-y-2"
+          className="mt-3 space-y-2"
           data-testid="hero-demo-citations"
         >
           {activeQuestion.citations.map((citation, index) => {

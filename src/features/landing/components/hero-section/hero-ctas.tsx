@@ -7,12 +7,12 @@ import { HeroReveal } from "./hero-motion";
 export function HeroCtas() {
   return (
     <HeroReveal
-      order={4}
-      className="mx-auto mt-1.5 flex max-w-xl flex-col justify-center gap-2.5 sm:flex-row sm:items-center sm:gap-3"
+      order={3}
+      className="mx-auto mt-5 flex flex-wrap justify-center gap-2.5 sm:gap-3"
     >
       <Link
         href="/sign-up"
-        className="hero-btn-primary group inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full px-6 text-sm font-semibold tracking-[-0.01em] sm:w-auto"
+        className="hero-btn-primary group inline-flex min-h-12 items-center justify-center gap-2 rounded-full px-4 text-xs font-semibold tracking-[-0.01em] sm:px-6 sm:text-sm"
       >
         <span aria-hidden="true" className="hero-btn-sheen" />
         <span className="relative">Get started for free</span>
@@ -23,11 +23,11 @@ export function HeroCtas() {
       </Link>
       <Link
         href="#features"
-        className="hero-btn-secondary group inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full px-5 text-sm font-medium sm:w-auto"
+        className="hero-btn-secondary group inline-flex min-h-12 items-center justify-center gap-2 rounded-full px-4 text-xs font-medium sm:px-5 sm:text-sm"
       >
         <span
           aria-hidden="true"
-          className="hero-btn-icon bg-muted text-muted-foreground flex size-5 items-center justify-center rounded-full transition-colors duration-150"
+          className="hero-btn-icon flex size-4 items-center justify-center text-[var(--hero-accent)] transition-colors duration-150"
         >
           <Play className="size-2.5 translate-x-[0.5px] fill-current" />
         </span>

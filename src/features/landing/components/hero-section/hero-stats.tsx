@@ -94,7 +94,7 @@ export function HeroStats() {
   );
 
   return (
-    <HeroReveal order={5} className="mx-auto mt-3.5 flex justify-center">
+    <HeroReveal order={5} className="mx-auto mt-2.5 flex justify-center">
       <div className="hero-stats-rail flex w-full max-w-[34rem] flex-col items-center sm:w-auto sm:max-w-none sm:flex-row sm:items-center">
         <div className="divide-border grid w-full grid-cols-3 divide-x sm:flex sm:w-auto sm:items-center">
           {STATS_DATA.map((stat) => (

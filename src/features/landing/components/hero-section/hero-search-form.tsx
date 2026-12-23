@@ -68,18 +68,18 @@ export function HeroSearchForm() {
   }
 
   return (
-    <HeroReveal order={3} className="mx-auto mt-3.5 max-w-[38rem] text-left">
+    <HeroReveal order={4} className="mx-auto mt-5 max-w-[36rem] text-left">
       <form onSubmit={handleSubmit} aria-busy={isSubmitting} noValidate>
         <div className="mb-1 flex items-center justify-between px-1">
           <label
             htmlFor="hero-repo-url"
-            className="text-muted-foreground font-mono text-[10px] font-medium tracking-[0.12em] uppercase"
+            className="text-muted-foreground text-xs font-medium"
           >
             Start with a repository
           </label>
           <span
             aria-hidden="true"
-            className="text-muted-foreground hidden font-mono text-[10px] sm:inline"
+            className="text-muted-foreground hidden text-xs sm:inline"
           >
             Public GitHub URL or owner/repo
           </span>
@@ -92,7 +92,7 @@ export function HeroSearchForm() {
           <div className="flex min-h-11 min-w-0 flex-1 items-center gap-3 pr-1 pl-2">
             <span
               aria-hidden="true"
-              className="border-border bg-[var(--hero-surface-elevated)] text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-lg border"
+              className="border-border text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-lg border bg-[var(--hero-surface-elevated)]"
             >
               <Github className="size-4" />
             </span>

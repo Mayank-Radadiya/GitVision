@@ -7,8 +7,5 @@ export const HERO_MOTION = {
   offset: 8,
   headline: 0.16,
   feedback: 0.15,
-  springs: {
-    spotlight: { stiffness: 75, damping: 26 },
-  },
   count: 0.6,
 } as const;
