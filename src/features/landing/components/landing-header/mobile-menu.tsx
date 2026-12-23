@@ -1,97 +1,106 @@
-import Link from "next/link";
-import { cn } from "@/shared/lib/utils";
-import { Button } from "@/shared/components/ui/button";
-import { ArrowRightIcon, ZapIcon } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
-import { mobileMenuVariants, mobileItemVariants } from "./variants";
+import { AnimatePresence, motion } from "framer-motion";
+import { ChevronRightIcon } from "lucide-react";
+import { NAVIGATION } from "./constants";
 import { GitHubStarBadge } from "./github-star-badge";
-import type { NavItem } from "./constants";
+import { NavActions } from "./nav-actions";
+import styles from "./landing-header.module.css";
 
 interface MobileMenuProps {
+  id: string;
   isOpen: boolean;
-  navigation: NavItem[];
   activeSection: string | null;
   isAuthenticated: boolean;
+  reduceMotion: boolean;
   onClose: () => void;
 }
 
 export function MobileMenu({
+  id,
   isOpen,
-  navigation,
   activeSection,
   isAuthenticated,
+  reduceMotion,
   onClose,
 }: MobileMenuProps) {
   return (
     <AnimatePresence>
       {isOpen && (
-        <motion.div
-          variants={mobileMenuVariants}
-          initial="closed"
-          animate="open"
-          exit="closed"
-          className="border-border/20 overflow-hidden border-t md:hidden"
-        >
-          <div className="space-y-0.5 px-3 py-3">
-            {navigation.map((item) => (
-              <motion.div key={item.name} variants={mobileItemVariants}>
-                <Link
-                  href={item.href}
-                  aria-current={
-                    activeSection === item.sectionId ? "page" : undefined
-                  }
-                  className={cn(
-                    "flex cursor-pointer items-center rounded-xl px-3 py-2.5 text-sm font-medium transition-colors",
-                    activeSection === item.sectionId
-                      ? "bg-muted/60 text-foreground"
-                      : "text-muted-foreground hover:bg-muted/30 hover:text-foreground",
-                  )}
-                  onClick={onClose}
-                >
-                  {item.name}
-                  {activeSection === item.sectionId && (
-                    <div className="bg-primary ml-auto h-1.5 w-1.5 rounded-full" />
-                  )}
-                </Link>
-              </motion.div>
-            ))}
-
-            <motion.div
-              variants={mobileItemVariants}
-              className="border-border/20 mt-2 space-y-2 border-t pt-3"
-            >
-              {isAuthenticated ? (
-                <Link href="/dashboard" onClick={onClose}>
-                  <Button className="h-11 w-full cursor-pointer justify-center rounded-xl font-medium">
-                    <ZapIcon className="mr-2 h-4 w-4" />
-                    Dashboard
-                  </Button>
-                </Link>
-              ) : (
-                <>
-                  <Link href="/sign-in" onClick={onClose}>
-                    <Button
-                      variant="ghost"
-                      className="text-muted-foreground h-11 w-full cursor-pointer justify-center rounded-xl"
+        <>
+          <motion.div
+            key="scrim"
+            aria-hidden="true"
+            className={styles.scrim}
+            initial={reduceMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={reduceMotion ? undefined : { opacity: 0 }}
+            transition={{ duration: reduceMotion ? 0 : 0.22, ease: "easeOut" }}
+            onClick={onClose}
+          />
+          <motion.div
+            key="sheet"
+            id={id}
+            className={styles.menu}
+            initial={reduceMotion ? false : { opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduceMotion ? undefined : { opacity: 0, y: -8 }}
+            transition={{
+              duration: reduceMotion ? 0 : 0.26,
+              ease: [0.22, 1, 0.36, 1],
+            }}
+          >
+            <div className={styles.menuInner}>
+              <ul className={styles.mobileList}>
+                {NAVIGATION.map((item, index) => {
+                  const isCurrent = activeSection === item.sectionId;
+                  return (
+                    <motion.li
+                      key={item.sectionId}
+                      initial={reduceMotion ? false : { opacity: 0, x: -10 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{
+                        duration: reduceMotion ? 0 : 0.26,
+                        delay: reduceMotion ? 0 : 0.04 + index * 0.045,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
                     >
-                      Log in
-                    </Button>
-                  </Link>
-                  <Link href="/sign-up" onClick={onClose}>
-                    <Button className="bg-primary text-primary-foreground hover:bg-primary/90 h-11 w-full cursor-pointer justify-center rounded-xl font-medium">
-                      Get Started Free
-                      <ArrowRightIcon className="ml-2 h-4 w-4" />
-                    </Button>
-                  </Link>
-                </>
-              )}
+                      <a
+                        href={item.href}
+                        aria-current={isCurrent ? "location" : undefined}
+                        className={styles.mobileLink}
+                        onClick={onClose}
+                      >
+                        <span>{item.name}</span>
+                        <ChevronRightIcon
+                          aria-hidden="true"
+                          className={styles.mobileArrow}
+                        />
+                      </a>
+                    </motion.li>
+                  );
+                })}
+              </ul>
 
-              <div className="flex items-center justify-center pt-1">
-                <GitHubStarBadge />
-              </div>
-            </motion.div>
-          </div>
-        </motion.div>
+              <motion.div
+                className={styles.menuFooter}
+                initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  duration: reduceMotion ? 0 : 0.28,
+                  delay: reduceMotion ? 0 : 0.16,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+              >
+                <NavActions
+                  isAuthenticated={isAuthenticated}
+                  reduceMotion={reduceMotion}
+                  onNavigate={onClose}
+                  inMenu
+                />
+                <GitHubStarBadge inMenu />
+              </motion.div>
+            </div>
+          </motion.div>
+        </>
       )}
     </AnimatePresence>
   );

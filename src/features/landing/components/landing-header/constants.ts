@@ -11,6 +11,3 @@ export const NAVIGATION: NavItem[] = [
 ];
 
 export const GITHUB_REPO_URL = "https://github.com/Mayank-Radadiya/GitVision";
-
-export const SCROLL_SPY_OFFSET = 100;
-export const MOBILE_BREAKPOINT = 768;

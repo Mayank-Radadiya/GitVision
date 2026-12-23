@@ -1,20 +1,50 @@
 import Link from "next/link";
-import { GithubIcon, StarIcon } from "lucide-react";
+import { ArrowUpRightIcon, GithubIcon, StarIcon } from "lucide-react";
 import { GITHUB_REPO_URL } from "./constants";
+import styles from "./landing-header.module.css";
 
-export function GitHubStarBadge() {
+export function GitHubStarBadge({ inMenu = false }: { inMenu?: boolean }) {
+  if (inMenu) {
+    return (
+      <Link
+        href={GITHUB_REPO_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="Star GitVision on GitHub"
+        className={styles.mobileRepoLink}
+      >
+        <span className="flex min-w-0 items-center gap-2.5">
+          <GithubIcon aria-hidden="true" className="size-4 shrink-0" />
+          <span className="truncate font-medium">Star on GitHub</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          <StarIcon
+            aria-hidden="true"
+            className={`${styles.starIcon} size-3.5`}
+          />
+          <ArrowUpRightIcon
+            aria-hidden="true"
+            className="size-3.5 opacity-60"
+          />
+        </span>
+      </Link>
+    );
+  }
+
   return (
     <Link
       href={GITHUB_REPO_URL}
       target="_blank"
       rel="noopener noreferrer"
-      className="group border-border/40 bg-background/50 text-muted-foreground hover:border-border hover:text-foreground inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-all duration-200"
+      aria-label="Star on GitHub"
+      className={styles.utilityLink}
     >
-      <GithubIcon className="h-3.5 w-3.5" />
-      <span className="hidden sm:inline">Star</span>
-      <span className="inline-flex items-center text-amber-500/80 transition-colors group-hover:text-amber-500 dark:text-amber-400/80 dark:group-hover:text-amber-400">
-        <StarIcon className="h-3 w-3 fill-current" />
-      </span>
+      <GithubIcon aria-hidden="true" className="size-[15px] shrink-0" />
+      <span className="hidden lg:inline">Star</span>
+      <StarIcon
+        aria-hidden="true"
+        className={`${styles.starIcon} size-3 shrink-0`}
+      />
     </Link>
   );
 }

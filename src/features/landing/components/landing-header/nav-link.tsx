@@ -1,36 +1,67 @@
-import Link from "next/link";
-import { cn } from "@/shared/lib/utils";
 import { motion } from "framer-motion";
-import { childVariants } from "./variants";
 import type { NavItem } from "./constants";
+import styles from "./landing-header.module.css";
 
 interface NavLinkProps {
   item: NavItem;
   isActive: boolean;
+  isHovered: boolean;
+  reduceMotion: boolean;
+  onHoverStart: () => void;
+  onHoverEnd: () => void;
 }
 
-export function NavLink({ item, isActive }: NavLinkProps) {
+export function NavLink({
+  item,
+  isActive,
+  isHovered,
+  reduceMotion,
+  onHoverStart,
+  onHoverEnd,
+}: NavLinkProps) {
   return (
-    <motion.div variants={childVariants}>
-      <Link
+    <li className="relative flex items-center">
+      <a
         href={item.href}
-        aria-current={isActive ? "page" : undefined}
-        className={cn(
-          "relative cursor-pointer px-3 py-1.5 text-sm font-medium transition-colors duration-200",
-          isActive
-            ? "text-foreground"
-            : "text-muted-foreground hover:text-foreground",
-        )}
+        aria-current={isActive ? "location" : undefined}
+        onMouseEnter={onHoverStart}
+        onFocus={onHoverStart}
+        onBlur={onHoverEnd}
+        className={styles.navLink}
       >
-        {item.name}
-        {isActive && (
+        {isHovered && !isActive && (
           <motion.span
-            layoutId="active-nav"
-            className="bg-muted/60 absolute inset-0 -z-10 rounded-full"
-            transition={{ type: "spring", stiffness: 350, damping: 30 }}
+            aria-hidden="true"
+            layoutId={reduceMotion ? undefined : "landing-nav-hover"}
+            className={styles.hoverPill}
+            transition={{
+              type: "spring",
+              stiffness: 460,
+              damping: 34,
+              mass: 0.65,
+            }}
           />
         )}
-      </Link>
-    </motion.div>
+        {isActive && (
+          <motion.span
+            aria-hidden="true"
+            layoutId={reduceMotion ? undefined : "landing-nav-active"}
+            className={styles.activePill}
+            transition={{
+              type: "spring",
+              stiffness: 400,
+              damping: 32,
+              mass: 0.72,
+            }}
+          />
+        )}
+        <span className={styles.rollMask}>
+          <span className={styles.rollText}>{item.name}</span>
+          <span aria-hidden="true" className={styles.rollClone}>
+            {item.name}
+          </span>
+        </span>
+      </a>
+    </li>
   );
 }

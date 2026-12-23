@@ -1,226 +1,209 @@
 "use client";
 
-import { useState, useEffect, useCallback, memo } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
-import { cn } from "@/shared/lib/utils";
-import { Button } from "@/shared/components/ui/button";
-import {
-  GitBranch,
-  MenuIcon,
-  XIcon,
-  ArrowRightIcon,
-  ZapIcon,
-} from "lucide-react";
-import ModeToggle from "@/shared/components/theme/mode-toggle";
 import { useUser } from "@clerk/nextjs";
 import {
   motion,
-  AnimatePresence,
-  LazyMotion,
-  domAnimation,
+  useReducedMotion,
+  useScroll,
+  useSpring,
+  useTransform,
+  useVelocity,
 } from "framer-motion";
 
-import { NAVIGATION, SCROLL_SPY_OFFSET, MOBILE_BREAKPOINT } from "./constants";
-import { useScrollSpy, useScrolled } from "./hooks";
-import { headerVariants, childVariants } from "./variants";
+import { NAVIGATION } from "./constants";
+import { useLandingScroll } from "./hooks";
 import { GitHubStarBadge } from "./github-star-badge";
+import { NavActions } from "./nav-actions";
 import { NavLink } from "./nav-link";
+import { NavThemeToggle } from "./nav-theme-toggle";
 import { MobileMenu } from "./mobile-menu";
+import styles from "./landing-header.module.css";
+
+const MOBILE_MENU_ID = "landing-mobile-menu";
 
 function LandingHeader() {
   const { user } = useUser();
-  const isScrolled = useScrolled();
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const activeSection = useScrollSpy(
-    NAVIGATION.map((n) => n.sectionId),
-    SCROLL_SPY_OFFSET,
-  );
+  const reduceMotion = useReducedMotion() === true;
+  const headerRef = useRef<HTMLElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const { isScrolled, activeSection } = useLandingScroll(headerRef);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [hoveredSection, setHoveredSection] = useState<string | null>(null);
 
-  const closeMobileMenu = useCallback(() => setIsMobileMenuOpen(false), []);
-  const toggleMobileMenu = useCallback(
-    () => setIsMobileMenuOpen((prev) => !prev),
-    [],
+  // Scroll-linked spring physics applied directly to `.bar` (never an ancestor)
+  // so Chromium backdrop-filter always blurs the live page behind it.
+  const { scrollY, scrollYProgress } = useScroll();
+  const smoothProgress = useSpring(scrollYProgress, {
+    stiffness: 220,
+    damping: 32,
+    restDelta: 0.001,
+  });
+  const scrollVelocity = useVelocity(scrollY);
+  const smoothVelocity = useSpring(scrollVelocity, {
+    stiffness: 240,
+    damping: 28,
+    mass: 0.5,
+  });
+  const floatOffset = useTransform(
+    smoothVelocity,
+    [-2200, 0, 2200],
+    [-3, 0, 3],
   );
+  const beamRotate = useTransform(smoothProgress, [0, 1], [0, 360]);
 
   useEffect(() => {
-    document.body.style.overflow = isMobileMenuOpen ? "hidden" : "";
+    if (!isMenuOpen) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const desktop = window.matchMedia("(min-width: 48rem)");
+    const dismissOutside = (event: Event) => {
+      if (
+        event.target instanceof Node &&
+        !navRef.current?.contains(event.target)
+      ) {
+        setIsMenuOpen(false);
+      }
+    };
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsMenuOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    };
+    const dismissOnDesktop = () => {
+      if (desktop.matches) setIsMenuOpen(false);
+    };
+
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("focusin", dismissOutside);
+    document.addEventListener("keydown", dismissOnEscape);
+    desktop.addEventListener("change", dismissOnDesktop);
     return () => {
-      document.body.style.overflow = "";
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("focusin", dismissOutside);
+      document.removeEventListener("keydown", dismissOnEscape);
+      desktop.removeEventListener("change", dismissOnDesktop);
     };
-  }, [isMobileMenuOpen]);
-
-  useEffect(() => {
-    const handleResize = () => {
-      if (window.innerWidth >= MOBILE_BREAKPOINT) setIsMobileMenuOpen(false);
-    };
-    window.addEventListener("resize", handleResize, { passive: true });
-    return () => window.removeEventListener("resize", handleResize);
-  }, []);
+  }, [isMenuOpen]);
 
   return (
-    <LazyMotion features={domAnimation}>
-      <motion.header
-        variants={headerVariants}
-        initial="hidden"
-        animate="visible"
-        className="fixed top-0 z-50 w-full"
-      >
-        <div
-          className={cn(
-            "transition-all duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]",
-            isScrolled || isMobileMenuOpen
-              ? "bg-background/70 border-border/15 border-b shadow-[0_0_15px_rgba(0,0,0,0.04)] backdrop-blur-2xl"
-              : "bg-transparent",
-          )}
+    <header
+      ref={headerRef}
+      className={styles.header}
+      data-scrolled={isScrolled}
+      data-menu-open={isMenuOpen}
+    >
+      <nav ref={navRef} aria-label="Primary" className={styles.nav}>
+        <motion.div
+          className={styles.bar}
+          style={reduceMotion ? undefined : { y: floatOffset }}
         >
-          {/* Gradient accent — visible on scroll */}
-          <div
-            className={cn(
-              "absolute inset-x-0 bottom-0 h-px transition-opacity duration-700",
-              isScrolled ? "opacity-100" : "opacity-0",
-            )}
-          >
-            <div className="via-primary/25 h-full bg-linear-to-r from-transparent to-transparent" />
-          </div>
+          {/* Scroll-driven 1px orbiting sapphire-cyan perimeter light beam */}
+          <span aria-hidden="true" className={styles.borderBeam}>
+            <motion.span
+              className={styles.borderBeamRotor}
+              style={reduceMotion ? undefined : { rotate: beamRotate }}
+            />
+          </span>
 
-          <nav className="mx-auto flex max-w-[76rem] items-center justify-between px-5 py-4 sm:px-6 lg:grid lg:grid-cols-[1fr_auto_1fr]">
-            {/* Logo */}
-            <motion.div
-              variants={childVariants}
-              className="shrink-0 lg:justify-self-start"
+          <div className={styles.inner}>
+            <Link
+              href="/"
+              onClick={() => setIsMenuOpen(false)}
+              className={`${styles.brand} ${styles.enterBrand}`}
             >
-              <Link href="/" className="flex items-center gap-2.5">
-                <span
-                  aria-hidden="true"
-                  className="flex size-9 items-center justify-center rounded-xl border border-violet-300/40 bg-linear-to-b from-violet-600 to-violet-800 text-white shadow-[inset_0_1px_0_#ffffff40,0_5px_16px_-6px_#7c3aedaa]"
-                >
-                  <GitBranch className="size-[18px]" />
-                </span>
-                <span className="font-gv-display text-foreground text-xl font-bold tracking-tight">
-                  GitVision
-                </span>
-              </Link>
-            </motion.div>
+              <span className={styles.logoTile} aria-hidden="true">
+                <span className={styles.logoGlint} />
+                <Image
+                  src="/Github.svg"
+                  alt=""
+                  width={20}
+                  height={20}
+                  priority
+                  className={styles.logoImage}
+                />
+              </span>
+              <span className={`${styles.brandName} font-gv-display`}>
+                Git<span className={styles.brandAccent}>Vision</span>
+              </span>
+            </Link>
 
-            {/* Desktop navigation */}
-            <motion.div
-              variants={childVariants}
-              className="hidden items-center gap-1 md:flex lg:gap-3"
+            <ul
+              onMouseLeave={() => setHoveredSection(null)}
+              className={`${styles.linkList} ${styles.enterLinks}`}
             >
               {NAVIGATION.map((item) => (
                 <NavLink
-                  key={item.name}
+                  key={item.sectionId}
                   item={item}
                   isActive={activeSection === item.sectionId}
+                  isHovered={hoveredSection === item.sectionId}
+                  reduceMotion={reduceMotion}
+                  onHoverStart={() => setHoveredSection(item.sectionId)}
+                  onHoverEnd={() =>
+                    setHoveredSection((current) =>
+                      current === item.sectionId ? null : current,
+                    )
+                  }
                 />
               ))}
-            </motion.div>
+            </ul>
 
-            {/* Right section — desktop */}
-            <div className="hidden items-center gap-2 md:flex lg:justify-self-end">
-              <motion.div variants={childVariants}>
+            <div className={`${styles.rightCluster} ${styles.enterActions}`}>
+              <div className={styles.utilityGroup}>
                 <GitHubStarBadge />
-              </motion.div>
-
-              <motion.div variants={childVariants}>
-                <ModeToggle />
-              </motion.div>
-
-              <motion.div
-                variants={childVariants}
-                className="ml-0.5 flex items-center gap-2"
-              >
-                {user ? (
-                  <Button
-                    asChild
-                    size="sm"
-                    className="h-9 rounded-full bg-violet-700 px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-violet-800 dark:text-white"
-                  >
-                    <Link href="/dashboard">
-                      <ZapIcon className="mr-1.5 h-3.5 w-3.5" />
-                      Dashboard
-                    </Link>
-                  </Button>
-                ) : (
-                  <>
-                    <Button
-                      asChild
-                      variant="ghost"
-                      size="sm"
-                      className="text-muted-foreground hover:text-foreground h-9 rounded-full px-3.5 text-sm font-medium transition-colors"
-                    >
-                      <Link href="/sign-in">Log in</Link>
-                    </Button>
-                    <Button
-                      asChild
-                      size="sm"
-                      className="group relative h-9 overflow-hidden rounded-full border border-violet-300/25 bg-violet-700 px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-violet-800 dark:text-white"
-                    >
-                      <Link href="/sign-up">
-                        {/* Shimmer effect */}
-                        <span className="pointer-events-none absolute inset-0 -translate-x-full bg-linear-to-r from-transparent via-white/15 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
-                        <span className="relative flex items-center gap-1">
-                          Get Started
-                          <ArrowRightIcon className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
-                        </span>
-                      </Link>
-                    </Button>
-                  </>
-                )}
-              </motion.div>
+                <span aria-hidden="true" className={styles.utilityDivider} />
+                <NavThemeToggle reduceMotion={reduceMotion} />
+              </div>
+              <NavActions
+                isAuthenticated={!!user}
+                reduceMotion={reduceMotion}
+              />
             </div>
 
-            {/* Mobile controls */}
-            <motion.div
-              variants={childVariants}
-              className="flex items-center gap-1.5 md:hidden"
-            >
-              <ModeToggle />
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-9 w-9 cursor-pointer rounded-xl"
-                onClick={toggleMobileMenu}
-                aria-label={isMobileMenuOpen ? "Close menu" : "Open menu"}
-                aria-expanded={isMobileMenuOpen}
+            <div className={`${styles.mobileControls} ${styles.enterActions}`}>
+              <NavThemeToggle reduceMotion={reduceMotion} standalone />
+              <button
+                ref={menuButtonRef}
+                type="button"
+                className={styles.menuButton}
+                aria-label={isMenuOpen ? "Close menu" : "Open menu"}
+                aria-expanded={isMenuOpen}
+                aria-controls={MOBILE_MENU_ID}
+                onClick={() => setIsMenuOpen((open) => !open)}
               >
-                <AnimatePresence mode="wait" initial={false}>
-                  {isMobileMenuOpen ? (
-                    <motion.div
-                      key="x"
-                      initial={{ rotate: -90, opacity: 0 }}
-                      animate={{ rotate: 0, opacity: 1 }}
-                      exit={{ rotate: 90, opacity: 0 }}
-                      transition={{ duration: 0.15 }}
-                    >
-                      <XIcon className="h-5 w-5" />
-                    </motion.div>
-                  ) : (
-                    <motion.div
-                      key="menu"
-                      initial={{ rotate: 90, opacity: 0 }}
-                      animate={{ rotate: 0, opacity: 1 }}
-                      exit={{ rotate: -90, opacity: 0 }}
-                      transition={{ duration: 0.15 }}
-                    >
-                      <MenuIcon className="h-5 w-5" />
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </Button>
-            </motion.div>
-          </nav>
+                <span aria-hidden="true" />
+                <span aria-hidden="true" />
+              </button>
+            </div>
+          </div>
 
-          <MobileMenu
-            isOpen={isMobileMenuOpen}
-            navigation={NAVIGATION}
-            activeSection={activeSection}
-            isAuthenticated={!!user}
-            onClose={closeMobileMenu}
-          />
-        </div>
-      </motion.header>
-    </LazyMotion>
+          {/* Single crisp spring-smoothed reading progress track */}
+          <span aria-hidden="true" className={styles.progressTrack}>
+            <motion.span
+              className={styles.progressFill}
+              style={{ scaleX: reduceMotion ? 0 : smoothProgress }}
+            />
+          </span>
+        </motion.div>
+
+        <MobileMenu
+          id={MOBILE_MENU_ID}
+          isOpen={isMenuOpen}
+          activeSection={activeSection}
+          isAuthenticated={!!user}
+          reduceMotion={reduceMotion}
+          onClose={() => setIsMenuOpen(false)}
+        />
+      </nav>
+    </header>
   );
 }
 
