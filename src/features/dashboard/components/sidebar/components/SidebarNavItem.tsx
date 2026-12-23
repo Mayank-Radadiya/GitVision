@@ -70,7 +70,7 @@ export function SidebarNavItem({
           layoutId={`sidebar-active-surface-${instanceId}`}
           transition={ACTIVE_INDICATOR_SPRING}
           aria-hidden="true"
-          className="absolute inset-0 rounded-xl border border-blue-500/40 bg-blue-500/10 dark:border-blue-500/45 dark:bg-blue-500/12"
+          className="absolute inset-0 rounded-xl border border-blue-500/20 bg-blue-500/[0.07] dark:border-blue-400/22 dark:bg-blue-500/[0.09]"
         />
       )}
 

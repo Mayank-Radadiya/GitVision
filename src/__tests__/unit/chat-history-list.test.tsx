@@ -18,6 +18,8 @@ type PageResult = {
 };
 
 let queryData: PageResult | undefined = undefined;
+let queryIsPlaceholderData = false;
+let queryIsFetching = false;
 const fetchMock = vi.fn();
 
 vi.mock("next/link", () => ({
@@ -53,6 +55,8 @@ vi.mock("@/src/lib/trpc/client", () => ({
         useQuery: () => ({
           data: queryData,
           isLoading: queryData === undefined,
+          isFetching: queryIsFetching,
+          isPlaceholderData: queryIsPlaceholderData,
           isError: false,
           refetch: vi.fn(),
         }),
@@ -89,6 +93,8 @@ const page2Item = {
 
 beforeEach(() => {
   queryData = undefined;
+  queryIsPlaceholderData = false;
+  queryIsFetching = false;
   fetchMock.mockReset();
 });
 
@@ -234,5 +240,81 @@ describe("ChatHistoryList pagination races", () => {
     expect(
       screen.getByRole("button", { name: "Load more conversations" }),
     ).toBeInTheDocument();
+  });
+
+  it("ignores placeholderData so stale cursors do not poison the new filter", async () => {
+    // Start on All with page 1 having a nextCursor.
+    queryData = {
+      items: [page1Item],
+      nextCursor: "2026-12-01T10:00:00.000Z",
+      nextCursorId: page1Item.id,
+    };
+    queryIsPlaceholderData = false;
+
+    const { rerender } = render(<ChatHistoryList />);
+    expect(
+      screen.getByRole("button", { name: "Load more conversations" }),
+    ).toBeInTheDocument();
+
+    // Switch to Codebase while TanStack Query holds All's data as placeholderData.
+    queryIsPlaceholderData = true;
+    queryIsFetching = true;
+    fireEvent.click(screen.getByRole("button", { name: "Codebase" }));
+    expect(
+      screen.queryByRole("button", { name: "Load more conversations" }),
+    ).not.toBeInTheDocument();
+
+    // Now Codebase resolves with a real cursor (no more pages -> null).
+    queryData = {
+      items: [page2Item],
+      nextCursor: "2026-11-30T10:00:00.000Z",
+      nextCursorId: page2Item.id,
+    };
+    queryIsPlaceholderData = false;
+    queryIsFetching = false;
+    rerender(<ChatHistoryList className="resolved" />);
+
+    // Must seed Codebase's real cursor, not ignore it because placeholderData fired early.
+    expect(
+      screen.getByRole("button", { name: "Load more conversations" }),
+    ).toBeInTheDocument();
+
+    fetchMock.mockResolvedValueOnce({
+      items: [],
+      nextCursor: null,
+      nextCursorId: null,
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Load more conversations" }),
+    );
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "project",
+          cursor: "2026-11-30T10:00:00.000Z",
+          cursorId: page2Item.id,
+        }),
+      );
+    });
+  });
+
+  it("focuses search on `/` outside inputs and ignores `/` inside text inputs", () => {
+    render(
+      <div>
+        <textarea aria-label="Composer" />
+        <ChatHistoryList initialChats={[page1Item]} />
+      </div>,
+    );
+
+    const search = screen.getByRole("textbox", { name: "Search conversations" });
+    const composer = screen.getByRole("textbox", { name: "Composer" });
+
+    composer.focus();
+    fireEvent.keyDown(composer, { key: "/" });
+    expect(document.activeElement).toBe(composer);
+
+    composer.blur();
+    fireEvent.keyDown(document.body, { key: "/" });
+    expect(document.activeElement).toBe(search);
   });
 });

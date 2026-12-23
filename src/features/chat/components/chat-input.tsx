@@ -56,8 +56,8 @@ export function ChatInput({
   return (
     <div
       className={cn(
-        "border-border bg-card focus-within:border-primary/50 focus-within:ring-primary/15 rounded-2xl border shadow-xs transition-all focus-within:ring-2",
-        overLimit && "border-destructive focus-within:border-destructive",
+        "border-border bg-card rounded-2xl border shadow-xs transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-blue-500/50 focus-within:ring-2 focus-within:ring-blue-500/12 dark:border-white/[0.08] dark:bg-[#15151a] dark:focus-within:border-blue-400/45 dark:focus-within:ring-blue-500/15",
+        overLimit && "border-destructive focus-within:border-destructive focus-within:ring-destructive/15",
         className,
       )}
     >

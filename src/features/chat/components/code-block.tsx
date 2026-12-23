@@ -10,6 +10,7 @@ interface CodeBlockProps {
   children: ReactNode;
   language?: string;
   className?: string;
+  isStreaming?: boolean;
 }
 
 const LANG_ALIASES: Record<string, string> = {
@@ -107,7 +108,12 @@ function cacheTokens(key: string, lines: ThemedToken[][]): void {
   tokenCache.set(key, lines);
 }
 
-export function CodeBlock({ children, language, className }: CodeBlockProps) {
+export function CodeBlock({
+  children,
+  language,
+  className,
+  isStreaming = false,
+}: CodeBlockProps) {
   const [copied, setCopied] = useState(false);
   const [wrap, setWrap] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -171,7 +177,11 @@ export function CodeBlock({ children, language, className }: CodeBlockProps) {
           defaultColor: "light",
         });
 
-        cacheTokens(cacheKey, result.tokens);
+        // Defer LRU cache writes while tokens are still streaming to avoid
+        // thrashing the cache with ephemeral partial code snapshots.
+        if (!isStreaming) {
+          cacheTokens(cacheKey, result.tokens);
+        }
         if (!cancelled) setTokens(result.tokens);
       } catch {
         if (!cancelled) setTokens(null);
@@ -182,7 +192,7 @@ export function CodeBlock({ children, language, className }: CodeBlockProps) {
     return () => {
       cancelled = true;
     };
-  }, [cacheKey, resolvedLang, textContent]);
+  }, [cacheKey, resolvedLang, textContent, isStreaming]);
 
   const handleCopy = async () => {
     try {

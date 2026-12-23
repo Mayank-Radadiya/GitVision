@@ -93,7 +93,7 @@ export function IndexingStatusBanner({
     return (
       <div
         className={cn(
-          "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/5",
+          "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.06]",
           compact ? "px-3 py-2" : "px-3.5 py-2.5",
           className,
         )}
@@ -184,7 +184,7 @@ export function IndexingStatusBanner({
   return (
     <div
       className={cn(
-        "border-border bg-muted/40 flex flex-wrap items-center justify-between gap-2 rounded-lg border",
+        "border-border bg-muted/40 flex flex-wrap items-center justify-between gap-2 rounded-xl border dark:border-white/[0.07] dark:bg-[#1e1e24]/70",
         compact ? "px-3 py-2" : "px-3.5 py-2.5",
         className,
       )}

@@ -412,19 +412,34 @@ export async function POST(req: Request) {
     // after the user message was inserted and the credit spent, so an
     // unauthorized request burned a credit and left an orphaned user turn.
     // ProjectAccessError is converted to a 404 by the outer catch.
+    // Reuse the returned row below instead of querying `projectTables` twice.
+    let projectInfo: {
+      projectName: string;
+      embeddingStatus: string;
+      estimatedTokens: number | null;
+    } | null = null;
+
     if (mode === "project" && projectId) {
-      await assertProjectOwnership(projectId, userId);
+      const ownedProject = await assertProjectOwnership(projectId, userId);
+      projectInfo = {
+        projectName: ownedProject.projectName,
+        embeddingStatus: ownedProject.embeddingStatus,
+        estimatedTokens: ownedProject.estimatedTokens,
+      };
     }
 
     // Authorize chat ownership AND verify chat mode/project isolation BEFORE
     // any write or credit charge so a caller cannot cross-contaminate a chat
     // belonging to another project (or a general chat).
+    // Capture `title` here to eliminate a redundant SELECT before auto-rename.
+    let initialChatTitle: string | null = null;
     if (chatId) {
       const [chat] = await db
         .select({
           userId: projectChats.userId,
           projectId: projectChats.projectId,
           type: projectChats.type,
+          title: projectChats.title,
         })
         .from(projectChats)
         .where(eq(projectChats.id, chatId))
@@ -452,6 +467,7 @@ export async function POST(req: Request) {
           },
         );
       }
+      initialChatTitle = chat.title ?? null;
     }
 
     // Enforce the credit budget BEFORE inserting the user message so an
@@ -543,29 +559,7 @@ export async function POST(req: Request) {
       }
     }
 
-    // `embeddingStatus` is NOT NULL in the schema; the earlier `string | null`
-    // annotation here was stale and only survived because the readiness check
-    // was an inline `!==` comparison, which tolerates null without noticing.
-    let projectInfo: {
-      projectName: string;
-      embeddingStatus: string;
-      estimatedTokens: number | null;
-    } | null = null;
-
-    if (mode === "project" && projectId) {
-      const [project] = await db
-        .select({
-          projectName: projectTables.projectName,
-          embeddingStatus: projectTables.embeddingStatus,
-          estimatedTokens: projectTables.estimatedTokens,
-        })
-        .from(projectTables)
-        .where(eq(projectTables.id, projectId))
-        .limit(1);
-
-      projectInfo = project ?? null;
-    }
-
+    // Project metadata was already read by `assertProjectOwnership` above.
     let activeRetrievalPath: "rag" | "small-dump" | "not-indexed" = "not-indexed";
 
     // The credit is charged before the model runs, so a turn that never
@@ -818,12 +812,6 @@ export async function POST(req: Request) {
               }
 
               try {
-                const [chat] = await db
-                  .select({ title: projectChats.title })
-                  .from(projectChats)
-                  .where(eq(projectChats.id, chatId))
-                  .limit(1);
-
                 // Only the placeholders this app actually writes. `chat.create`
                 // (src/features/chat/server/router/chat.ts:58) supplies one of
                 // these two whenever the caller supplies no title, and it is the
@@ -833,9 +821,11 @@ export async function POST(req: Request) {
                 // path, and a user who deliberately named their chat "New Chat"
                 // had it overwritten on their first turn. A row that somehow
                 // arrives on the column default simply keeps that title.
+                // Reuses `initialChatTitle` captured during the ownership check,
+                // while the guarded WHERE keeps concurrent renames safe.
                 if (
-                  chat?.title === "General Chat" ||
-                  chat?.title === "Project Chat"
+                  initialChatTitle === "General Chat" ||
+                  initialChatTitle === "Project Chat"
                 ) {
                   const autoTitle = userMessage
                     .replace(/\s+/g, " ")

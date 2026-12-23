@@ -3,7 +3,7 @@
 import Link from "next/link";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { User, Bot, Copy, Check, FileText, ChevronDown } from "lucide-react";
-import { useState } from "react";
+import { createContext, memo, useContext, useState } from "react";
 import { cn } from "@/shared/lib/utils";
 import { CodeBlock } from "./code-block";
 import { Badge } from "@/src/shared/components/ui/badge";
@@ -25,32 +25,47 @@ interface ChatMessageProps {
 
 const INITIAL_VISIBLE_CITATIONS = 6;
 
+// Context lets module-hoisted MARKDOWN_COMPONENTS pass the streaming flag into
+// CodeBlock without changing component identity (no unmount/remount flicker).
+const StreamingMessageContext = createContext(false);
+
+function MarkdownCode({
+  className,
+  children,
+  ...props
+}: React.HTMLAttributes<HTMLElement>) {
+  const isStreaming = useContext(StreamingMessageContext);
+  const match = /language-([\w.+#-]+)/.exec(className || "");
+  const hasNewline = typeof children === "string" && children.includes("\n");
+  const isInline = !match && !className && !hasNewline;
+
+  if (isInline) {
+    return (
+      <code
+        className="border-border bg-muted text-foreground rounded-md border px-1.5 py-0.5 font-mono text-[12.5px] dark:border-white/[0.08] dark:bg-[#1e1e24]"
+        {...props}
+      >
+        {children}
+      </code>
+    );
+  }
+
+  return (
+    <CodeBlock
+      language={match?.[1]}
+      className={className}
+      isStreaming={isStreaming}
+    >
+      {children}
+    </CodeBlock>
+  );
+}
+
 // Hoisted to module scope so re-renders during streaming (or typing in the
 // composer) keep component identities stable and never unmount/remount CodeBlock
 // — preserving Shiki tokens, wrap toggle, and post-click "Copied" feedback.
 const MARKDOWN_COMPONENTS: Components = {
-  code({ className, children, ...props }) {
-    const match = /language-([\w.+#-]+)/.exec(className || "");
-    const hasNewline = typeof children === "string" && children.includes("\n");
-    const isInline = !match && !className && !hasNewline;
-
-    if (isInline) {
-      return (
-        <code
-          className="border-border bg-muted text-foreground rounded-md border px-1.5 py-0.5 font-mono text-[12.5px]"
-          {...props}
-        >
-          {children}
-        </code>
-      );
-    }
-
-    return (
-      <CodeBlock language={match?.[1]} className={className}>
-        {children}
-      </CodeBlock>
-    );
-  },
+  code: MarkdownCode,
   pre({ children }) {
     return <>{children}</>;
   },
@@ -237,7 +252,7 @@ function CitationBadge({
   );
 }
 
-export function ChatMessage({
+export const ChatMessage = memo(function ChatMessage({
   role,
   content,
   relatedFiles,
@@ -348,8 +363,8 @@ export function ChatMessage({
           className={cn(
             "relative min-w-0 rounded-2xl px-4 py-3 text-sm",
             isUser
-              ? "bg-primary text-primary-foreground rounded-tr-sm shadow-xs"
-              : "border-border bg-card text-card-foreground w-full rounded-tl-sm border shadow-xs",
+              ? "bg-blue-600 text-white rounded-tr-sm shadow-xs dark:bg-blue-600/90"
+              : "border-border bg-card text-card-foreground w-full rounded-tl-sm border shadow-xs dark:border-white/[0.07] dark:bg-[#15151a]",
           )}
         >
           {isUser ? (
@@ -357,17 +372,19 @@ export function ChatMessage({
               {content}
             </p>
           ) : (
-            <div className="chat-markdown max-w-none min-w-0">
-              <ReactMarkdown components={MARKDOWN_COMPONENTS}>
-                {content}
-              </ReactMarkdown>
-              {isStreaming && (
-                <span
-                  aria-hidden="true"
-                  className="bg-primary ml-0.5 inline-block h-4 w-0.5 animate-pulse rounded-full align-middle"
-                />
-              )}
-            </div>
+            <StreamingMessageContext.Provider value={Boolean(isStreaming)}>
+              <div className="chat-markdown max-w-none min-w-0">
+                <ReactMarkdown components={MARKDOWN_COMPONENTS}>
+                  {content}
+                </ReactMarkdown>
+                {isStreaming && (
+                  <span
+                    aria-hidden="true"
+                    className="bg-primary ml-0.5 inline-block h-4 w-0.5 animate-pulse rounded-full align-middle"
+                  />
+                )}
+              </div>
+            </StreamingMessageContext.Provider>
           )}
         </div>
 
@@ -396,4 +413,4 @@ export function ChatMessage({
       </div>
     </div>
   );
-}
+});

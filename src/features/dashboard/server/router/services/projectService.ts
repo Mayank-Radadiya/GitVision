@@ -850,6 +850,23 @@ export function createProjectService() {
     },
 
     /**
+     * Minimal project payload for the `/chat` selector and history filter.
+     * Avoids pulling stats, briefings, language breakdowns, and URLs.
+     */
+    async getChatOptions(userId: string) {
+      return db
+        .select({
+          id: projectTables.id,
+          name: projectTables.projectName,
+          embeddingStatus: projectTables.embeddingStatus,
+          totalFiles: projectTables.totalFiles,
+        })
+        .from(projectTables)
+        .where(eq(projectTables.ownerId, userId))
+        .orderBy(desc(projectTables.createdAt));
+    },
+
+    /**
      * PERF FIX: getDashboardInfo — eliminated the COUNT(*) JOIN on project_files.
      *
      * OLD: `SELECT count(*) FROM project_files INNER JOIN projects ...`

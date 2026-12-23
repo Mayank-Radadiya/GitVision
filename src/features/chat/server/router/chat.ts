@@ -14,6 +14,7 @@ import {
 import { eq, and, desc, lt, like, or, sql } from "drizzle-orm";
 import { assertProjectOwnership } from "@/src/lib/guards";
 import { parsePackageJsonDeps } from "@/src/features/chat/lib/starter-chips";
+import { formatChatPreview } from "@/src/features/chat/lib/preview";
 
 const DEFAULT_CHAT_LIMIT = 30;
 const MAX_CHAT_LIMIT = 100;
@@ -165,47 +166,55 @@ export const chatRouter = createTRPCRouter({
         }
       }
 
-      // Single query with project metadata and correlated preview/count subqueries
-      // (served by `messages_chat_id_created_at_id_idx` with zero N+1).
+      // Single query with project metadata, message count, and a single
+      // LEFT JOIN LATERAL for the latest message preview + role (served by
+      // `messages_chat_id_created_at_id_idx` with zero N+1).
       const rows = await db
         .select({
           id: projectChats.id,
-          projectId: projectChats.projectId,
-          userId: projectChats.userId,
-          type: projectChats.type,
           title: projectChats.title,
-          createdAt: projectChats.createdAt,
-          updatedAt: projectChats.updatedAt,
+          type: projectChats.type,
+          projectId: projectChats.projectId,
           projectName: projectTables.projectName,
-          embeddingStatus: projectTables.embeddingStatus,
+          updatedAt: projectChats.updatedAt,
           messageCount: sql<number>`(
             SELECT count(*)::int
             FROM ${chatMessages}
             WHERE ${chatMessages.chatId} = ${projectChats.id}
           )`.mapWith(Number),
-          lastMessagePreview: sql<string | null>`(
-            SELECT left(${chatMessages.content}, 160)
-            FROM ${chatMessages}
-            WHERE ${chatMessages.chatId} = ${projectChats.id}
-            ORDER BY ${chatMessages.createdAt} DESC, ${chatMessages.id} DESC
-            LIMIT 1
-          )`,
-          lastMessageRole: sql<string | null>`(
-            SELECT ${chatMessages.role}
-            FROM ${chatMessages}
-            WHERE ${chatMessages.chatId} = ${projectChats.id}
-            ORDER BY ${chatMessages.createdAt} DESC, ${chatMessages.id} DESC
-            LIMIT 1
-          )`,
+          lastMessageRaw: sql<string | null>`last_msg.content`,
+          lastMessageRole: sql<string | null>`last_msg.role`,
         })
         .from(projectChats)
         .leftJoin(projectTables, eq(projectChats.projectId, projectTables.id))
+        .leftJoin(
+          sql`LATERAL (
+            SELECT left(${chatMessages.content}, 240) AS content,
+                   ${chatMessages.role} AS role
+            FROM ${chatMessages}
+            WHERE ${chatMessages.chatId} = ${projectChats.id}
+            ORDER BY ${chatMessages.createdAt} DESC, ${chatMessages.id} DESC
+            LIMIT 1
+          ) AS last_msg`,
+          sql`true`,
+        )
         .where(and(...conditions))
         .orderBy(desc(projectChats.updatedAt), desc(projectChats.id))
         .limit(limit + 1);
 
       const hasMore = rows.length > limit;
-      const items = hasMore ? rows.slice(0, limit) : rows;
+      const pageRows = hasMore ? rows.slice(0, limit) : rows;
+      const items = pageRows.map((row) => ({
+        id: row.id,
+        title: row.title,
+        type: row.type,
+        projectId: row.projectId,
+        projectName: row.projectName,
+        messageCount: row.messageCount,
+        previewSnippet: formatChatPreview(row.lastMessageRaw),
+        lastMessageRole: row.lastMessageRole,
+        updatedAt: row.updatedAt,
+      }));
       const last = items[items.length - 1];
 
       return {
@@ -215,6 +224,30 @@ export const chatRouter = createTRPCRouter({
         nextCursorId:
           hasMore && last ? last.id : null,
       };
+    }),
+
+  getTitle: protectedProcedure
+    .input(z.object({ chatId: z.uuid() }))
+    .query(async ({ input, ctx }) => {
+      const [chat] = await db
+        .select({
+          id: projectChats.id,
+          title: projectChats.title,
+        })
+        .from(projectChats)
+        .where(
+          and(
+            eq(projectChats.id, input.chatId),
+            eq(projectChats.userId, ctx.userId),
+          ),
+        )
+        .limit(1);
+
+      if (!chat) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Chat not found" });
+      }
+
+      return chat;
     }),
 
   getById: protectedProcedure
@@ -239,7 +272,6 @@ export const chatRouter = createTRPCRouter({
         .select({
           id: projectChats.id,
           projectId: projectChats.projectId,
-          userId: projectChats.userId,
           type: projectChats.type,
           title: projectChats.title,
           createdAt: projectChats.createdAt,
@@ -269,8 +301,15 @@ export const chatRouter = createTRPCRouter({
 
       // Take the newest N messages (tie-broken by id), then flip them back to
       // chronological order so the AI SDK sees the conversation in order.
+      // Narrow column projection avoids shipping redundant `chatId` per message.
       const newest = await db
-        .select()
+        .select({
+          id: chatMessages.id,
+          role: chatMessages.role,
+          content: chatMessages.content,
+          relatedFiles: chatMessages.relatedFiles,
+          createdAt: chatMessages.createdAt,
+        })
         .from(chatMessages)
         .where(eq(chatMessages.chatId, input.chatId))
         .orderBy(desc(chatMessages.createdAt), desc(chatMessages.id))
@@ -283,14 +322,12 @@ export const chatRouter = createTRPCRouter({
       const ordered = [...slice].reverse();
       const oldest = ordered[0];
 
-      // Dependency names for the starter chips. There is no `dependencies`
-      // column — ingestion never parsed one — so the source of truth is the
-      // `package.json` the tarball extractor already stored in `project_files`.
-      // A repo with no `package.json` (Go, Rust) simply has no chips gated on
-      // dependencies, so the miss is the normal path, not an error.
-      const dependencies = chat.projectId
-        ? await getProjectDependencies(chat.projectId)
-        : [];
+      // Dependency names only feed the empty-state starter chips (F-03).
+      // Skip the manifest query whenever the thread already has messages.
+      const dependencies =
+        ordered.length === 0 && chat.projectId
+          ? await getProjectDependencies(chat.projectId)
+          : [];
 
       // The UI wants language *names*; `color`/`size`/`percentage` are a
       // rendering detail of the overview widget. Ordered by share so the
@@ -350,7 +387,13 @@ export const chatRouter = createTRPCRouter({
 
       const cursorDate = new Date(input.beforeCreatedAt);
       const older = await db
-        .select()
+        .select({
+          id: chatMessages.id,
+          role: chatMessages.role,
+          content: chatMessages.content,
+          relatedFiles: chatMessages.relatedFiles,
+          createdAt: chatMessages.createdAt,
+        })
         .from(chatMessages)
         .where(
           and(

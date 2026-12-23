@@ -8,16 +8,17 @@ export default async function ChatPage() {
   if (!userId) redirect("/sign-in");
 
   const [projects, chatPage] = await Promise.all([
-    caller.project.getAll(),
-    caller.chat.getAll({ limit: 20 }),
+    caller.project.getChatOptions(),
+    caller.chat.getAll({ type: "all", limit: 20 }),
   ]);
 
   return (
     <ChatLanding
       projects={projects.map((p) => ({
         id: p.id,
-        name: p.projectName,
+        name: p.name,
         embeddingStatus: p.embeddingStatus ?? "pending",
+        totalFiles: p.totalFiles,
       }))}
       chats={chatPage.items.map((c) => ({
         id: c.id,
@@ -26,7 +27,7 @@ export default async function ChatPage() {
         projectId: c.projectId,
         projectName: c.projectName,
         messageCount: c.messageCount,
-        lastMessagePreview: c.lastMessagePreview,
+        previewSnippet: c.previewSnippet,
         lastMessageRole: c.lastMessageRole,
         updatedAt: c.updatedAt,
       }))}
