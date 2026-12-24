@@ -228,7 +228,7 @@ function ActivityChart({
                 strokeWidth={1.25}
                 strokeLinecap="round"
                 strokeDasharray="3 3"
-                className="chart-area-enter text-muted-foreground/65"
+                className="chart-area-enter text-[var(--overview-chart-previous,var(--muted-foreground))]"
               />
             )}
 

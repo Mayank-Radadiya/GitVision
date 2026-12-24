@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 
 interface IndexingStatusBadgeProps {
+  staticQueue?: boolean;
   embeddingStatus: string | null | undefined;
   totalFiles?: number | null;
   indexedFileCount?: number | null;
@@ -12,6 +13,7 @@ interface IndexingStatusBadgeProps {
 }
 
 export function IndexingStatusBadge({
+  staticQueue = false,
   embeddingStatus,
   totalFiles,
   indexedFileCount,
@@ -43,11 +45,11 @@ export function IndexingStatusBadge({
       className={cn(
         "gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium",
         isReady &&
-          "border-[var(--ws-ok-border)] bg-[var(--ws-ok-bg)] text-gv-moss",
+          "text-gv-moss border-[var(--ws-ok-border)] bg-[var(--ws-ok-bg)]",
         (isPartial || waiting) &&
-          "border-[var(--ws-warn-border)] bg-[var(--ws-warn-bg)] text-gv-amber",
+          "text-gv-amber border-[var(--ws-warn-border)] bg-[var(--ws-warn-bg)]",
         isFailed &&
-          "border-[var(--ws-bad-border)] bg-[var(--ws-bad-bg)] text-gv-ember",
+          "text-gv-ember border-[var(--ws-bad-border)] bg-[var(--ws-bad-bg)]",
         !isReady &&
           !isPartial &&
           !waiting &&
@@ -55,7 +57,7 @@ export function IndexingStatusBadge({
           "border-border bg-muted/60 text-muted-foreground",
       )}
     >
-      {waiting ? (
+      {waiting && (!staticQueue || embeddingStatus === "processing") ? (
         <Loader2
           className="size-3 animate-spin motion-reduce:animate-none"
           aria-hidden="true"
@@ -65,9 +67,13 @@ export function IndexingStatusBadge({
           className={cn(
             "size-1.5 shrink-0 rounded-full",
             isReady && "bg-gv-moss",
-            isPartial && "bg-gv-amber",
+            (isPartial || waiting) && "bg-gv-amber",
             isFailed && "bg-gv-ember",
-            !isReady && !isPartial && !isFailed && "bg-muted-foreground",
+            !isReady &&
+              !isPartial &&
+              !isFailed &&
+              !waiting &&
+              "bg-muted-foreground",
           )}
           aria-hidden="true"
         />

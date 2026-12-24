@@ -9,6 +9,7 @@
 import { prefetchProject } from "@/features/projects/server/prefetch";
 import { HydrateClient } from "@/src/lib/trpc/server";
 import ProjectPage from "@/features/projects/components/project-view/project-page";
+import "@/features/projects/components/project-view/overview/overview.css";
 import { Suspense } from "react";
 import WorkspaceSkeleton from "@/features/projects/components/project-view/workspace-skeleton";
 import { readWorkspaceLocation } from "@/features/projects/components/project-view/workspace-navigation";

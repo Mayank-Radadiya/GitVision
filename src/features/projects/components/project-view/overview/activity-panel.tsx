@@ -7,12 +7,11 @@ import {
   ArrowRight,
   ArrowUpRight,
   CalendarClock,
-  Loader2,
   Minus,
   RefreshCw,
 } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
-import { formatCompact, formatCount, formatDelta } from "@/shared/lib/format";
+import { formatCount, formatDelta } from "@/shared/lib/format";
 import { Button } from "@/shared/components/ui/button";
 import { Skeleton } from "@/shared/components/ui/skeleton";
 import { ActivityChart, type ActivityPoint } from "../charts/activity-chart";
@@ -59,15 +58,12 @@ export function describeTrend(summary: ActivitySummary): {
   };
 }
 
-const TREND_STYLE: Record<
-  TrendDirection,
-  { className: string; Icon: typeof ArrowUpRight }
-> = {
-  up: { className: "text-gv-moss", Icon: ArrowUpRight },
-  down: { className: "text-gv-ember", Icon: ArrowDownRight },
-  flat: { className: "text-muted-foreground", Icon: Minus },
-  new: { className: "text-[var(--ws-accent-text)]", Icon: ArrowUpRight },
-  idle: { className: "text-muted-foreground", Icon: Minus },
+const TREND_ICON = {
+  up: ArrowUpRight,
+  down: ArrowDownRight,
+  flat: Minus,
+  new: ArrowUpRight,
+  idle: Minus,
 };
 
 interface ActivityPanelProps {
@@ -75,14 +71,13 @@ interface ActivityPanelProps {
   prior?: ActivityPoint[];
   summary?: ActivitySummary;
   days: ActivityWindow;
+  requestedDays?: ActivityWindow;
   onWindowChange: (days: ActivityWindow) => void;
-  onSync?: () => void;
-  isSyncing?: boolean;
+  onRefresh?: () => void;
   onOpenCommits?: () => void;
   isLoading?: boolean;
   isFetching?: boolean;
   hasFailed?: boolean;
-  showWindowControl?: boolean;
 }
 
 function ActivityPanel({
@@ -90,174 +85,108 @@ function ActivityPanel({
   prior,
   summary,
   days,
+  requestedDays = days,
   onWindowChange,
-  onSync,
-  isSyncing,
+  onRefresh,
   onOpenCommits,
   isLoading,
   isFetching,
   hasFailed,
-  showWindowControl = true,
 }: ActivityPanelProps) {
-  const trend = summary
-    ? describeTrend(summary)
-    : { direction: "idle" as const, fraction: null, label: "" };
-  const style = TREND_STYLE[trend.direction];
-  const isEmptyWindow =
-    !isLoading &&
-    !hasFailed &&
-    (series.length === 0 || series.every((point) => point.commits === 0));
-  const hasPriorActivity =
-    Boolean(prior?.some((point) => point.commits > 0)) ||
-    (summary?.priorWindowCommits ?? 0) > 0;
-  const showSummaryFooter =
-    !isLoading &&
-    !hasFailed &&
-    summary &&
-    !(summary.commitsInWindow === 0 && summary.priorWindowCommits === 0);
+  const trend = summary ? describeTrend(summary) : null;
+  const TrendIcon = trend && TREND_ICON[trend.direction];
+  const empty = !series.some((point) => point.commits > 0);
+  const priorCount =
+    summary?.priorWindowCommits ??
+    prior?.reduce((total, point) => total + point.commits, 0) ??
+    0;
 
   return (
     <section
       aria-label="Commit activity"
-      className="flex h-full min-w-0 flex-col justify-between gap-4"
+      className={cn(
+        "project-overview-card",
+        "project-overview-chart",
+        "min-w-0 p-4 sm:p-5",
+      )}
     >
-      <div className="space-y-4">
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h3 className="text-foreground text-sm font-semibold tracking-tight">
-              Commit activity
-            </h3>
-            <div className="mt-1.5 flex items-baseline gap-2">
-              <span
-                className={cn(
-                  "font-mono text-3xl leading-none font-semibold tracking-tight tabular-nums",
-                  summary?.commitsInWindow === 0
-                    ? "text-[var(--ws-subtle)]"
-                    : "text-foreground",
-                )}
-              >
-                {isLoading || !summary || hasFailed
-                  ? "—"
-                  : formatCompact(summary.commitsInWindow)}
-              </span>
-              <span className="text-muted-foreground text-xs">
-                {days === 7 ? "commits this week" : `commits / ${days}d`}
-              </span>
-            </div>
-            {!hasFailed && (
-              <p
-                className={cn(
-                  "mt-1.5 flex items-center gap-1 text-xs font-medium",
-                  style.className,
-                )}
-              >
-                <style.Icon className="size-3" aria-hidden="true" />
-                {trend.label}
-                {summary && summary.commitsInWindow > 0 && (
-                  <span className="text-muted-foreground font-normal">
-                    {" · "}
-                    {summary.activeDays} active{" "}
-                    {summary.activeDays === 1 ? "day" : "days"}
-                  </span>
-                )}
-              </p>
-            )}
-          </div>
-
-          <div className="flex flex-col items-end gap-2.5">
-            {showWindowControl && (
-              <ActivityWindowControl days={days} onChange={onWindowChange} />
-            )}
-            <div className="flex h-5 items-center gap-3">
-              {isFetching && !isLoading && (
-                <Loader2
-                  className="text-[var(--ws-accent-text)] size-3.5 animate-spin motion-reduce:animate-none"
-                  aria-label="Updating"
-                />
-              )}
-              {!isEmptyWindow && !isLoading && !hasFailed && (
-                <div
-                  className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]"
-                  aria-hidden="true"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <span className="bg-[var(--ws-accent-text)] h-2 w-2 rounded-xs" />
-                    Current
-                  </span>
-                  {prior?.length ? (
-                    <span className="flex items-center gap-1.5">
-                      <span className="border-muted-foreground w-3 border-t border-dashed" />
-                      Previous
-                    </span>
-                  ) : null}
-                </div>
-              )}
-            </div>
-          </div>
-        </header>
-
-        <div
-          className={cn(
-            "relative transition-opacity duration-200",
-            isFetching && !isLoading && "opacity-65",
-          )}
-        >
-          {isLoading ? (
-            <Skeleton className="h-[212px] w-full rounded-lg" />
-          ) : hasFailed ? (
-            <p
-              role="status"
-              className="border-border bg-[var(--ws-surface-inset)] text-muted-foreground rounded-lg border px-4 py-10 text-center text-xs"
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-foreground text-base font-semibold tracking-tight">
+            Commit activity
+          </h2>
+          <p className="text-muted-foreground mt-0.5 text-xs">
+            Daily totals in UTC
+          </p>
+        </div>
+        <div className="flex items-center gap-1">
+          <ActivityWindowControl
+            days={requestedDays}
+            onChange={onWindowChange}
+          />
+          {onRefresh && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onRefresh}
+              disabled={isFetching}
+              aria-label="Refresh project insights"
+              title="Refresh project insights"
+              className="text-muted-foreground size-8 rounded-lg"
             >
-              Commit activity couldn’t be loaded. The rest of this project is
-              unaffected.
-            </p>
-          ) : isEmptyWindow ? (
-            <div className="border-border bg-[var(--ws-surface-inset)]/45 flex min-h-[148px] flex-col items-center justify-center rounded-lg border border-dashed px-4 py-5 text-center">
-              <span
-                className="border-border bg-card text-muted-foreground mb-2.5 flex size-9 items-center justify-center rounded-lg border"
+              <RefreshCw
+                className={cn(
+                  "size-3.5",
+                  isFetching && "motion-safe:animate-spin",
+                )}
                 aria-hidden="true"
-              >
-                <CalendarClock className="size-4" />
-              </span>
+              />
+            </Button>
+          )}
+        </div>
+      </header>
+
+      <div
+        aria-busy={Boolean(isFetching || isLoading)}
+        className={cn(
+          "mt-4 transition-opacity duration-200",
+          isFetching && !isLoading && "opacity-80",
+        )}
+      >
+        {isLoading ? (
+          <Skeleton className="h-[204px] w-full rounded-lg" />
+        ) : hasFailed || (!summary && series.length === 0) ? (
+          <p className="text-muted-foreground rounded-lg bg-[var(--ws-surface-inset)] px-4 py-5 text-xs">
+            Commit activity couldn’t be loaded.
+          </p>
+        ) : empty ? (
+          <div className="flex flex-wrap items-start gap-3 rounded-lg bg-[var(--ws-surface-inset)] p-3.5 sm:p-4">
+            <span
+              className="bg-card border-border text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-md border"
+              aria-hidden="true"
+            >
+              <CalendarClock className="size-4" />
+            </span>
+            <div className="min-w-0 flex-1">
               <p className="text-foreground text-sm font-medium">
                 No commits recorded in the last {days} days
               </p>
-              <p className="text-muted-foreground mt-1 max-w-sm text-xs leading-relaxed">
-                {hasPriorActivity && (summary?.priorWindowCommits ?? 0) > 0
-                  ? `${formatCount(summary!.priorWindowCommits)} ${summary!.priorWindowCommits === 1 ? "commit" : "commits"} landed in the previous ${days} days. Expand the range or inspect full commit history.`
-                  : hasPriorActivity
-                    ? "Activity landed in the previous period. Expand the range or inspect full commit history."
-                    : "This repository has been quiet in this timeframe."}
-              </p>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                {days !== 90 && (
+              {priorCount > 0 && (
+                <p className="text-muted-foreground mt-1 text-xs">
+                  {formatCount(priorCount)}{" "}
+                  {priorCount === 1 ? "commit" : "commits"} landed in the
+                  previous {days} days.
+                </p>
+              )}
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                {requestedDays !== 90 && (
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() => onWindowChange(90)}
-                    className="h-7 rounded-md text-xs transition-all duration-150 active:scale-[0.98]"
+                    className="h-8 rounded-md text-xs"
                   >
                     Switch to 90d
-                  </Button>
-                )}
-                {onSync && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={isSyncing}
-                    onClick={onSync}
-                    className="h-7 gap-1.5 rounded-md text-xs transition-all duration-150 active:scale-[0.98]"
-                  >
-                    <RefreshCw
-                      className={cn(
-                        "size-3",
-                        isSyncing &&
-                          "animate-spin motion-reduce:animate-none",
-                      )}
-                      aria-hidden="true"
-                    />
-                    {isSyncing ? "Queueing…" : "Sync now"}
                   </Button>
                 )}
                 {onOpenCommits && (
@@ -265,55 +194,55 @@ function ActivityPanel({
                     variant="ghost"
                     size="sm"
                     onClick={onOpenCommits}
-                    className="text-muted-foreground hover:text-foreground h-7 gap-1 rounded-md text-xs"
+                    className="h-8 gap-1 rounded-md text-xs"
                   >
-                    Commits
+                    View commits
                     <ArrowRight className="size-3" aria-hidden="true" />
                   </Button>
                 )}
               </div>
             </div>
-          ) : (
-            <ActivityChart height={212} series={series} prior={prior} />
-          )}
-        </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 pb-2">
+              {trend && TrendIcon && summary && (
+                <p className="text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs">
+                  <TrendIcon className="size-3.5" aria-hidden="true" />
+                  <span>{trend.label}</span>
+                  <span className="text-[var(--ws-subtle)]">
+                    {summary.activeDays} active{" "}
+                    {summary.activeDays === 1 ? "day" : "days"}
+                  </span>
+                </p>
+              )}
+              <ul className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                <li className="flex items-center gap-1.5">
+                  <span
+                    className="h-0.5 w-3 rounded bg-[var(--ws-accent-text)]"
+                    aria-hidden="true"
+                  />
+                  Current {days} days
+                </li>
+                {Boolean(prior?.length) && (
+                  <li className="flex items-center gap-1.5">
+                    <span
+                      className="w-3 border-t border-dashed border-[var(--overview-chart-previous)]"
+                      aria-hidden="true"
+                    />
+                    Previous {days} days
+                  </li>
+                )}
+              </ul>
+            </div>
+            <ActivityChart height={204} series={series} prior={prior} />
+          </>
+        )}
       </div>
-
-      {showSummaryFooter && (
-        <dl className="border-border grid grid-cols-3 gap-3 border-t pt-3.5">
-          <div>
-            <dt className="text-muted-foreground text-[11px]">Active days</dt>
-            <dd className="mt-1 font-mono text-sm font-medium tabular-nums">
-              {summary.activeDays}
-              <span className="text-[var(--ws-subtle)] font-normal">
-                {" "}
-                / {days}
-              </span>
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground text-[11px]">Daily average</dt>
-            <dd className="mt-1 font-mono text-sm font-medium tabular-nums">
-              {(summary.commitsInWindow / days).toFixed(1)}
-              <span className="text-[var(--ws-subtle)] font-sans font-normal">
-                {" "}
-                commits
-              </span>
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground text-[11px]">
-              Previous {days} days
-            </dt>
-            <dd className="mt-1 font-mono text-sm font-medium tabular-nums">
-              {formatCount(summary.priorWindowCommits)}
-              <span className="text-[var(--ws-subtle)] font-sans font-normal">
-                {" "}
-                commits
-              </span>
-            </dd>
-          </div>
-        </dl>
+      {isFetching && !isLoading && (
+        <span role="status" className="sr-only">
+          Updating activity
+        </span>
       )}
     </section>
   );
@@ -335,7 +264,7 @@ export function ActivityWindowControl({
     <div
       role="group"
       aria-label="Activity window"
-      className="border-border bg-[var(--ws-surface-inset)] flex rounded-lg border p-0.5"
+      className="border-border flex rounded-lg border bg-[var(--ws-surface-inset)] p-0.5"
     >
       {ACTIVITY_WINDOWS.map((value) => {
         const active = days === value;

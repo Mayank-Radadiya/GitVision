@@ -1,7 +1,7 @@
 "use client";
 
 import { memo } from "react";
-import { GitCommitHorizontal, Inbox, ArrowUpRight } from "lucide-react";
+import { GitCommitHorizontal, ArrowUpRight } from "lucide-react";
 import {
   Avatar,
   AvatarFallback,
@@ -144,21 +144,17 @@ function RecentActivity({
 
   if (!commits || commits.length === 0) {
     return (
-      <div className="bg-[var(--ws-surface-inset)]/60 border-border flex items-center gap-3 rounded-lg border border-dashed px-4 py-4">
-        <span
-          className="border-border bg-card text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-lg border"
-          aria-hidden="true"
-        >
-          <Inbox className="size-4" />
-        </span>
-        <div className="min-w-0">
-          <p className="text-foreground text-xs font-medium">
-            Nothing has landed yet
-          </p>
-          <p className="text-muted-foreground mt-0.5 text-[11px]">
-            No commits have been indexed for this repository.
-          </p>
-        </div>
+      <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs">
+        <p>No synced commits to show.</p>
+        {onViewAll && (
+          <button
+            type="button"
+            onClick={onViewAll}
+            className="min-h-7 rounded-sm font-medium text-[var(--ws-accent-text)]"
+          >
+            View commits
+          </button>
+        )}
       </div>
     );
   }
@@ -220,7 +216,7 @@ function RecentActivity({
         {commits.map((commit) => (
           <li
             key={commit.id}
-            className="group hover:bg-[var(--ws-surface-inset)]/60 focus-within:bg-[var(--ws-surface-inset)]/60 relative flex items-start gap-3 rounded-md px-2 py-3 transition-colors duration-150"
+            className="group relative flex items-start gap-3 rounded-md px-2 py-3 transition-colors duration-150 focus-within:bg-[var(--ws-surface-inset)]/60 hover:bg-[var(--ws-surface-inset)]/60"
           >
             <span className="text-muted-foreground border-border bg-background mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border">
               <GitCommitHorizontal className="size-3.5" aria-hidden="true" />
@@ -231,7 +227,7 @@ function RecentActivity({
                   href={`${repoBase}/commit/${encodeURIComponent(commit.hash)}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-foreground hover:text-[var(--ws-accent-text)] flex items-start gap-2 rounded-sm text-sm leading-relaxed font-medium transition-colors"
+                  className="text-foreground flex items-start gap-2 rounded-sm text-sm leading-relaxed font-medium transition-colors hover:text-[var(--ws-accent-text)]"
                 >
                   <span className="min-w-0 flex-1 break-words">
                     {commit.message || "Untitled commit"}
@@ -300,7 +296,7 @@ function RecentActivity({
           <button
             type="button"
             onClick={onViewAll}
-            className="text-foreground hover:text-[var(--ws-accent-text)] focus-visible:ring-ring inline-flex shrink-0 items-center gap-1 rounded font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none"
+            className="text-foreground focus-visible:ring-ring inline-flex shrink-0 items-center gap-1 rounded font-medium transition-colors hover:text-[var(--ws-accent-text)] focus-visible:ring-2 focus-visible:outline-none"
           >
             <GitCommitHorizontal className="size-3" aria-hidden="true" />
             All commits

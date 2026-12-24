@@ -5,7 +5,6 @@ import {
   Clock3,
   GitBranch,
   GitFork,
-  History,
   PanelRight,
   Star,
   Users,
@@ -32,7 +31,6 @@ interface ReadinessPanelProps {
   totalContributors?: number | null;
   firstCommitAt?: Date | string | null;
   lastActivityAt?: Date | string | null;
-  spanDays?: number | null;
 }
 
 function ReadinessPanel({
@@ -47,150 +45,94 @@ function ReadinessPanel({
   totalContributors,
   firstCommitAt,
   lastActivityAt,
-  spanDays,
 }: ReadinessPanelProps) {
   const now = useNow();
 
-  const snapshotRows = [
-    star != null
-      ? { key: "stars", label: "Stars", value: formatCount(star), Icon: Star }
-      : null,
-    forks != null
-      ? {
-          key: "forks",
-          label: "Forks",
-          value: formatCount(forks),
-          Icon: GitFork,
-        }
-      : null,
-    totalBranches != null
-      ? {
-          key: "branches",
-          label: "Branches",
-          value: formatCount(totalBranches),
-          Icon: GitBranch,
-        }
-      : null,
-    totalContributors != null
-      ? {
-          key: "contributors",
-          label: "Contributors",
-          value: formatCount(totalContributors),
-          Icon: Users,
-        }
-      : null,
-    spanDays != null && spanDays > 0
-      ? {
-          key: "span",
-          label: "History",
-          value: `${formatCount(spanDays)}d`,
-          Icon: History,
-        }
-      : null,
-  ].filter((row): row is NonNullable<typeof row> => row !== null);
+  const snapshot = [
+    { label: "Branches", value: totalBranches, Icon: GitBranch },
+    { label: "Contributors", value: totalContributors, Icon: Users },
+    { label: "Stars", value: star, Icon: Star },
+    { label: "Forks", value: forks, Icon: GitFork },
+  ].filter(({ value }) => value != null && value > 0);
 
   return (
     <section
       aria-labelledby="readiness-panel-heading"
-      className="overview-panel flex h-full min-w-0 flex-col justify-between gap-5 p-5"
+      className={cn("project-overview-card", "min-w-0 space-y-3 p-4 sm:p-5")}
     >
-      <div className="space-y-4">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h3
-              id="readiness-panel-heading"
-              className="text-foreground text-sm font-semibold tracking-tight"
-            >
-              Snapshot &amp; backlog
-            </h3>
-            <p className="text-muted-foreground mt-0.5 text-xs">
-              Repository totals · all time
-            </p>
-          </div>
-          {onOpenDetails && (
-            <button
-              type="button"
-              onClick={onOpenDetails}
-              className="text-muted-foreground hover:bg-[var(--ws-surface-inset)] hover:text-foreground inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors"
-              aria-label="Open repository details"
-            >
-              <PanelRight className="size-3" aria-hidden="true" />
-              Details
-            </button>
-          )}
-        </div>
+      <header className="flex items-start justify-between gap-2">
+        <h2
+          id="readiness-panel-heading"
+          className="text-foreground text-base font-semibold tracking-tight"
+        >
+          Repository readiness &amp; backlog
+        </h2>
+        {onOpenDetails && (
+          <button
+            type="button"
+            aria-label="Open repository details"
+            title="Open repository details"
+            onClick={onOpenDetails}
+            className="text-muted-foreground hover:text-foreground -mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-[var(--ws-surface-inset)]"
+          >
+            <PanelRight className="size-4" aria-hidden="true" />
+          </button>
+        )}
+      </header>
 
-        {snapshotRows.length > 0 && (
-          <dl className="border-border bg-[var(--ws-surface-inset)]/45 grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-lg border px-3.5 py-3">
-            {snapshotRows.map(({ key, label, value, Icon }) => (
-              <div
-                key={key}
-                className="flex items-center justify-between gap-2 text-xs"
-              >
-                <dt className="text-muted-foreground flex min-w-0 items-center gap-1.5">
-                  <Icon
-                    className="text-[var(--ws-subtle)] size-3 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{label}</span>
-                </dt>
-                <dd
-                  className={cn(
-                    "shrink-0 font-mono font-medium tabular-nums",
-                    value === "0"
-                      ? "text-[var(--ws-subtle)]"
-                      : "text-foreground",
-                  )}
+      <WorkItems
+        work={work}
+        isLoading={isWorkLoading}
+        hasFailed={workFailed}
+        onOpenIssues={onNavigate ? () => onNavigate("issues") : undefined}
+        onOpenPullRequests={
+          onNavigate ? () => onNavigate("pull-requests") : undefined
+        }
+      />
+
+      {(snapshot.length > 0 || lastActivityAt || firstCommitAt) && (
+        <div className="space-y-2 rounded-lg bg-[var(--ws-surface-inset)] p-3">
+          {snapshot.length > 0 && (
+            <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 min-[360px]:grid-cols-2">
+              {snapshot.map(({ label, value, Icon }) => (
+                <div
+                  key={label}
+                  className="flex min-w-0 items-center justify-between gap-1.5"
                 >
-                  {value}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        )}
-
-        <div className="space-y-2.5">
-          <p className="text-[var(--ws-subtle)] text-[11px] font-medium tracking-wider uppercase">
-            Open work
-          </p>
-          <WorkItems
-            work={work}
-            isLoading={isWorkLoading}
-            hasFailed={workFailed}
-            compact
-            onOpenIssues={onNavigate ? () => onNavigate("issues") : undefined}
-            onOpenPullRequests={
-              onNavigate ? () => onNavigate("pull-requests") : undefined
-            }
-          />
-        </div>
-      </div>
-
-      <div className="border-border text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-[11px]">
-        <span className="inline-flex items-center gap-1.5">
-          <Clock3 className="text-[var(--ws-subtle)] size-3 shrink-0" aria-hidden="true" />
-          {lastActivityAt ? (
-            <span
-              className="tabular-nums"
-              title={new Date(lastActivityAt).toLocaleString()}
-            >
-              Last commit{" "}
-              <span className="text-foreground font-mono font-medium">
-                {now
-                  ? formatRelativeShort(lastActivityAt, now)
-                  : formatDate(lastActivityAt)}
-              </span>
-            </span>
-          ) : (
-            "No commits synced yet"
+                  <dt className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
+                    <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0">{label}</span>
+                  </dt>
+                  <dd className="font-mono text-xs tabular-nums">
+                    {formatCount(value ?? 0)}
+                  </dd>
+                </div>
+              ))}
+            </dl>
           )}
-        </span>
-        {firstCommitAt && (
-          <span className="font-mono text-[10px] tabular-nums">
-            Since {formatDate(firstCommitAt)}
-          </span>
-        )}
-      </div>
+          {(lastActivityAt || firstCommitAt) && (
+            <div
+              className={cn(
+                "text-muted-foreground flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs",
+                snapshot.length > 0 && "border-border border-t pt-2",
+              )}
+            >
+              {lastActivityAt && (
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>Last commit</span>
+                  <span className="text-foreground tabular-nums">
+                    {now
+                      ? formatRelativeShort(lastActivityAt, now)
+                      : formatDate(lastActivityAt)}
+                  </span>
+                </span>
+              )}
+              {firstCommitAt && <span>Since {formatDate(firstCommitAt)}</span>}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

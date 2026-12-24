@@ -100,8 +100,8 @@ describe("overview redesign modules", () => {
     );
 
     expect(screen.getByText("1 / 1 file indexed")).toBeVisible();
-    expect(screen.getByText(/1 of 1 file\./)).toBeVisible();
     expect(screen.getByText("100%")).toBeVisible();
+    fireEvent.click(screen.getByText("Index details"));
     expect(screen.getByText(/12 chunks/)).toBeVisible();
     expect(screen.getByText(/4\.8K tokens/)).toBeVisible();
     fireEvent.click(
@@ -167,7 +167,7 @@ describe("overview redesign modules", () => {
 
   it("shows a clean empty state without a blurred chart behind it on quiet windows", () => {
     const onWindowChange = vi.fn();
-    const onSync = vi.fn();
+    const onRefresh = vi.fn();
     const onOpenCommits = vi.fn();
     const { container } = render(
       <ActivityPanel
@@ -182,7 +182,7 @@ describe("overview redesign modules", () => {
         summary={{ commitsInWindow: 0, priorWindowCommits: 0, activeDays: 0 }}
         days={30}
         onWindowChange={onWindowChange}
-        onSync={onSync}
+        onRefresh={onRefresh}
         onOpenCommits={onOpenCommits}
       />,
     );
@@ -191,12 +191,13 @@ describe("overview redesign modules", () => {
       screen.getByText("No commits recorded in the last 30 days"),
     ).toBeVisible();
     expect(container.querySelector("svg[role='img']")).toBeNull();
-    expect(screen.queryByText("Daily average")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Switch to 90d" }));
     expect(onWindowChange).toHaveBeenCalledWith(90);
-    fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
-    expect(onSync).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "Commits" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refresh project insights" }),
+    );
+    expect(onRefresh).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "View commits" }));
     expect(onOpenCommits).toHaveBeenCalledOnce();
   });
 
@@ -216,7 +217,6 @@ describe("overview redesign modules", () => {
     expect(
       screen.getByText(/5 commits landed in the previous 30 days/),
     ).toBeVisible();
-    expect(screen.getByText("Daily average")).toBeVisible();
   });
 
   it("shows snapshot metadata and calm zero-backlog summary without duplicating index ratio or languages", () => {
@@ -239,12 +239,14 @@ describe("overview redesign modules", () => {
       />,
     );
 
-    expect(screen.getByText("All caught up")).toBeVisible();
+    expect(screen.getAllByText("None open")).toHaveLength(2);
     expect(screen.queryByText("No open work")).not.toBeInTheDocument();
     expect(screen.getByText("Last commit")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: /Issues · 2 closed/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Issues: None open/ }));
     expect(onNavigate).toHaveBeenCalledWith("issues");
-    fireEvent.click(screen.getByRole("button", { name: /PRs · 4 closed/ }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Pull requests: None open/ }),
+    );
     expect(onNavigate).toHaveBeenCalledWith("pull-requests");
   });
 
@@ -260,9 +262,7 @@ describe("overview redesign modules", () => {
       />,
     );
 
-    expect(
-      screen.getByText(/1 contributor all time/i),
-    ).toBeVisible();
+    expect(screen.getByText(/1 contributor all time/i)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "View contributors" }));
     expect(onOpenTeam).toHaveBeenCalledOnce();
   });
@@ -290,6 +290,23 @@ describe("overview redesign modules", () => {
     const first = result.current;
     rerender({ status: "completed" });
     expect(result.current).toBe(first);
+  });
+
+  it("queues file sync and opens Ask AI without a prefilled question", () => {
+    const { result } = renderHook(
+      () => useProjectActionController("project-1", "completed"),
+      { wrapper },
+    );
+
+    act(() => result.current.syncProject());
+    expect(h.sync).toHaveBeenCalledExactlyOnceWith({ projectId: "project-1" });
+    act(() => result.current.askAI());
+    expect(h.chat).toHaveBeenCalledExactlyOnceWith({
+      type: "project",
+      projectId: "project-1",
+    });
+    act(() => h.chatOptions.onSuccess({ id: "chat-99" }));
+    expect(h.push).toHaveBeenCalledWith("/chat/chat-99");
   });
 
   it("appends ?q= when askAIWithPrompt navigates to a newly created project chat", () => {

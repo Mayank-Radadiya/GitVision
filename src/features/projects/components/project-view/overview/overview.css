@@ -1,0 +1,198 @@
+.project-workspace.project-overview-theme {
+  --primary: #2563eb;
+  --primary-foreground: #fff;
+  --ring: var(--ws-accent-text);
+  --ws-accent-text: #1d4ed8;
+  --ws-accent-hover: #1d4ed8;
+  --ws-accent-soft: rgb(37 99 235 / 0.08);
+  --ws-accent-border: rgb(37 99 235 / 0.25);
+  --ws-header-wash: rgb(37 99 235 / 0.035);
+  --overview-chart-previous: #64748b;
+}
+
+.dark .project-workspace.project-overview-theme {
+  --ws-accent-text: #60a5fa;
+  --ws-accent-soft: rgb(96 165 250 / 0.12);
+  --ws-accent-border: rgb(96 165 250 / 0.28);
+  --ws-header-wash: rgb(96 165 250 / 0.055);
+  --muted-foreground: #a8b5c6;
+  --ws-subtle: #9aa8ba;
+  --overview-chart-previous: #9aa8ba;
+}
+
+.project-overview-title > button {
+  max-width: 100%;
+}
+
+.project-overview-title > button > span {
+  font-size: clamp(1.375rem, 1rem + 1.2vw, 1.875rem);
+}
+
+.project-overview-actions {
+  max-width: 100%;
+}
+
+.project-overview-tabs {
+  padding-inline: 3px;
+  scroll-padding-inline: 3px;
+}
+
+.project-overview-tabs > button:focus-visible {
+  outline-offset: -2px;
+}
+
+.project-overview-tabs > [aria-selected="true"] {
+  color: var(--ws-accent-text);
+}
+
+.project-overview-hero {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background:
+    linear-gradient(105deg, var(--ws-header-wash), transparent 68%), var(--card);
+  box-shadow: inset 0 1px var(--ws-top-highlight);
+}
+
+.project-overview-hero-heading {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.project-overview-index {
+  min-width: 0;
+  align-self: stretch;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.project-overview-quick-actions {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.project-overview-prompts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.project-overview-prompts > button {
+  min-height: 36px;
+}
+
+.project-overview-metrics,
+.project-overview-main,
+.project-overview-secondary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.project-overview-metric {
+  min-height: 80px;
+  transition:
+    background-color var(--ws-dur-fast) var(--ws-ease-out),
+    border-color var(--ws-dur-fast) var(--ws-ease-out),
+    box-shadow var(--ws-dur-fast) var(--ws-ease-out);
+}
+
+button.project-overview-metric:where(:hover, :focus-visible) {
+  background: var(--ws-surface-inset);
+  border-color: var(--ws-border-strong);
+  box-shadow:
+    inset 0 1px var(--ws-top-highlight),
+    0 4px 12px rgb(0 0 0 / 0.08);
+}
+
+.project-overview-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: inset 0 1px var(--ws-top-highlight);
+}
+
+.project-overview-metric:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@container (min-width: 420px) {
+  .project-overview-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .project-overview-metric {
+    min-height: 100px;
+  }
+}
+
+@container (min-width: 820px) {
+  .project-overview-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .project-overview-hero-heading {
+    grid-template-columns: minmax(0, 1fr) minmax(13rem, 28%);
+    gap: 12px 22px;
+  }
+
+  .project-overview-index {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    border-top: 0;
+    border-inline-start: 1px solid var(--border);
+    padding-top: 0;
+    padding-inline-start: 20px;
+  }
+
+  .project-overview-quick-actions {
+    border-top: 0;
+    padding-top: 0;
+  }
+}
+
+@container (min-width: 900px) {
+  .project-overview-main {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .project-overview-main > :first-child {
+    grid-column: span 8;
+  }
+
+  .project-overview-main > :last-child {
+    grid-column: span 4;
+  }
+
+  .project-overview-secondary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .project-overview-secondary > :only-child {
+    grid-column: 1 / -1;
+  }
+}
+
+.project-overview-chart .chart-line-draw,
+.project-overview-chart .chart-area-enter {
+  animation-duration: var(--ws-dur-panel);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-overview-metric {
+    transition: none;
+  }
+}
+
+.project-overview-chart [aria-pressed="true"] {
+  color: var(--ws-accent-text);
+}
+
+.project-overview-chart [aria-pressed="true"] > :first-child:not(:last-child) {
+  background: var(--ws-accent-soft);
+  border-color: var(--ws-accent-border);
+}

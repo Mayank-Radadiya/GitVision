@@ -1,7 +1,6 @@
 "use client";
 
 import { memo, useState } from "react";
-import { Users } from "lucide-react";
 import {
   Avatar,
   AvatarFallback,
@@ -95,40 +94,29 @@ function TopContributors({
 
   if (contributors.length === 0) {
     return (
-      <div className="flex flex-1 flex-col justify-between gap-3">
-        <div className="bg-[var(--ws-surface-inset)]/45 border-border flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed px-4 py-5 text-center">
-          <span
-            className="border-border bg-card text-muted-foreground mb-2 flex size-8 shrink-0 items-center justify-center rounded-lg border"
-            aria-hidden="true"
-          >
-            <Users className="size-4" />
-          </span>
-          <p className="text-foreground text-xs font-medium">
+      <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs">
+        <div>
+          <p>
             {totalCommitsInWindow === 0
-              ? "No activity in this period"
-              : "No contributor activity"}
+              ? `No commits in ${windowLabel}.`
+              : `No contributor activity in ${windowLabel}.`}
           </p>
-          <p className="text-muted-foreground mt-0.5 max-w-xs text-[11px] leading-relaxed">
-            {totalContributors && totalContributors > 0
-              ? `No commits in ${windowLabel}. ${formatCount(totalContributors)} contributor${totalContributors === 1 ? "" : "s"} all time.`
-              : `No contributor activity was found in ${windowLabel}. Bot accounts are excluded.`}
-          </p>
+          {totalContributors != null && totalContributors > 0 && (
+            <p className="mt-1">
+              {formatCount(totalContributors)}{" "}
+              {totalContributors === 1 ? "contributor" : "contributors"} all
+              time
+            </p>
+          )}
         </div>
         {onOpenTeam && (
-          <div className="border-border/70 flex items-center justify-between gap-2 border-t pt-3 text-[11px]">
-            <span className="text-muted-foreground">
-              {totalContributors != null
-                ? `${formatCount(totalContributors)} all time`
-                : "Contributor list"}
-            </span>
-            <button
-              type="button"
-              onClick={onOpenTeam}
-              className="text-foreground hover:text-[var(--ws-accent-text)] focus-visible:ring-ring inline-flex shrink-0 items-center gap-1 rounded font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none"
-            >
-              View contributors
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onOpenTeam}
+            className="min-h-7 rounded-sm font-medium text-[var(--ws-accent-text)]"
+          >
+            View contributors
+          </button>
         )}
       </div>
     );
@@ -166,7 +154,7 @@ function TopContributors({
               <div className="bg-muted/40 mt-1 h-1 overflow-hidden rounded-full">
                 <div
                   className={cn(
-                    "h-full rounded-full transition-[width] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]",
+                    "h-full rounded-full transition-[width] duration-200 ease-out motion-reduce:transition-none",
                     index === 0
                       ? "bg-[var(--ws-accent-text)]"
                       : "bg-[var(--ws-accent-text)]/45",
