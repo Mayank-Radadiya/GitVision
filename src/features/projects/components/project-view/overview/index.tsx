@@ -15,6 +15,7 @@ import type { ProjectTab } from "@/features/projects/types/project.types";
 import { AiIntelligenceStrip } from "./ai-intelligence-strip";
 import { ActivityPanel, type ActivityWindow } from "./activity-panel";
 import { ReadinessPanel } from "./readiness-panel";
+import { RepositorySnapshot } from "./repository-snapshot";
 import { type WorkSummary } from "./work-items";
 import { Composition } from "./composition";
 import { TopContributors, type ContributorRowData } from "./top-contributors";
@@ -210,32 +211,49 @@ function OverviewDashboard({
         </div>
       )}
 
-      {/* Primary block: free-text Ask box + 4 repo-grounded prompts */}
-      <AiIntelligenceStrip
-        embeddingStatus={embeddingStatus}
+      <RepositorySnapshot
+        star={star}
+        forks={forks}
+        totalCommits={totalCommits}
+        totalContributors={totalContributors}
+        totalBranches={totalBranches}
         indexedFileCount={indexedFileCount}
         totalFileCount={totalFileCount}
         totalFiles={totalFiles}
-        embeddingProgress={embeddingProgress}
-        embeddingError={embeddingError}
-        lastEmbeddingAttempt={lastEmbeddingAttempt}
-        chunks={insights?.index?.chunks}
-        tokens={insights?.index?.tokens ?? estimatedTokens}
-        languages={languages}
-        briefing={briefing}
-        creditsRemaining={creditsRemaining}
-        isLoading={isInsightsLoading && !embeddingStatus}
-        onAskAI={onAskAI}
-        onAskAIWithPrompt={onAskAIWithPrompt}
-        isAskingAI={isAskingAI}
-        onSync={onSync}
-        isSyncing={isSyncing}
-        onNavigate={onNavigate}
+        syncStatus={syncStatus}
+        lastSyncedAt={lastSyncedAt}
+        createdAt={createdAt}
+        lastSyncError={lastSyncError}
+        isLoading={isInsightsLoading}
+        onOpenDetails={onOpenDetails}
       />
 
       {/* 12-column Overview: Main narrative (8 cols) + Single status panel (4 cols) */}
       <div className="project-overview-layout">
-        <div className="project-overview-main-col min-w-0 space-y-6">
+        <div className="project-overview-main-col min-w-0 space-y-5">
+          {/* Compact free-text Ask box + 4 repo-grounded prompts */}
+          <AiIntelligenceStrip
+            embeddingStatus={embeddingStatus}
+            indexedFileCount={indexedFileCount}
+            totalFileCount={totalFileCount}
+            totalFiles={totalFiles}
+            embeddingProgress={embeddingProgress}
+            embeddingError={embeddingError}
+            lastEmbeddingAttempt={lastEmbeddingAttempt}
+            chunks={insights?.index?.chunks}
+            tokens={insights?.index?.tokens ?? estimatedTokens}
+            languages={languages}
+            briefing={briefing}
+            creditsRemaining={creditsRemaining}
+            isLoading={isInsightsLoading && !embeddingStatus}
+            onAskAI={onAskAI}
+            onAskAIWithPrompt={onAskAIWithPrompt}
+            isAskingAI={isAskingAI}
+            onSync={onSync}
+            isSyncing={isSyncing}
+            onNavigate={onNavigate}
+          />
+
           <RepoBriefingSection
             briefing={briefing}
             embeddingStatus={embeddingStatus}
@@ -257,7 +275,7 @@ function OverviewDashboard({
             onRunAnalysis={onRunRiskAnalysis}
             onSync={onSync}
             onOpenFile={onOpenFile}
-            className="border-border border-t pt-6"
+            className="border-border border-t pt-5"
           />
 
           <ActivityPanel
@@ -273,13 +291,13 @@ function OverviewDashboard({
             isLoading={isInsightsLoading}
             isFetching={isInsightsFetching}
             hasFailed={insightsFailed}
-            className="border-border border-t pt-6"
+            className="border-border border-t pt-5"
           />
 
           {/* Recent commits — collapses to a compact single line when empty */}
           <section
             aria-labelledby="recent-activity-heading"
-            className="border-border min-w-0 border-t pt-6"
+            className="border-border min-w-0 border-t pt-5"
           >
             {commitsEmpty ? (
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -331,7 +349,7 @@ function OverviewDashboard({
           </section>
 
           {/* Contributors + Languages — collapse cleanly when empty */}
-          <div className="project-overview-secondary border-border border-t pt-6">
+          <div className="project-overview-secondary border-border border-t pt-5">
             <section
               aria-labelledby="contributors-heading"
               className="min-w-0"

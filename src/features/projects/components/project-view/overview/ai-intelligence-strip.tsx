@@ -230,7 +230,7 @@ function AiIntelligenceStrip({
     return (
       <section
         aria-label="Loading Ask AI"
-        className="project-overview-hero space-y-3 p-4 sm:p-5"
+        className="project-overview-hero space-y-3 p-3.5 sm:p-4"
       >
         <div className="flex items-center justify-between gap-3">
           <Skeleton className="h-5 w-44" />
@@ -285,7 +285,7 @@ function AiIntelligenceStrip({
   return (
     <section
       aria-labelledby="ask-repo-heading"
-      className="project-overview-hero min-w-0 space-y-3 p-4 sm:p-5"
+      className="project-overview-hero min-w-0 space-y-3 p-3.5 sm:p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">

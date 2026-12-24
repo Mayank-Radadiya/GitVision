@@ -71,11 +71,11 @@
 .project-overview-prompts {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: 6px;
 }
 
 .project-overview-prompts > button {
-  min-height: 36px;
+  min-height: 32px;
 }
 
 .project-overview-layout {
@@ -108,10 +108,6 @@
 }
 
 @media (min-width: 1024px) {
-  .project-overview-prompts {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
   .project-overview-layout {
     grid-template-columns: repeat(12, minmax(0, 1fr));
     gap: 32px;
@@ -136,6 +132,14 @@
 
   .project-overview-secondary > :only-child {
     grid-column: 1 / -1;
+  }
+}
+
+@media (min-width: 1024px) and (min-height: 760px) {
+  .project-overview-layout > .project-overview-side {
+    position: sticky;
+    top: 16px;
+    align-self: start;
   }
 }
 

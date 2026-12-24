@@ -7,26 +7,48 @@ export function OverviewSkeleton() {
       aria-label="Loading project overview"
       className="min-w-0 space-y-6"
     >
-      {/* Primary Ask box skeleton */}
-      <div className="project-overview-hero space-y-3 p-4 sm:p-5">
-        <div className="flex items-center justify-between gap-3">
-          <Skeleton className="h-5 w-44" />
-          <Skeleton className="h-4 w-28" />
+      {/* Repository snapshot skeleton */}
+      <div className="project-overview-snapshot" aria-hidden="true">
+        <div className="project-overview-snapshot-head flex items-center justify-between gap-3">
+          <Skeleton className="h-4 w-36 rounded-[var(--gv-radius-sm)]" />
+          <Skeleton className="h-6 w-16 rounded-[var(--gv-radius-sm)]" />
         </div>
-        <Skeleton className="h-10 w-full rounded-[var(--gv-radius-md)]" />
-        <div className="project-overview-prompts">
-          {Array.from({ length: 4 }, (_, i) => (
-            <Skeleton
-              key={i}
-              className="h-9 w-full rounded-[var(--gv-radius-md)]"
-            />
+        <div className="project-overview-snapshot-grid">
+          {Array.from({ length: 6 }, (_, index) => (
+            <div
+              key={index}
+              className="project-overview-snapshot-cell project-overview-snapshot-skeleton"
+            >
+              <Skeleton className="h-3 w-16 rounded-[var(--gv-radius-sm)]" />
+              <Skeleton className="h-7 w-20 rounded-[var(--gv-radius-sm)]" />
+            </div>
           ))}
+        </div>
+        <div className="project-overview-snapshot-foot">
+          <Skeleton className="h-3 w-24 rounded-[var(--gv-radius-sm)]" />
         </div>
       </div>
 
       {/* Main 8-col + Side 4-col skeleton */}
       <div className="project-overview-layout">
-        <div className="project-overview-main-col min-w-0 space-y-6">
+        <div className="project-overview-main-col min-w-0 space-y-5">
+          {/* Compact Ask box skeleton */}
+          <div className="project-overview-hero space-y-3 p-3.5 sm:p-4">
+            <div className="flex items-center justify-between gap-3">
+              <Skeleton className="h-5 w-44" />
+              <Skeleton className="h-4 w-28" />
+            </div>
+            <Skeleton className="h-10 w-full rounded-[var(--gv-radius-md)]" />
+            <div className="project-overview-prompts">
+              {Array.from({ length: 4 }, (_, i) => (
+                <Skeleton
+                  key={i}
+                  className="h-8 w-full rounded-[var(--gv-radius-md)]"
+                />
+              ))}
+            </div>
+          </div>
+
           {/* Repo brief */}
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -43,7 +65,7 @@ export function OverviewSkeleton() {
           </div>
 
           {/* Potential risks */}
-          <div className="border-border space-y-3 border-t pt-6">
+          <div className="border-border space-y-3 border-t pt-5">
             <div className="flex items-center justify-between gap-3">
               <Skeleton className="h-5 w-32" />
               <Skeleton className="h-8 w-36 rounded-[var(--gv-radius-md)]" />
@@ -52,7 +74,7 @@ export function OverviewSkeleton() {
           </div>
 
           {/* Commit activity */}
-          <div className="border-border space-y-3 border-t pt-6">
+          <div className="border-border space-y-3 border-t pt-5">
             <div className="flex items-center justify-between gap-3">
               <Skeleton className="h-5 w-32" />
               <Skeleton className="h-8 w-28 rounded-[var(--gv-radius-md)]" />
