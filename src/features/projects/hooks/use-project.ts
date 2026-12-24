@@ -12,7 +12,68 @@
  */
 
 import { trpc } from "@/src/lib/trpc/client";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { FileContentMeta } from "@/src/features/dashboard/server/router/services/projectService";
+
+// ─── Bounded client-side LRU cache for file metadata ────────────────────────
+
+const MAX_FILE_META_CACHE_ENTRIES = 60;
+const fileMetaLruCache = new Map<string, FileContentMeta>();
+
+function fileMetaCacheKey(
+  projectId: string,
+  fileId: string,
+  cacheVersion: string | number,
+): string {
+  return `${projectId}:${fileId}:${cacheVersion}`;
+}
+
+export function getCachedFileContentMeta(
+  projectId: string,
+  fileId: string,
+  cacheVersion: string | number = 0,
+): FileContentMeta | undefined {
+  const key = fileMetaCacheKey(projectId, fileId, cacheVersion);
+  const value = fileMetaLruCache.get(key);
+  if (value === undefined) return undefined;
+  fileMetaLruCache.delete(key);
+  fileMetaLruCache.set(key, value);
+  return value;
+}
+
+export function setCachedFileContentMeta(
+  projectId: string,
+  fileId: string,
+  cacheVersion: string | number,
+  meta: FileContentMeta,
+): void {
+  const key = fileMetaCacheKey(projectId, fileId, cacheVersion);
+  if (fileMetaLruCache.has(key)) {
+    fileMetaLruCache.delete(key);
+  } else if (fileMetaLruCache.size >= MAX_FILE_META_CACHE_ENTRIES) {
+    const oldest = fileMetaLruCache.keys().next().value;
+    if (oldest !== undefined) fileMetaLruCache.delete(oldest);
+  }
+  fileMetaLruCache.set(key, meta);
+}
+
+/** Clears cached file content metadata for one project, or all projects. */
+export function clearFileContentMetaCache(projectId?: string): void {
+  if (!projectId) {
+    fileMetaLruCache.clear();
+    return;
+  }
+  const prefix = `${projectId}:`;
+  for (const key of fileMetaLruCache.keys()) {
+    if (key.startsWith(prefix)) {
+      fileMetaLruCache.delete(key);
+    }
+  }
+}
+
+export function getFileContentMetaCacheSize(): number {
+  return fileMetaLruCache.size;
+}
 
 /**
  * How often the details query re-reads a project while its index is moving.
@@ -143,13 +204,34 @@ export function useProjectFiles(projectId: string) {
 }
 
 /**
+ * Lightweight repository list for `/code-viewer`.
+ * Stale time: 5 minutes — matches repo hub expectations.
+ */
+export function useCodeViewerRepos() {
+  return trpc.project.getCodeViewerRepos.useQuery(undefined, {
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+/**
  * Fetches stored files with retrieval facts for the index-aware viewer.
- * Stale time: 10 minutes — files change less often than commits.
+ * Polls every 5s while indexing is in flight so header status, progress bar,
+ * and tree index dots stay in sync automatically.
  */
 export function useIndexedProjectFiles(projectId: string) {
   return trpc.project.getIndexedFiles.useQuery(
     { projectId },
-    { enabled: !!projectId, staleTime: 10 * 60 * 1000 },
+    {
+      enabled: !!projectId,
+      staleTime: 10 * 60 * 1000,
+      refetchInterval: (query) =>
+        shouldPollEmbeddingStatus({
+          status: query.state.status,
+          data: { embeddingStatus: query.state.data?.project?.status },
+        })
+          ? EMBEDDING_POLL_INTERVAL_MS
+          : false,
+    },
   );
 }
 
@@ -162,6 +244,52 @@ export function useFileContent(projectId: string, fileId: string | undefined) {
     { projectId, fileId: fileId! },
     { enabled: !!projectId && !!fileId, staleTime: Infinity },
   );
+}
+
+export interface UseFileContentMetaOptions {
+  /** Cache-busting key (e.g. `lastSyncedAt` epoch or resync counter). */
+  cacheVersion?: string | number;
+  enabled?: boolean;
+}
+
+/**
+ * Fetches single file content with safety metadata (`isBinary`, `isTruncated`,
+ * `maxLineLength`, `bytes`, `lines`, `hash`).
+ *
+ * Uses `AbortSignal` forwarding so rapid file switching cancels superseded
+ * requests cleanly, backed by a bounded client-side LRU cache invalidated on
+ * project re-sync.
+ */
+export function useFileContentMeta(
+  projectId: string,
+  fileId: string | undefined,
+  options?: UseFileContentMetaOptions,
+) {
+  const utils = trpc.useUtils();
+  const cacheVersion = options?.cacheVersion ?? 0;
+  const enabled = (options?.enabled ?? true) && !!projectId && !!fileId;
+
+  return useQuery<FileContentMeta>({
+    queryKey: ["code-viewer", "file-meta", projectId, fileId ?? "", cacheVersion],
+    enabled,
+    staleTime: Infinity,
+    gcTime: 10 * 60 * 1000,
+    queryFn: async ({ signal }) => {
+      const targetId = fileId!;
+      const cached = getCachedFileContentMeta(projectId, targetId, cacheVersion);
+      if (cached) return cached;
+
+      const meta = await utils.client.project.getFileContentMeta.query(
+        { projectId, fileId: targetId },
+        { signal },
+      );
+
+      if (!signal.aborted) {
+        setCachedFileContentMeta(projectId, targetId, cacheVersion, meta);
+      }
+      return meta;
+    },
+  });
 }
 
 /**
@@ -259,10 +387,18 @@ export function useSyncIssues(projectId: string) {
  * tarball takes; the staleness cron guarantees the value converges either way.
  */
 export function useResyncProject(projectId: string) {
+  const queryClient = useQueryClient();
   const utils = trpc.useUtils();
   return trpc.project.resync.useMutation({
     onSuccess: () => {
-      utils.project.getDetails.invalidate({ projectId });
+      clearFileContentMetaCache(projectId);
+      void utils.project.getDetails.invalidate({ projectId });
+      void utils.project.getIndexedFiles.invalidate({ projectId });
+      void utils.project.getFileContent.invalidate({ projectId });
+      void utils.project.getFileContentMeta.invalidate({ projectId });
+      void queryClient.invalidateQueries({
+        queryKey: ["code-viewer", "file-meta", projectId],
+      });
     },
   });
 }

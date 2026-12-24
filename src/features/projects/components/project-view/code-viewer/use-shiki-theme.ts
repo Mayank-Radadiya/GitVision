@@ -24,7 +24,7 @@ import {
 export interface ShikiThemeSelection {
   /** Currently active Shiki theme id. */
   theme: string;
-  /** Resolved application mode; "light" until next-themes hydrates. */
+  /** Resolved application mode; matches app `defaultTheme="dark"` until hydrated. */
   mode: "dark" | "light";
   /** Pick a theme explicitly and persist it for the current mode. */
   selectTheme: (themeId: string) => void;
@@ -33,12 +33,14 @@ export interface ShikiThemeSelection {
 export function useShikiTheme(): ShikiThemeSelection {
   const { theme: systemTheme, resolvedTheme } = useTheme();
 
+  // Match ThemeProvider's `defaultTheme="dark"` before next-themes hydrates so
+  // initial render never flashes a light syntax theme inside the dark shell.
   const mode: "dark" | "light" =
     resolvedTheme === "light" || resolvedTheme === "dark"
       ? resolvedTheme
-      : systemTheme === "dark"
-        ? "dark"
-        : "light";
+      : systemTheme === "light"
+        ? "light"
+        : "dark";
 
   const [theme, setTheme] = useState<string>(() =>
     getResolvedShikiTheme(mode),

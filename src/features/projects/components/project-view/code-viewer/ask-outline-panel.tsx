@@ -11,7 +11,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import {
   AlertTriangle,
   Box,
@@ -55,10 +55,55 @@ interface AskOutlinePanelProps {
   onJumpToCitation: (path: string, line?: number) => void;
   onJumpToLine: (line: number) => void;
   onClose: () => void;
+  /** False while panel is collapsed so idle queries/parsing stay paused. */
+  isOpen?: boolean;
   /** Increment + prompt to programmatically submit a question from line selection. */
   pendingQuestion: { id: number; text: string } | null;
   onPendingQuestionHandled: () => void;
 }
+
+const ASK_MARKDOWN_COMPONENTS: Components = {
+  a: ({ href, children, ...props }) => {
+    const isExternal = typeof href === "string" && /^https?:\/\//i.test(href);
+    return (
+      <a
+        href={href}
+        target={isExternal ? "_blank" : undefined}
+        rel={isExternal ? "noopener noreferrer" : undefined}
+        className="text-[var(--gv-wire)] underline decoration-[var(--gv-wire)]/40 underline-offset-2 transition-colors hover:decoration-[var(--gv-wire)]"
+        {...props}
+      >
+        {children}
+      </a>
+    );
+  },
+  code: ({ className, children, ...props }) => {
+    const isBlock = Boolean(className?.includes("language-"));
+    if (isBlock) {
+      return (
+        <code className={cn("font-mono text-[11px]", className)} {...props}>
+          {children}
+        </code>
+      );
+    }
+    return (
+      <code
+        className="bg-muted text-foreground rounded px-1 py-0.5 font-mono text-[11px]"
+        {...props}
+      >
+        {children}
+      </code>
+    );
+  },
+  pre: ({ children, ...props }) => (
+    <pre
+      className="border-border bg-card overflow-x-auto rounded-md border p-2.5 text-[11px] leading-relaxed"
+      {...props}
+    >
+      {children}
+    </pre>
+  ),
+};
 
 const CITATION_REGEX =
   /([A-Za-z0-9_.\-/]+\.[A-Za-z0-9]{1,8}):(\d+)(?:-(\d+))?/g;
@@ -138,6 +183,7 @@ function AskOutlinePanel({
   onJumpToCitation,
   onJumpToLine,
   onClose,
+  isOpen = true,
   pendingQuestion,
   onPendingQuestionHandled,
 }: AskOutlinePanelProps) {
@@ -153,6 +199,7 @@ function AskOutlinePanel({
 
   const creditsQuery = trpc.project.getCredits.useQuery(undefined, {
     staleTime: 60 * 1000,
+    enabled: activeTab === "ask" && isOpen,
   });
   const creditsRemaining = creditsQuery.data ?? null;
   const outOfCredits =
@@ -236,8 +283,11 @@ function AskOutlinePanel({
   }, [activeTab, messages.length, status]);
 
   const outline = useMemo(
-    () => extractOutline(activeFileContent, activeFileLanguage),
-    [activeFileContent, activeFileLanguage],
+    () =>
+      activeTab === "outline" && isOpen
+        ? extractOutline(activeFileContent, activeFileLanguage)
+        : [],
+    [activeFileContent, activeFileLanguage, activeTab, isOpen],
   );
 
   const rangeLabel = selectedRange
@@ -428,8 +478,10 @@ function AskOutlinePanel({
                     {isUser ? (
                       <p className="whitespace-pre-wrap">{text}</p>
                     ) : (
-                      <div className="text-foreground max-w-none space-y-2 leading-[1.6] [overflow-wrap:anywhere] [&_a]:text-foreground [&_a]:underline [&_a]:decoration-border [&_a]:underline-offset-2 [&_code]:rounded [&_code]:bg-foreground/[0.07] [&_code]:px-[3px] [&_code]:py-[0.5px] [&_code]:font-mono [&_code]:text-[11px] [&_code]:text-foreground/95 [&_li]:my-0.5 [&_ol]:list-decimal [&_ol]:pl-4 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:border-border [&_pre]:bg-card [&_pre]:p-2.5 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:pl-4">
-                        <ReactMarkdown>{text || "…"}</ReactMarkdown>
+                      <div className="text-foreground max-w-none space-y-2 leading-[1.6] [overflow-wrap:anywhere] [&_li]:my-0.5 [&_ol]:list-decimal [&_ol]:pl-4 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:pl-4">
+                        <ReactMarkdown components={ASK_MARKDOWN_COMPONENTS}>
+                          {text || "…"}
+                        </ReactMarkdown>
                       </div>
                     )}
 

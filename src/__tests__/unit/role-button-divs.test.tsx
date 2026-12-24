@@ -15,6 +15,7 @@ vi.mock("@/src/lib/trpc/client", () => ({
     useUtils: () => ({
       project: {
         getAll: { invalidate: vi.fn() },
+        getCodeViewerRepos: { invalidate: vi.fn() },
       },
     }),
     project: {
@@ -51,6 +52,25 @@ vi.mock("@/src/lib/trpc/client", () => ({
 }));
 
 vi.mock("@/features/projects/hooks/use-project", () => ({
+  useCodeViewerRepos: () => ({
+    data: [
+      {
+        id: "p1",
+        projectName: "demo",
+        githubUrl: "https://github.com/acme/demo",
+        totalFiles: 10,
+        totalFileCount: 10,
+        indexedFileCount: 10,
+        totalBranches: 2,
+        primaryLanguage: null,
+        description: null,
+        embeddingStatus: "completed",
+        lastSyncedAt: new Date(),
+        createdAt: new Date(),
+      },
+    ],
+    isLoading: false,
+  }),
   useProjectCommits: () => ({
     data: { pages: [{ commits: [commit], nextCursor: undefined }] },
     isLoading: false,

@@ -15,9 +15,8 @@
  * palette) live in the command bar, not here.
  */
 
-import { memo, useState } from "react";
+import { memo } from "react";
 import {
-  Check,
   Copy,
   Keyboard,
   Link2,
@@ -25,12 +24,12 @@ import {
   MoreHorizontal,
   Palette,
 } from "lucide-react";
+import toast from "react-hot-toast";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -81,15 +80,6 @@ function FileActions({
   onSelectTheme,
   onShowShortcuts,
 }: FileActionsProps) {
-  const [copied, setCopied] = useState<"content" | "path" | "link" | null>(
-    null,
-  );
-
-  const flash = (kind: "content" | "path" | "link") => {
-    setCopied(kind);
-    setTimeout(() => setCopied(null), 2000);
-  };
-
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -109,28 +99,27 @@ function FileActions({
         <DropdownMenuGroup>
           <DropdownMenuItem
             onSelect={() => {
-              if (copied === "content") return;
-              void copyText(content).then((ok) => ok && flash("content"));
+              void copyText(content).then((ok) =>
+                ok
+                  ? toast.success("File contents copied")
+                  : toast.error("Could not copy to clipboard"),
+              );
             }}
           >
-            {copied === "content" ? (
-              <Check className="text-gv-moss" aria-hidden="true" />
-            ) : (
-              <Copy aria-hidden="true" />
-            )}
-            {copied === "content" ? "Copied file" : "Copy file contents"}
+            <Copy aria-hidden="true" />
+            Copy file contents
           </DropdownMenuItem>
 
           <DropdownMenuItem
             onSelect={() => {
-              void copyText(filePath).then((ok) => ok && flash("path"));
+              void copyText(filePath).then((ok) =>
+                ok
+                  ? toast.success("Path copied")
+                  : toast.error("Could not copy path"),
+              );
             }}
           >
-            {copied === "path" ? (
-              <Check className="text-gv-moss" aria-hidden="true" />
-            ) : (
-              <Copy aria-hidden="true" />
-            )}
+            <Copy aria-hidden="true" />
             Copy path
           </DropdownMenuItem>
 
@@ -139,14 +128,14 @@ function FileActions({
               // The link is the shareable unit: it carries the deep-link
               // params the viewer itself reads on arrival.
               const url = `${window.location.origin}/code-viewer/${projectId}?file=${encodeURIComponent(filePath)}`;
-              void copyText(url).then((ok) => ok && flash("link"));
+              void copyText(url).then((ok) =>
+                ok
+                  ? toast.success("Link copied")
+                  : toast.error("Could not copy link"),
+              );
             }}
           >
-            {copied === "link" ? (
-              <Check className="text-gv-moss" aria-hidden="true" />
-            ) : (
-              <Link2 aria-hidden="true" />
-            )}
+            <Link2 aria-hidden="true" />
             Copy link to this file
           </DropdownMenuItem>
         </DropdownMenuGroup>

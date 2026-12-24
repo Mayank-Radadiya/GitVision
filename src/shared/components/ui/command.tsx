@@ -37,12 +37,15 @@ function CommandDialog({
   className,
   children,
   loop = true,
+  shouldFilter,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root> & {
   /** Radix's `Root` takes no class of its own — this lands on the surface. */
   className?: string;
   /** Wrap around the ends of the list. */
   loop?: boolean;
+  /** Forwarded to cmdk `<Command>` so callers can supply pre-ranked results. */
+  shouldFilter?: boolean;
   /** Names the dialog for assistive tech. Radix's `Root` carries no title of its own. */
   title?: string;
   /** Describes the dialog for assistive tech. */
@@ -70,7 +73,7 @@ function CommandDialog({
           <DialogPrimitive.Description className="sr-only">
             {description}
           </DialogPrimitive.Description>
-          <Command label={title} loop={loop}>
+          <Command label={title} loop={loop} shouldFilter={shouldFilter}>
             {children}
           </Command>
         </DialogPrimitive.Content>

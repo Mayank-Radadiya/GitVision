@@ -19,7 +19,16 @@ import {
   type FileIndexState,
 } from "@/src/lib/file-index-state";
 import { inngest } from "@/src/lib/inngest/client";
-import { isIndexingInFlight } from "@/src/lib/indexing-status";
+import {
+  INDEXING_STATUSES,
+  isIndexingInFlight,
+  type IndexingStatus,
+} from "@/src/lib/indexing-status";
+import {
+  isLockfilePath,
+  isMinifiedPath,
+  resolveViewerLanguage,
+} from "@/src/features/projects/components/project-view/code-viewer/utils";
 import {
   openCharge,
   type Charge,
@@ -130,11 +139,15 @@ export interface IndexedProjectFile {
   chunkCount: number;
   tokenCount: number;
   indexState: FileIndexState;
+  isLockfile: boolean;
+  isMinified: boolean;
 }
 
 export interface IndexedProjectFiles {
   project: {
-    status: string;
+    id: string;
+    status: IndexingStatus;
+    progress: number;
     repoFileCount: number;
     estimatedTokens: number | null;
     totalBranches: number;
@@ -145,6 +158,116 @@ export interface IndexedProjectFiles {
     briefing: RepoBriefing | null;
   };
   files: IndexedProjectFile[];
+}
+
+export interface CodeViewerRepoItem {
+  id: string;
+  projectName: string;
+  githubUrl: string;
+  totalFiles: number;
+  totalBranches: number;
+  primaryLanguage: { name: string; color: string | null } | null;
+  description: string | null;
+  embeddingStatus: IndexingStatus;
+  indexedFileCount: number;
+  totalFileCount: number;
+  lastSyncedAt: Date | null;
+  createdAt: Date;
+}
+
+export interface FileContentMeta {
+  id: string;
+  path: string;
+  language: string;
+  content: string;
+  bytes: number;
+  lines: number;
+  maxLineLength: number;
+  hash: string | null;
+  updatedAt: Date;
+  isBinary: boolean;
+  isTruncated: boolean;
+}
+
+const MAX_VIEWER_FILE_BYTES = 1_000_000;
+
+const BINARY_VIEWER_EXTENSIONS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "ico",
+  "bmp",
+  "tiff",
+  "pdf",
+  "zip",
+  "tar",
+  "gz",
+  "7z",
+  "rar",
+  "woff",
+  "woff2",
+  "ttf",
+  "otf",
+  "eot",
+  "mp4",
+  "mov",
+  "webm",
+  "mp3",
+  "wav",
+  "ogg",
+  "flac",
+  "wasm",
+  "bin",
+  "exe",
+  "dll",
+  "so",
+  "dylib",
+  "dmg",
+  "sqlite",
+  "db",
+]);
+
+function normalizeIndexingStatus(status: string | null | undefined): IndexingStatus {
+  if (status && (INDEXING_STATUSES as readonly string[]).includes(status)) {
+    return status as IndexingStatus;
+  }
+  return "pending";
+}
+
+function isBinaryFilePath(filePath: string): boolean {
+  const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
+  return BINARY_VIEWER_EXTENSIONS.has(ext);
+}
+
+function truncateUtf8ByBytes(text: string, maxBytes: number): string {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= maxBytes) return text;
+  // Walk back while landing on a UTF-8 continuation byte (10xxxxxx).
+  let end = maxBytes;
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  return buf.subarray(0, end).toString("utf8");
+}
+
+function measureLineStats(text: string): { lines: number; maxLineLength: number } {
+  if (text.length === 0) return { lines: 0, maxLineLength: 0 };
+  let lines = 1;
+  let maxLineLength = 0;
+  let currentLength = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) {
+      if (currentLength > maxLineLength) maxLineLength = currentLength;
+      currentLength = 0;
+      lines += 1;
+    } else {
+      currentLength += 1;
+    }
+  }
+  if (currentLength > maxLineLength) maxLineLength = currentLength;
+  return { lines, maxLineLength };
 }
 
 /**
@@ -441,22 +564,7 @@ export function createProjectService() {
     },
 
     async getProjectById(projectId: string, userId: string) {
-      await assertProjectOwnership(projectId, userId);
-
-      const project = await db
-        .select()
-        .from(projectTables)
-        .where(eq(projectTables.id, projectId))
-        .limit(1);
-
-      if (!project || project.length === 0) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Project not found",
-        });
-      }
-
-      return project[0];
+      return assertProjectOwnership(projectId, userId);
     },
 
     async renameProject(projectId: string, userId: string, projectName: string) {
@@ -693,6 +801,7 @@ export function createProjectService() {
       userId: string,
     ): Promise<IndexedProjectFiles> {
       const project = await assertProjectOwnership(projectId, userId);
+      const status = normalizeIndexingStatus(project.embeddingStatus);
 
       const embeddedCounts = db
         .select({
@@ -726,54 +835,34 @@ export function createProjectService() {
         .where(eq(projectFiles.projectId, projectId))
         .orderBy(projectFiles.fileName);
 
-      const langMap: Record<string, string> = {
-        ts: "typescript",
-        tsx: "tsx",
-        js: "javascript",
-        jsx: "jsx",
-        json: "json",
-        md: "markdown",
-        css: "css",
-        scss: "scss",
-        html: "html",
-        xml: "xml",
-        py: "python",
-        go: "go",
-        rs: "rust",
-        java: "java",
-        rb: "ruby",
-        sh: "bash",
-        sql: "sql",
-        yaml: "yaml",
-        yml: "yaml",
-        toml: "toml",
-      };
-
-      const files = rows.map((row) => {
+      const files: IndexedProjectFile[] = rows.map((row) => {
         const path = row.fileName.startsWith("/")
           ? row.fileName
           : `/${row.fileName}`;
-        const ext = path.split(".").pop()?.toLowerCase() || "";
         const chunkCount = toNonNegativeCount(row.chunkCount);
 
         return {
           id: row.id,
           path,
-          language: langMap[ext] || "text",
+          language: resolveViewerLanguage(path),
           lines: toNonNegativeCount(row.lineCount),
           bytes: toNonNegativeCount(row.byteCount),
           chunkCount,
           tokenCount: toNonNegativeCount(row.tokenCount),
           indexState: fileIndexState({
             chunkCount,
-            status: project.embeddingStatus,
+            status,
           }),
+          isLockfile: isLockfilePath(path),
+          isMinified: isMinifiedPath(path),
         };
       });
 
       return {
         project: {
-          status: project.embeddingStatus,
+          id: project.id,
+          status,
+          progress: toNonNegativeCount(project.embeddingProgress),
           repoFileCount: project.totalFiles,
           estimatedTokens: project.estimatedTokens,
           totalBranches: project.totalBranches,
@@ -810,6 +899,141 @@ export function createProjectService() {
       }
 
       return file[0].code;
+    },
+
+    /**
+     * Fetches a single file with safety metadata for the code viewer.
+     * Binary files return `content: ""`; files larger than `MAX_VIEWER_FILE_BYTES`
+     * are explicitly truncated so a single payload cannot freeze the browser.
+     */
+    async getFileContentMeta(
+      projectId: string,
+      fileId: string,
+      userId: string,
+    ): Promise<FileContentMeta> {
+      await assertProjectOwnership(projectId, userId);
+
+      const rows = await db
+        .select({
+          id: projectFiles.id,
+          fileName: projectFiles.fileName,
+          code: projectFiles.code,
+          hash: projectFiles.hash,
+          updatedAt: projectFiles.updatedAt,
+        })
+        .from(projectFiles)
+        .where(
+          and(
+            eq(projectFiles.id, fileId),
+            eq(projectFiles.projectId, projectId),
+          ),
+        )
+        .limit(1);
+
+      const row = rows[0];
+      if (!row) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "File content not found",
+        });
+      }
+
+      const path = row.fileName.startsWith("/")
+        ? row.fileName
+        : `/${row.fileName}`;
+      const language = resolveViewerLanguage(path);
+      const rawCode = row.code ?? "";
+      const bytes = Buffer.byteLength(rawCode, "utf8");
+      const isBinary =
+        isBinaryFilePath(path) || rawCode.slice(0, 8192).includes("\u0000");
+
+      if (isBinary) {
+        return {
+          id: row.id,
+          path,
+          language,
+          content: "",
+          bytes,
+          lines: 0,
+          maxLineLength: 0,
+          hash: row.hash ?? null,
+          updatedAt: row.updatedAt,
+          isBinary: true,
+          isTruncated: false,
+        };
+      }
+
+      const isTruncated = bytes > MAX_VIEWER_FILE_BYTES;
+      const content = isTruncated
+        ? truncateUtf8ByBytes(rawCode, MAX_VIEWER_FILE_BYTES)
+        : rawCode;
+      const { lines, maxLineLength } = measureLineStats(content);
+
+      return {
+        id: row.id,
+        path,
+        language,
+        content,
+        bytes,
+        lines,
+        maxLineLength,
+        hash: row.hash ?? null,
+        updatedAt: row.updatedAt,
+        isBinary: false,
+        isTruncated,
+      };
+    },
+
+    /**
+     * Lightweight repository list for `/code-viewer` hub.
+     * Extracts only `briefing->>'description'` in SQL and projects the top
+     * language so full briefing objects, stats, and trees stay off the wire.
+     */
+    async getCodeViewerRepos(userId: string): Promise<CodeViewerRepoItem[]> {
+      const rows = await db
+        .select({
+          id: projectTables.id,
+          projectName: projectTables.projectName,
+          githubUrl: projectTables.githubUrl,
+          totalFiles: projectTables.totalFiles,
+          totalBranches: projectTables.totalBranches,
+          languages: projectTables.languages,
+          description: sql<string | null>`${projectTables.briefing}->>'description'`,
+          embeddingStatus: projectTables.embeddingStatus,
+          indexedFileCount: projectTables.indexedFileCount,
+          totalFileCount: projectTables.totalFileCount,
+          lastSyncedAt: projectTables.lastSyncedAt,
+          createdAt: projectTables.createdAt,
+        })
+        .from(projectTables)
+        .where(eq(projectTables.ownerId, userId))
+        .orderBy(
+          sql`${projectTables.lastSyncedAt} DESC NULLS LAST`,
+          desc(projectTables.createdAt),
+        );
+
+      return rows.map((row) => {
+        const sortedLangs = row.languages
+          ? [...row.languages].sort((a, b) => b.size - a.size)
+          : [];
+        const top = sortedLangs[0];
+        return {
+          id: row.id,
+          projectName: row.projectName,
+          githubUrl: row.githubUrl,
+          totalFiles: row.totalFiles,
+          totalBranches: row.totalBranches,
+          primaryLanguage: top
+            ? { name: top.name, color: top.color ?? null }
+            : null,
+          description: row.description ?? null,
+          embeddingStatus: normalizeIndexingStatus(row.embeddingStatus),
+          indexedFileCount: row.indexedFileCount,
+          totalFileCount: row.totalFileCount,
+          lastSyncedAt: row.lastSyncedAt,
+          createdAt: row.createdAt,
+        };
+      });
     },
 
     // ── Dashboard Queries ─────────────────────────────────────────────────────

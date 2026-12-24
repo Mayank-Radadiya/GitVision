@@ -84,18 +84,32 @@ function CodeSurface({
   const findInputRef = useRef<HTMLInputElement>(null);
   const anchorLineRef = useRef<number | null>(null);
 
-  const initialCacheKey = getHighlightCacheKey(
-    theme,
-    language || "text",
-    content,
+  const initialCacheKey = useMemo(
+    () => getHighlightCacheKey(theme, language || "text", content),
+    [content, language, theme],
   );
-  const [highlightedHtml, setHighlightedHtml] = useState<string>(
-    () => getCachedHighlight(initialCacheKey) || "",
-  );
+  const [highlightState, setHighlightState] = useState<{
+    key: string;
+    html: string;
+  }>(() => ({
+    key: initialCacheKey,
+    html: getCachedHighlight(initialCacheKey) || "",
+  }));
   const [isHighlighting, setIsHighlighting] = useState<boolean>(() => {
     if (plainText || !content || getCachedHighlight(initialCacheKey)) return false;
     return !isHighlighterReady();
   });
+
+  // Never render stale HTML from a previous file when switching on a warm
+  // Shiki highlighter: fall back to escaped plain lines until the new key lands.
+  const cachedForCurrent = useMemo(
+    () => (plainText ? "" : getCachedHighlight(initialCacheKey) || ""),
+    [initialCacheKey, plainText],
+  );
+  const activeHighlightedHtml = plainText
+    ? ""
+    : cachedForCurrent ||
+      (highlightState.key === initialCacheKey ? highlightState.html : "");
 
   const [findQuery, setFindQuery] = useState("");
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
@@ -103,35 +117,36 @@ function CodeSurface({
 
   useEffect(() => {
     if (plainText) {
-      setHighlightedHtml("");
       setIsHighlighting(false);
       return;
     }
 
     let cancelled = false;
-    const cacheKey = getHighlightCacheKey(theme, language || "text", content);
-    const cached = getCachedHighlight(cacheKey);
+    const cached = getCachedHighlight(initialCacheKey);
 
     if (cached) {
-      setHighlightedHtml(cached);
+      setHighlightState({ key: initialCacheKey, html: cached });
       setIsHighlighting(false);
       return;
     }
 
+    // Clear stale highlight while the new file tokenizes asynchronously.
+    setHighlightState({ key: initialCacheKey, html: "" });
     if (!isHighlighterReady()) setIsHighlighting(true);
 
     async function highlight() {
       try {
         const html = await highlightCode(content, language, theme);
         if (!cancelled) {
-          setHighlightedHtml(html);
+          setHighlightState({ key: initialCacheKey, html });
           setIsHighlighting(false);
         }
       } catch {
         if (!cancelled) {
-          setHighlightedHtml(
-            `<pre class="shiki"><code>${escapeHtml(content)}</code></pre>`,
-          );
+          setHighlightState({
+            key: initialCacheKey,
+            html: `<pre class="shiki"><code>${escapeHtml(content)}</code></pre>`,
+          });
           setIsHighlighting(false);
         }
       }
@@ -141,7 +156,7 @@ function CodeSurface({
     return () => {
       cancelled = true;
     };
-  }, [content, language, plainText, theme]);
+  }, [content, initialCacheKey, language, plainText, theme]);
 
   useEffect(() => {
     if (findOpen) {
@@ -155,13 +170,13 @@ function CodeSurface({
   const rawLines = useMemo(() => content.split("\n"), [content]);
   const highlighted = useMemo(
     () =>
-      plainText
+      plainText || !activeHighlightedHtml
         ? {
             preStyle: {} as React.CSSProperties,
             lines: (content === "" ? [""] : rawLines).map(escapeHtml),
           }
-        : splitHighlightedLines(highlightedHtml, content),
-    [content, highlightedHtml, plainText, rawLines],
+        : splitHighlightedLines(activeHighlightedHtml, content),
+    [activeHighlightedHtml, content, plainText, rawLines],
   );
 
   const matchLines = useMemo(() => {
@@ -430,10 +445,13 @@ function CodeSurface({
       {/* ─── Virtualized Code Body ─────────────────────────────────────── */}
       <div
         ref={codeAreaRef}
-        className="bg-background relative flex-1 overflow-auto font-mono antialiased"
+        className="bg-background relative flex-1 overflow-auto font-mono antialiased [overscroll-behavior-x:contain]"
       >
         <div
-          className="relative py-2.5 text-[12px] sm:text-[13px]"
+          className={cn(
+            "relative py-2.5 text-[12px] sm:text-[13px]",
+            wrap ? "w-full" : "min-w-full w-max",
+          )}
           style={{
             ...highlighted.preStyle,
             backgroundColor: "transparent",
@@ -441,7 +459,7 @@ function CodeSurface({
           }}
         >
           <div
-            className="relative w-full"
+            className={cn("relative", wrap ? "w-full" : "min-w-full")}
             style={{ height: virtualizer.getTotalSize() }}
           >
             {virtualizer.getVirtualItems().map((item) => {
@@ -458,7 +476,8 @@ function CodeSurface({
                   ref={wrap ? virtualizer.measureElement : undefined}
                   data-line={lineNum}
                   className={cn(
-                    "line absolute top-0 left-0 flex w-full leading-[22px] transition-colors duration-150",
+                    "line absolute top-0 left-0 flex leading-[22px] transition-colors duration-150",
+                    wrap ? "w-full" : "min-w-full",
                     cited && "bg-[var(--cv-cited-bg)]",
                     !cited && selected && "bg-[var(--cv-selected-bg)]",
                     !cited &&

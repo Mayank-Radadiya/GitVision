@@ -10,7 +10,7 @@
  *   tree matching `/^\d+ files?$/` for `e2e/ingestion.spec.ts`.
  */
 
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { GitBranch, Clock } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import {
@@ -22,6 +22,7 @@ import {
   clampProgress,
   type ViewerStripPresentation,
 } from "./file-stats";
+import { languageLabel } from "./viewer-insights";
 import type { IndexedFileSummary } from "./utils";
 
 interface InstrumentStripProps {
@@ -33,44 +34,9 @@ interface InstrumentStripProps {
   totalBranches?: number | null;
   lastSyncedAt?: Date | string | null;
   progress?: number | null;
+  status?: string | null;
   onShowRightPanel: () => void;
   className?: string;
-}
-
-const LANGUAGE_LABELS: Record<string, string> = {
-  typescript: "TypeScript",
-  tsx: "TypeScript React",
-  javascript: "JavaScript",
-  jsx: "JavaScript React",
-  json: "JSON",
-  css: "CSS",
-  scss: "SCSS",
-  html: "HTML",
-  xml: "XML",
-  svg: "SVG",
-  sql: "SQL",
-  yaml: "YAML",
-  yml: "YAML",
-  toml: "TOML",
-  markdown: "Markdown",
-  mdx: "MDX",
-  python: "Python",
-  go: "Go",
-  rust: "Rust",
-  java: "Java",
-  kotlin: "Kotlin",
-  swift: "Swift",
-  ruby: "Ruby",
-  bash: "Shell",
-  graphql: "GraphQL",
-  prisma: "Prisma",
-  dockerfile: "Dockerfile",
-  text: "Plain text",
-};
-
-function formatLanguageLabel(language: string): string {
-  const key = language.toLowerCase();
-  return LANGUAGE_LABELS[key] ?? language;
 }
 
 function InstrumentStrip({
@@ -82,10 +48,20 @@ function InstrumentStrip({
   totalBranches,
   lastSyncedAt,
   progress = null,
+  status = null,
   onShowRightPanel,
   className,
 }: InstrumentStripProps) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   const shownProgress = clampProgress(progress);
+  const showProgressBar =
+    shownProgress !== null &&
+    shownProgress < 100 &&
+    (status === null || status === "processing" || status === "pending");
 
   return (
     <footer
@@ -98,7 +74,7 @@ function InstrumentStrip({
       {/* Active file metadata */}
       {language && (
         <span className="text-foreground shrink-0 font-medium">
-          {formatLanguageLabel(language)}
+          {languageLabel(language)}
         </span>
       )}
       {typeof fileLines === "number" && fileLines > 0 && (
@@ -120,19 +96,30 @@ function InstrumentStrip({
       {lastSyncedAt && (
         <span
           className="hidden shrink-0 items-center gap-1 font-mono tabular-nums lg:inline-flex"
-          title={`Last synced ${new Date(lastSyncedAt).toLocaleString()}`}
+          title={
+            mounted
+              ? `Last synced ${new Date(lastSyncedAt).toLocaleString()}`
+              : "Last synced"
+          }
         >
           <Clock className="h-3 w-3" aria-hidden="true" />
-          {formatRelativeShort(new Date(lastSyncedAt))}
+          {mounted ? formatRelativeShort(new Date(lastSyncedAt)) : "Synced"}
         </span>
       )}
 
       {/* Indexing progress bar when active */}
-      {shownProgress !== null && shownProgress < 100 && (
+      {showProgressBar && (
         <span className="hidden items-center gap-1.5 sm:inline-flex">
-          <span className="bg-muted h-1.5 w-16 overflow-hidden rounded-full">
+          <span
+            role="progressbar"
+            aria-label="Indexing progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={shownProgress}
+            className="bg-muted h-1.5 w-16 overflow-hidden rounded-full"
+          >
             <span
-              className="bg-foreground/75 block h-full transition-[width] duration-200"
+              className="bg-[var(--primary)] block h-full transition-[width] duration-200"
               style={{ width: `${shownProgress}%` }}
             />
           </span>

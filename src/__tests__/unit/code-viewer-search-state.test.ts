@@ -4,6 +4,9 @@ import {
   buildFileTree,
   filterViewerFiles,
   fuzzyPathMatch,
+  isLockfilePath,
+  isMinifiedPath,
+  resolveViewerLanguage,
   summarizeIndexedFiles,
   type FileEntry,
 } from "@/src/features/projects/components/project-view/code-viewer/utils";
@@ -120,7 +123,7 @@ describe("buildFileTree index facts", () => {
 describe("viewer selection state", () => {
   const available = new Set(["/a.ts", "/b.ts"]);
 
-  it("prefers an explicit selection over deep links and defaults", () => {
+  it("prefers the URL requestedPath over stale selectedPath on navigation", () => {
     expect(
       resolveActivePath({
         files: available,
@@ -128,7 +131,43 @@ describe("viewer selection state", () => {
         requestedPath: "/a.ts",
         autoSelectedPath: "/a.ts",
       }),
+    ).toBe("/a.ts");
+  });
+
+  it("falls back to selectedPath when no URL requestedPath is present", () => {
+    expect(
+      resolveActivePath({
+        files: available,
+        selectedPath: "/b.ts",
+        requestedPath: null,
+        autoSelectedPath: "/a.ts",
+      }),
     ).toBe("/b.ts");
+  });
+
+  it("syncs URL changes through the reducer including clearing to overview", () => {
+    const initial = initialViewerState({ selectedPath: "/a.ts", recentPaths: ["/a.ts"] });
+    const navigated = viewerReducer(initial, {
+      type: "sync-url",
+      path: "/b.ts",
+      available,
+    });
+    expect(navigated.selectedPath).toBe("/b.ts");
+    expect(navigated.recentPaths[0]).toBe("/b.ts");
+
+    const cleared = viewerReducer(navigated, {
+      type: "sync-url",
+      path: null,
+      available,
+    });
+    expect(cleared.selectedPath).toBeNull();
+
+    const ignored = viewerReducer(navigated, {
+      type: "sync-url",
+      path: "/deleted.ts",
+      available,
+    });
+    expect(ignored.selectedPath).toBe("/b.ts");
   });
 
   it("falls through invalid selections instead of blanking the viewer", () => {
@@ -220,5 +259,43 @@ describe("applyIndexFilter", () => {
     expect(
       applyIndexFilter(files, "not-indexed").map((file) => file.id).sort(),
     ).toEqual(["b", "c", "d"]);
+  });
+});
+
+describe("resolveViewerLanguage and file classification", () => {
+  it("resolves Shiki-aware languages for extensions and special filenames", () => {
+    expect(resolveViewerLanguage("/src/app.tsx")).toBe("tsx");
+    expect(resolveViewerLanguage("/src/card.jsx")).toBe("jsx");
+    expect(resolveViewerLanguage("/lib/mod.mts")).toBe("typescript");
+    expect(resolveViewerLanguage("/lib/mod.cts")).toBe("typescript");
+    expect(resolveViewerLanguage("/scripts/build.mjs")).toBe("javascript");
+    expect(resolveViewerLanguage("/scripts/build.cjs")).toBe("javascript");
+    expect(resolveViewerLanguage("/docs/intro.mdx")).toBe("mdx");
+    expect(resolveViewerLanguage("/public/logo.svg")).toBe("svg");
+    expect(resolveViewerLanguage("/api/schema.graphql")).toBe("graphql");
+    expect(resolveViewerLanguage("/prisma/schema.prisma")).toBe("prisma");
+    expect(resolveViewerLanguage("/Dockerfile")).toBe("dockerfile");
+    expect(resolveViewerLanguage("/infra/Dockerfile.prod")).toBe("dockerfile");
+    expect(resolveViewerLanguage("/infra/main.tf")).toBe("hcl");
+    expect(resolveViewerLanguage("/android/Main.kt")).toBe("kotlin");
+    expect(resolveViewerLanguage("/ios/App.swift")).toBe("swift");
+    expect(resolveViewerLanguage("/native/main.cpp")).toBe("cpp");
+    expect(resolveViewerLanguage("/dotnet/Program.cs")).toBe("csharp");
+    expect(resolveViewerLanguage("/web/index.php")).toBe("php");
+    expect(resolveViewerLanguage("/ui/App.vue")).toBe("vue");
+    expect(resolveViewerLanguage("/ui/App.svelte")).toBe("svelte");
+    expect(resolveViewerLanguage("/.env.local")).toBe("bash");
+    expect(resolveViewerLanguage("/unknown.customext")).toBe("text");
+  });
+
+  it("identifies lockfiles and minified assets", () => {
+    expect(isLockfilePath("/bun.lock")).toBe(true);
+    expect(isLockfilePath("/apps/web/pnpm-lock.yaml")).toBe(true);
+    expect(isLockfilePath("/package-lock.json")).toBe(true);
+    expect(isLockfilePath("/src/lock.ts")).toBe(false);
+
+    expect(isMinifiedPath("/public/bundle.min.js")).toBe(true);
+    expect(isMinifiedPath("/public/styles.min.css")).toBe(true);
+    expect(isMinifiedPath("/src/app.js")).toBe(false);
   });
 });

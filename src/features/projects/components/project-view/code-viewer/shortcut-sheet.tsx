@@ -27,26 +27,18 @@ interface ShortcutSheetProps {
 interface ShortcutRow {
   keys: string[];
   label: string;
+  /** `"chord"` renders `+` between simultaneous keys; `"list"` separates alternatives. */
+  separator?: "chord" | "list";
 }
 
 const SECTIONS: { title: string; rows: ShortcutRow[] }[] = [
   {
-    title: "Navigate",
-    rows: [
-      { keys: ["j"], label: "Next file" },
-      { keys: ["k"], label: "Previous file" },
-      { keys: ["↵"], label: "Open selected file" },
-      { keys: ["g"], label: "First file" },
-      { keys: ["G"], label: "Last file" },
-    ],
-  },
-  {
     title: "Viewer",
     rows: [
-      { keys: ["⌘", "P"], label: "Quick open file" },
+      { keys: ["⌘", "P"], label: "Quick open file", separator: "chord" },
       { keys: ["/"], label: "Search file tree" },
       { keys: ["T"], label: "Toggle Ask & Outline panel" },
-      { keys: ["⌘", "B"], label: "Toggle file explorer" },
+      { keys: ["⌘", "B"], label: "Toggle file explorer", separator: "chord" },
       { keys: ["?"], label: "Keyboard shortcuts" },
       { keys: ["Esc"], label: "Close" },
     ],
@@ -54,10 +46,13 @@ const SECTIONS: { title: string; rows: ShortcutRow[] }[] = [
   {
     title: "In the file tree",
     rows: [
-      { keys: ["↑", "↓"], label: "Move" },
+      { keys: ["j", "↓"], label: "Next row", separator: "list" },
+      { keys: ["k", "↑"], label: "Previous row", separator: "list" },
       { keys: ["→"], label: "Expand folder / enter" },
       { keys: ["←"], label: "Collapse / go to parent" },
-      { keys: ["Home", "End"], label: "First / last row" },
+      { keys: ["↵", "Space"], label: "Open file / toggle folder", separator: "list" },
+      { keys: ["g", "Home"], label: "First row", separator: "list" },
+      { keys: ["G", "End"], label: "Last row", separator: "list" },
     ],
   },
 ];
@@ -79,7 +74,7 @@ function ShortcutSheet({ open, onOpenChange }: ShortcutSheetProps) {
               <h3 className="text-muted-foreground mb-1.5 text-[10px] font-semibold tracking-wide uppercase">
                 {section.title}
               </h3>
-              <dl className="space-y-1">
+              <dl className="space-y-1.5">
                 {section.rows.map((row) => (
                   <div
                     key={row.label}
@@ -91,10 +86,10 @@ function ShortcutSheet({ open, onOpenChange }: ShortcutSheetProps) {
                         <span key={`${key}-${index}`} className="flex items-center gap-1">
                           {index > 0 && (
                             <span className="text-muted-foreground/60 text-[10px]">
-                              then
+                              {row.separator === "chord" ? "+" : "/"}
                             </span>
                           )}
-                          <kbd className="border-border/60 bg-muted/60 text-muted-foreground rounded border px-1.5 py-0.5 font-mono text-[10px]">
+                          <kbd className="border-border/70 bg-muted/60 text-foreground/85 rounded border px-1.5 py-0.5 font-mono text-[10px]">
                             {key}
                           </kbd>
                         </span>

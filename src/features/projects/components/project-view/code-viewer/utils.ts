@@ -20,6 +20,8 @@ export interface FileEntry {
   chunkCount?: number;
   tokenCount?: number;
   indexState?: FileIndexState;
+  isLockfile?: boolean;
+  isMinified?: boolean;
 }
 
 export type DirectoryIndexState = FileIndexState | "unresolved";
@@ -36,6 +38,8 @@ export interface TreeNode {
   chunkCount?: number;
   tokenCount?: number;
   indexState?: FileIndexState | DirectoryIndexState;
+  isLockfile?: boolean;
+  isMinified?: boolean;
 }
 
 // ─── Shiki Theme Options ─────────────────────────────────────────────────────
@@ -58,56 +62,169 @@ export const CODE_THEMES: ThemeOption[] = [
   { id: "tokyo-night", label: "Tokyo Night", type: "dark" },
 ];
 
-// ─── Language Detection ──────────────────────────────────────────────────────
+// ─── Language & File Kind Detection ──────────────────────────────────────────
 
-const EXTENSION_MAP: Record<string, string> = {
+const FILENAME_LANGUAGE_MAP: Record<string, string> = {
+  dockerfile: "dockerfile",
+  makefile: "makefile",
+  gnumakefile: "makefile",
+  cmakelists: "cmake",
+  gemfile: "ruby",
+  rakefile: "ruby",
+  podfile: "ruby",
+  procfile: "yaml",
+  ".env": "bash",
+  ".env.local": "bash",
+  ".env.example": "bash",
+  ".env.development": "bash",
+  ".env.production": "bash",
+  ".env.test": "bash",
+  ".gitignore": "text",
+  ".dockerignore": "text",
+  ".gitattributes": "text",
+  ".npmrc": "ini",
+  ".editorconfig": "ini",
+  ".prettierrc": "json",
+  ".eslintrc": "json",
+  ".babelrc": "json",
+};
+
+const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
   ts: "typescript",
+  mts: "typescript",
+  cts: "typescript",
   tsx: "tsx",
   js: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
   jsx: "jsx",
   json: "json",
+  jsonc: "jsonc",
+  json5: "json5",
   md: "markdown",
   mdx: "mdx",
   css: "css",
   scss: "scss",
+  sass: "sass",
+  less: "less",
   html: "html",
+  htm: "html",
   xml: "xml",
-  svg: "xml",
+  svg: "svg",
   yaml: "yaml",
   yml: "yaml",
   toml: "toml",
+  ini: "ini",
+  cfg: "ini",
+  conf: "ini",
   py: "python",
+  pyi: "python",
   rb: "ruby",
   go: "go",
   rs: "rust",
   java: "java",
   kt: "kotlin",
+  kts: "kotlin",
   swift: "swift",
+  scala: "scala",
   c: "c",
-  cpp: "cpp",
   h: "c",
+  cpp: "cpp",
+  cc: "cpp",
+  cxx: "cpp",
+  hpp: "cpp",
+  hh: "cpp",
+  cs: "csharp",
+  php: "php",
+  vue: "vue",
+  svelte: "svelte",
+  astro: "astro",
+  dart: "dart",
+  ex: "elixir",
+  exs: "elixir",
+  erl: "erlang",
+  hs: "haskell",
+  lua: "lua",
+  pl: "perl",
+  r: "r",
   sh: "bash",
   bash: "bash",
   zsh: "bash",
+  fish: "fish",
+  ps1: "powershell",
   sql: "sql",
   graphql: "graphql",
   gql: "graphql",
   dockerfile: "dockerfile",
   tf: "hcl",
+  tfvars: "hcl",
+  hcl: "hcl",
   prisma: "prisma",
+  proto: "proto",
+  csv: "csv",
   env: "bash",
   gitignore: "text",
   txt: "text",
 };
 
+const LOCKFILE_NAMES = new Set([
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+  "yarn.lock",
+  "pnpm-lock.yaml",
+  "bun.lock",
+  "bun.lockb",
+  "cargo.lock",
+  "poetry.lock",
+  "pipfile.lock",
+  "composer.lock",
+  "gemfile.lock",
+  "go.sum",
+  "podfile.lock",
+  "flake.lock",
+  "uv.lock",
+  "mix.lock",
+]);
+
+const MINIFIED_PATTERN = /\.min\.(js|mjs|cjs|css)$/i;
+
+/** Unified Shiki-aware language resolver used on both server and client. */
+export function resolveViewerLanguage(filePath: string): string {
+  const fileName = (filePath.split("/").pop() ?? filePath).toLowerCase();
+  if (!fileName) return "text";
+
+  if (FILENAME_LANGUAGE_MAP[fileName]) {
+    return FILENAME_LANGUAGE_MAP[fileName];
+  }
+  if (fileName.startsWith("dockerfile.")) return "dockerfile";
+  if (fileName.startsWith(".env.")) return "bash";
+
+  const dot = fileName.lastIndexOf(".");
+  if (dot <= 0) return "text";
+  const ext = fileName.slice(dot + 1);
+  return EXTENSION_LANGUAGE_MAP[ext] ?? "text";
+}
+
+export function isLockfilePath(filePath: string): boolean {
+  const fileName = (filePath.split("/").pop() ?? filePath).toLowerCase();
+  return LOCKFILE_NAMES.has(fileName);
+}
+
+export function isMinifiedPath(filePath: string): boolean {
+  return MINIFIED_PATTERN.test(filePath);
+}
+
 // ─── Tree Building ───────────────────────────────────────────────────────────
 
 /**
- * Convert flat file list to nested tree structure.
+ * Convert flat file list to nested tree structure using per-directory Maps
+ * so building large trees stays O(N * depth) instead of O(N * width * depth).
  * Sorts: directories first (alphabetical), then files (alphabetical).
  */
 export function buildFileTree(files: FileEntry[]): TreeNode[] {
   const root: TreeNode[] = [];
+  const rootMap = new Map<string, TreeNode>();
+  const childrenMaps = new WeakMap<TreeNode, Map<string, TreeNode>>();
 
   for (const file of files) {
     // Remove leading slash for processing
@@ -117,14 +234,14 @@ export function buildFileTree(files: FileEntry[]): TreeNode[] {
     const parts = cleanPath.split("/");
 
     let currentLevel = root;
+    let currentMap = rootMap;
 
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       const isFile = i === parts.length - 1;
       const fullPath = "/" + parts.slice(0, i + 1).join("/");
 
-      // Check if node already exists at this level
-      let existing = currentLevel.find((n) => n.name === part);
+      let existing = currentMap.get(part);
 
       if (!existing) {
         const node: TreeNode = {
@@ -140,16 +257,28 @@ export function buildFileTree(files: FileEntry[]): TreeNode[] {
                 chunkCount: file.chunkCount ?? 0,
                 tokenCount: file.tokenCount ?? 0,
                 indexState: file.indexState ?? "not-indexed",
+                isLockfile: file.isLockfile ?? isLockfilePath(file.path),
+                isMinified: file.isMinified ?? isMinifiedPath(file.path),
               }
             : {}),
         };
         currentLevel.push(node);
+        currentMap.set(part, node);
+        if (!isFile) {
+          childrenMaps.set(node, new Map<string, TreeNode>());
+        }
         existing = node;
       }
 
       // Descend into directory
       if (!isFile) {
+        let nextMap = childrenMaps.get(existing);
+        if (!nextMap) {
+          nextMap = new Map<string, TreeNode>();
+          childrenMaps.set(existing, nextMap);
+        }
         currentLevel = existing.children;
+        currentMap = nextMap;
       }
     }
   }
