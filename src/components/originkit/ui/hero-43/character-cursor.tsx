@@ -125,38 +125,38 @@ function AsciiCursor(props) {
                 mouseX = (e.clientX - rect.left) * sx;
                 mouseY = (e.clientY - rect.top) * sy;
                 canvas.style.opacity = "1";
+                scheduleFrame();
             }
             else {
-                mouseX = -1e4;
-                mouseY = -1e4;
+                onLeave();
+                return;
             }
             hideNativeCursor(inside);
         };
         const onLeave = () => {
             mouseX = -1e4;
             mouseY = -1e4;
+            trailX = -1e4;
+            trailY = -1e4;
             hideNativeCursor(false);
         };
-        window.addEventListener("pointermove", onMove, { passive: true });
-        document.addEventListener("pointerleave", onLeave);
-        let visible = true;
+        let inView = true;
         const io = new IntersectionObserver((entries) => {
-            visible =
-                (entries[0]?.isIntersecting ?? true) && !document.hidden;
+            inView = entries[0]?.isIntersecting ?? true;
+            if (activeCells.size > 0)
+                scheduleFrame();
         }, { threshold: 0 });
-        io.observe(canvas);
         const onVisibility = () => {
-            visible = !document.hidden;
+            onLeave();
+            if (activeCells.size > 0)
+                scheduleFrame();
         };
-        document.addEventListener("visibilitychange", onVisibility);
         let raf = 0;
-        let last = performance.now();
+        let last = 0;
         const frame = (now) => {
-            raf = requestAnimationFrame(frame);
-            if (!visible) {
-                last = now;
+            raf = 0;
+            if (!inView || document.hidden)
                 return;
-            }
             // Clamp dt so a backgrounded tab does not expire the whole grid at
             // once.
             const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
@@ -267,8 +267,19 @@ function AsciiCursor(props) {
                 ctx.fillStyle = cellData.text || p.textColor;
                 ctx.fillText(cellData.char, x + cell / 2, y + cell / 2);
             }
+            if (moving || activeCells.size > 0)
+                raf = requestAnimationFrame(frame);
         };
-        raf = requestAnimationFrame(frame);
+        const scheduleFrame = () => {
+            if (raf || !inView || document.hidden)
+                return;
+            last = performance.now();
+            raf = requestAnimationFrame(frame);
+        };
+        io.observe(canvas);
+        window.addEventListener("pointermove", onMove, { passive: true });
+        document.addEventListener("pointerleave", onLeave);
+        document.addEventListener("visibilitychange", onVisibility);
         return () => {
             cancelAnimationFrame(raf);
             hideNativeCursor(false);

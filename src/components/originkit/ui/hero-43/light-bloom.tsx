@@ -3,6 +3,7 @@
 "use client"
 // Light Bloom from the Hero 43 preset.
 import React, { useEffect, useRef } from "react"
+import { logger } from "@/src/lib/logger"
 
 const MAX_DPR = 1.5;
 
@@ -156,7 +157,7 @@ function compile(gl, type, src) {
     gl.shaderSource(sh, src);
     gl.compileShader(sh);
     if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-        console.error("LightBloom shader:", gl.getShaderInfoLog(sh));
+        logger.error("LightBloom shader compilation failed", gl.getShaderInfoLog(sh));
         gl.deleteShader(sh);
         return null;
     }
@@ -235,7 +236,7 @@ function LightBloom(props) {
         gl.deleteShader(vs);
         gl.deleteShader(fs);
         if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-            console.error("LightBloom link:", gl.getProgramInfoLog(prog));
+            logger.error("LightBloom program link failed", gl.getProgramInfoLog(prog));
             gl.deleteProgram(prog);
             return;
         }

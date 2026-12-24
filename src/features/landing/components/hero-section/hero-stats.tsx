@@ -58,7 +58,7 @@ export function HeroStatCounter({
   return (
     <div
       ref={ref}
-      className="min-w-0 px-2 py-2 text-center sm:flex sm:items-baseline sm:gap-2 sm:px-4 sm:py-2.5 sm:text-left"
+      className="min-w-0 text-center sm:flex sm:items-baseline sm:gap-2 sm:text-left"
     >
       <span className="sr-only">
         {available ? full.format(value) : loading ? "Loading" : "Unavailable"}{" "}
@@ -66,7 +66,7 @@ export function HeroStatCounter({
       </span>
       <div
         aria-hidden="true"
-        className="text-foreground mx-auto flex h-6 items-center justify-center font-mono text-base font-semibold tracking-tight tabular-nums sm:mx-0 sm:min-w-[3ch] sm:justify-start"
+        className="text-foreground mx-auto flex h-6 items-center justify-center font-mono text-base font-semibold tracking-tight tabular-nums sm:mx-0 sm:justify-start"
       >
         {available ? (
           <m.span>{reducedMotion ? final : display}</m.span>
@@ -78,7 +78,7 @@ export function HeroStatCounter({
       </div>
       <span
         aria-hidden="true"
-        className="text-muted-foreground mt-0.5 block text-[10px] leading-4 font-medium sm:mt-0 sm:whitespace-nowrap sm:text-[11px]"
+        className="text-muted-foreground mt-0.5 block text-[10px] leading-4 font-medium sm:mt-0 sm:text-[11px] sm:whitespace-nowrap"
       >
         {label}
       </span>
@@ -94,9 +94,9 @@ export function HeroStats() {
   );
 
   return (
-    <HeroReveal order={5} className="mx-auto mt-2.5 flex justify-center">
-      <div className="hero-stats-rail flex w-full max-w-[34rem] flex-col items-center sm:w-auto sm:max-w-none sm:flex-row sm:items-center">
-        <div className="divide-border grid w-full grid-cols-3 divide-x sm:flex sm:w-auto sm:items-center">
+    <HeroReveal order={5} className="mx-auto mt-4 flex justify-center sm:mt-5">
+      <div className="flex w-full max-w-[34rem] flex-col items-center gap-1 sm:w-auto sm:max-w-none sm:flex-row sm:gap-4">
+        <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto sm:gap-5">
           {STATS_DATA.map((stat) => (
             <HeroStatCounter
               key={stat.key}
@@ -108,11 +108,11 @@ export function HeroStats() {
         </div>
         <span
           aria-hidden="true"
-          className="bg-border block h-px w-full shrink-0 sm:mx-2 sm:h-5 sm:w-px"
+          className="bg-border hidden h-5 w-px shrink-0 sm:block"
         />
         <a
           href={GITHUB_REPO_URL}
-          className="hero-btn-ghost my-0.5 inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full px-3.5 font-mono text-[11px] whitespace-nowrap sm:my-0"
+          className="hero-btn-ghost inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full px-3 font-mono text-[11px] whitespace-nowrap"
         >
           <Github
             aria-hidden="true"

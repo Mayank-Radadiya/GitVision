@@ -103,13 +103,13 @@ function LandingHeader() {
       <nav ref={navRef} aria-label="Primary" className={styles.nav}>
         <motion.div
           className={styles.bar}
-          style={reduceMotion ? undefined : { y: floatOffset }}
+          style={{ y: reduceMotion ? 0 : floatOffset }}
         >
           {/* Scroll-driven 1px orbiting sapphire-cyan perimeter light beam */}
           <span aria-hidden="true" className={styles.borderBeam}>
             <motion.span
               className={styles.borderBeamRotor}
-              style={reduceMotion ? undefined : { rotate: beamRotate }}
+              style={{ rotate: reduceMotion ? 0 : beamRotate }}
             />
           </span>
 

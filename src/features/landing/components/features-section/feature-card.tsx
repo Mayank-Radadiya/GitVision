@@ -18,8 +18,8 @@ export function FeatureCard({ feature }: FeatureCardProps) {
     >
       <div
         className={cn(
-          "border-border/40 bg-background/60 relative h-full rounded-2xl border p-7 backdrop-blur-sm transition-all duration-300",
-          "hover:border-border/60 hover:bg-background/80 cursor-default hover:shadow-lg",
+          "border-border/40 bg-card relative h-full rounded-2xl border p-7 transition-all duration-300",
+          "hover:border-border/60 cursor-default hover:shadow-lg",
           feature.borderHover,
         )}
       >

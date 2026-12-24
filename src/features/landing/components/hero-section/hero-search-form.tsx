@@ -2,11 +2,9 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowUpRight, GitBranch, Github, LoaderCircle } from "lucide-react";
+import { ArrowUpRight, Github, LoaderCircle } from "lucide-react";
 import { HeroReveal } from "./hero-motion";
 import { normalizeRepoUrl } from "./normalize-repo-url";
-
-const EXAMPLE_REPOS = ["facebook/react", "vercel/next.js"] as const;
 
 export function HeroSearchForm() {
   const [repoUrl, setRepoUrl] = useState("");
@@ -149,45 +147,14 @@ export function HeroSearchForm() {
             )}
           </button>
         </div>
-      </form>
-
-      <div className="text-muted-foreground relative mt-0.5 flex min-h-11 flex-wrap items-center justify-center gap-x-1 gap-y-1 text-[11px] sm:justify-start">
         <p
           id="hero-repo-feedback"
           aria-live="polite"
-          className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-xs leading-4 font-medium sm:justify-start"
-          style={{ color: error ? "var(--hero-remove)" : undefined }}
+          className="px-1 text-xs leading-4 font-medium text-[var(--hero-remove)] [&:not(:empty)]:mt-2"
         >
           {error}
         </p>
-        <span
-          className="hidden pl-1 font-mono text-[11px] sm:inline"
-          style={{ visibility: error ? "hidden" : "visible" }}
-        >
-          Try:
-        </span>
-        {EXAMPLE_REPOS.map((repo) => (
-          <button
-            key={repo}
-            style={{ visibility: error ? "hidden" : "visible" }}
-            type="button"
-            disabled={isSubmitting}
-            className="hero-btn-ghost inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 font-mono text-[11px] disabled:opacity-60"
-            onClick={() => {
-              setRepoUrl(`https://github.com/${repo}`);
-              setError("");
-              input.current?.focus();
-            }}
-          >
-            <GitBranch
-              aria-hidden="true"
-              className="hero-btn-icon size-3 shrink-0 transition-colors duration-150"
-            />
-            {repo}
-            <ArrowUpRight aria-hidden="true" className="size-3 opacity-60" />
-          </button>
-        ))}
-      </div>
+      </form>
     </HeroReveal>
   );
 }
