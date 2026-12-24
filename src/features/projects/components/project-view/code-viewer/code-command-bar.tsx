@@ -116,7 +116,11 @@ function CodeCommandBar({
   };
 
   const githubFileUrl = githubUrl
-    ? `${githubUrl.replace(/\/$/, "")}/blob/HEAD/${filePath.replace(/^\/+/, "")}`
+    ? `${githubUrl.replace(/\/$/, "")}/blob/HEAD/${filePath
+        .split("/")
+        .filter(Boolean)
+        .map(encodeURIComponent)
+        .join("/")}`
     : null;
 
   return (

@@ -3,18 +3,12 @@
 /**
  * Code Viewer — command palette.
  *
- * `ui/command.tsx` already ships a `CommandDialog` built on cmdk inside a
- * Radix Dialog, so this is a list and a filter — no new dependency, and no
- * re-implementation of the modal's focus trap, Escape handling, or outside
- * click, which is what the old hand-rolled popups were quietly doing badly.
- *
- * The list is ordered by what a reader opens the palette for: jump to a file
- * first, then act on the file they are already reading. Files are ranked by
- * fuzzy match, not alphabetical order, because when you have typed
- * "commanbar" you want `command-bar.tsx` and not `api/commands.ts`.
+ * Uses `filterViewerFiles` with a hard visible cap (`MAX_PALETTE_RESULTS`) and
+ * `shouldFilter={false}` so cmdk never tries to score/mount thousands of DOM
+ * items simultaneously on large repositories.
  */
 
-import { memo, useMemo } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   CommandDialog,
   CommandEmpty,
@@ -26,13 +20,9 @@ import {
 } from "@/shared/components/ui/command";
 import { formatCount } from "@/shared/lib/format";
 import IndexDot from "./index-dot";
-import type { FileEntry } from "./utils";
+import { filterViewerFiles, type FileEntry } from "./utils";
 
-export interface PaletteFile {
-  path: string;
-  lines?: number;
-  indexState?: FileEntry["indexState"];
-}
+const MAX_PALETTE_RESULTS = 100;
 
 interface CommandPaletteProps {
   open: boolean;
@@ -50,6 +40,14 @@ interface CommandPaletteProps {
   canAsk: boolean;
 }
 
+const ACTION_DEFINITIONS = [
+  { id: "toggle", label: "Toggle Ask & Outline", keywords: "ask outline panel toggle insights" },
+  { id: "ask", label: "Ask about this file", keywords: "ask chat about this file explain" },
+  { id: "copy-path", label: "Copy file path", keywords: "copy path file path clipboard" },
+  { id: "copy-link", label: "Copy link to this file", keywords: "copy link share url" },
+  { id: "shortcuts", label: "Keyboard shortcuts", keywords: "keyboard shortcuts help keys" },
+] as const;
+
 function CommandPalette({
   open,
   onOpenChange,
@@ -63,110 +61,128 @@ function CommandPalette({
   onShowShortcuts,
   canAsk,
 }: CommandPaletteProps) {
-  // Ranked once per open. A 5,000-file repo filters instantly because the
-  // expensive part is the sort, and it does not depend on the query.
-  const ranked = useMemo<PaletteFile[]>(
-    () =>
-      files
-        .map((file) => ({
-          path: file.path,
-          lines: file.lines,
-          indexState: file.indexState,
-        }))
-        .sort((a, b) => a.path.localeCompare(b.path)),
-    [files],
-  );
+  const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
+
+  useEffect(() => {
+    if (!open) setSearch("");
+  }, [open]);
+
+  const { matchedFiles, totalMatches } = useMemo(() => {
+    const trimmed = deferredSearch.trim();
+    const hits = trimmed
+      ? filterViewerFiles(files, trimmed)
+      : [...files].sort((a, b) => a.path.localeCompare(b.path));
+    return {
+      matchedFiles: hits.slice(0, MAX_PALETTE_RESULTS),
+      totalMatches: hits.length,
+    };
+  }, [deferredSearch, files]);
+
+  const visibleActions = useMemo(() => {
+    const q = deferredSearch.trim().toLowerCase();
+    return ACTION_DEFINITIONS.filter((action) => {
+      if (action.id === "ask" && !canAsk) return false;
+      if (!q) return true;
+      return (
+        action.label.toLowerCase().includes(q) ||
+        action.keywords.toLowerCase().includes(q)
+      );
+    });
+  }, [canAsk, deferredSearch]);
+
+  const runAction = (id: (typeof ACTION_DEFINITIONS)[number]["id"]) => {
+    switch (id) {
+      case "toggle":
+        onToggleInsights();
+        break;
+      case "ask":
+        onAsk();
+        break;
+      case "copy-path":
+        onCopyPath();
+        break;
+      case "copy-link":
+        onCopyLink();
+        break;
+      case "shortcuts":
+        onShowShortcuts();
+        break;
+    }
+    onOpenChange(false);
+  };
 
   return (
     <CommandDialog
       open={open}
       onOpenChange={onOpenChange}
+      shouldFilter={false}
       title="Command palette"
       description="Jump to a file or run a viewer action"
       className="max-w-2xl"
     >
-      <CommandInput placeholder="Search files by path, or type an action…" />
+      <CommandInput
+        value={search}
+        onValueChange={setSearch}
+        placeholder="Search files by path, or type an action…"
+      />
       <CommandList>
-        <CommandEmpty>No files match that path.</CommandEmpty>
+        {matchedFiles.length === 0 && visibleActions.length === 0 && (
+          <CommandEmpty>No files or actions match that query.</CommandEmpty>
+        )}
 
-        <CommandGroup heading="Files">
-          {ranked.map((file) => (
-            <CommandItem
-              key={file.path}
-              value={`${file.path} ${file.path.split("/").pop() ?? ""}`}
-              onSelect={() => {
-                onSelectFile(file.path);
-                onOpenChange(false);
-              }}
-              className="font-mono text-xs"
-            >
-              <IndexDot
-                state={file.indexState ?? "unresolved"}
-                status={indexStatus}
-                dimmed
-                className="me-1.5"
-              />
-              <span className="truncate">{file.path}</span>
-              {typeof file.lines === "number" && file.lines > 0 && (
-                <span className="text-muted-foreground ms-auto shrink-0 font-mono text-[10px] tabular-nums">
-                  {formatCount(file.lines)}
-                </span>
-              )}
-            </CommandItem>
-          ))}
-        </CommandGroup>
+        {matchedFiles.length > 0 && (
+          <CommandGroup
+            heading={
+              totalMatches > MAX_PALETTE_RESULTS
+                ? `Files (showing ${MAX_PALETTE_RESULTS} of ${formatCount(totalMatches)})`
+                : "Files"
+            }
+          >
+            {matchedFiles.map((file) => (
+              <CommandItem
+                key={file.path}
+                value={file.path}
+                onSelect={() => {
+                  onSelectFile(file.path);
+                  onOpenChange(false);
+                }}
+                className="font-mono text-xs"
+              >
+                <IndexDot
+                  state={file.indexState ?? "unresolved"}
+                  status={indexStatus}
+                  dimmed
+                  className="me-1.5"
+                />
+                <span className="truncate">{file.path}</span>
+                {typeof file.lines === "number" && file.lines > 0 && (
+                  <span className="text-muted-foreground ms-auto shrink-0 font-mono text-[10px] tabular-nums">
+                    {formatCount(file.lines)}
+                  </span>
+                )}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
 
-        <CommandSeparator />
+        {matchedFiles.length > 0 && visibleActions.length > 0 && (
+          <CommandSeparator />
+        )}
 
-        <CommandGroup heading="Actions">
-          <CommandItem
-            value="insights toggle index panel"
-            onSelect={() => {
-              onToggleInsights();
-              onOpenChange(false);
-            }}
-          >
-            Toggle index insights
-          </CommandItem>
-          {canAsk && (
-            <CommandItem
-              value="ask chat about this file"
-              onSelect={() => {
-                onAsk();
-                onOpenChange(false);
-              }}
-            >
-              Ask about this file
-            </CommandItem>
-          )}
-          <CommandItem
-            value="copy path file path clipboard"
-            onSelect={() => {
-              onCopyPath();
-              onOpenChange(false);
-            }}
-          >
-            Copy file path
-          </CommandItem>
-          <CommandItem
-            value="copy link share url"
-            onSelect={() => {
-              onCopyLink();
-              onOpenChange(false);
-            }}
-          >
-            Copy link to this file
-          </CommandItem>
-          <CommandItem
-            value="keyboard shortcuts help keys"
-            onSelect={() => {
-              onShowShortcuts();
-              onOpenChange(false);
-            }}
-          >
-            Keyboard shortcuts
-          </CommandItem>
-        </CommandGroup>
+        {visibleActions.length > 0 && (
+          <CommandGroup heading="Actions">
+            {visibleActions.map((action) => (
+              <CommandItem
+                key={action.id}
+                value={action.label}
+                onSelect={() => runAction(action.id)}
+              >
+                {action.label}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
       </CommandList>
     </CommandDialog>
   );

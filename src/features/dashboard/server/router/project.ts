@@ -36,6 +36,10 @@ export const projectRouter = createTRPCRouter({
     return projectService.getAllProjects(ctx.userId);
   }),
 
+  getCodeViewerRepos: protectedProcedure.query(async ({ ctx }) => {
+    return projectService.getCodeViewerRepos(ctx.userId);
+  }),
+
   getChatOptions: protectedProcedure.query(async ({ ctx }) => {
     return projectService.getChatOptions(ctx.userId);
   }),
@@ -159,6 +163,16 @@ export const projectRouter = createTRPCRouter({
     .input(z.object({ projectId: z.uuid(), fileId: z.uuid() }))
     .query(async ({ input, ctx }) => {
       return projectService.getFileContent(
+        input.projectId,
+        input.fileId,
+        ctx.userId,
+      );
+    }),
+
+  getFileContentMeta: protectedProcedure
+    .input(z.object({ projectId: z.uuid(), fileId: z.uuid() }))
+    .query(async ({ input, ctx }) => {
+      return projectService.getFileContentMeta(
         input.projectId,
         input.fileId,
         ctx.userId,

@@ -44,6 +44,8 @@ interface FileTreeProps {
   indexStatus?: string;
   /** Expand all directories (e.g., while a search filter is active). */
   autoExpandAll?: boolean;
+  /** Monotonic trigger to expand or collapse all directories from the rail. */
+  expandSignal?: { action: "expand" | "collapse"; id: number } | null;
 }
 
 interface FlatRow {
@@ -178,18 +180,45 @@ function ancestorPathsOf(path: string | null): string[] {
   return ancestors;
 }
 
+function collectAllDirs(
+  nodes: TreeNode[],
+  out = new Set<string>(),
+): Set<string> {
+  for (const node of nodes) {
+    if (node.type !== "directory") continue;
+    out.add(node.path);
+    if (node.children.length > 0) {
+      collectAllDirs(node.children, out);
+    }
+  }
+  return out;
+}
+
 function FileTree({
   tree,
   selectedPath,
   onSelect,
   indexStatus = "pending",
   autoExpandAll = false,
+  expandSignal = null,
 }: FileTreeProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const lastSignalId = useRef<number>(0);
   const [openDirs, setOpenDirs] = useState<Set<string>>(() =>
     collectInitialOpen(tree, selectedPath),
   );
   const [activePath, setActivePath] = useState<string | null>(null);
+
+  // Honor explicit expand-all / collapse-all triggers from the rail toolbar.
+  useEffect(() => {
+    if (!expandSignal || expandSignal.id === lastSignalId.current) return;
+    lastSignalId.current = expandSignal.id;
+    if (expandSignal.action === "expand") {
+      setOpenDirs(collectAllDirs(tree));
+    } else {
+      setOpenDirs(new Set());
+    }
+  }, [expandSignal, tree]);
 
   // Ensure ancestors of a newly selected/deep-linked file expand so its row is visible.
   useEffect(() => {
@@ -236,14 +265,16 @@ function FileTree({
     return rows;
   }, [autoExpandAll, openDirs, tree]);
 
-  // Keep the roving tab stop on a mounted row; if collapsed away, fall back cleanly.
-  const visiblePathSet = useMemo(
-    () => new Set(flattenedRows.map((r) => r.node.path)),
-    [flattenedRows],
-  );
+  // Cache path -> row index for O(1) keyboard navigation and scroll lookup.
+  const pathIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    flattenedRows.forEach((r, idx) => map.set(r.node.path, idx));
+    return map;
+  }, [flattenedRows]);
+
   const tabStop =
-    (activePath && visiblePathSet.has(activePath) ? activePath : null) ??
-    (selectedPath && visiblePathSet.has(selectedPath) ? selectedPath : null) ??
+    (activePath && pathIndexMap.has(activePath) ? activePath : null) ??
+    (selectedPath && pathIndexMap.has(selectedPath) ? selectedPath : null) ??
     flattenedRows[0]?.node.path ??
     null;
 
@@ -262,8 +293,8 @@ function FileTree({
   // Scroll the selected file into view when changed externally (e.g. citation / Cmd+P).
   useEffect(() => {
     if (!selectedPath) return;
-    const idx = flattenedRows.findIndex((r) => r.node.path === selectedPath);
-    if (idx === -1) return;
+    const idx = pathIndexMap.get(selectedPath);
+    if (idx === undefined) return;
     if (shouldVirtualize) {
       virtualizer.scrollToIndex(idx, { align: "auto" });
     } else {
@@ -272,7 +303,7 @@ function FileTree({
         block: "nearest",
       });
     }
-  }, [flattenedRows, selectedPath, shouldVirtualize, virtualizer]);
+  }, [pathIndexMap, selectedPath, shouldVirtualize, virtualizer]);
 
   const toggleDirectory = useCallback((path: string) => {
     setActivePath(path);
@@ -313,8 +344,8 @@ function FileTree({
     const currentPath = rowEl?.dataset.path;
     if (!currentPath) return;
 
-    const index = flattenedRows.findIndex((r) => r.node.path === currentPath);
-    if (index === -1) return;
+    const index = pathIndexMap.get(currentPath);
+    if (index === undefined) return;
     const current = flattenedRows[index]!;
 
     const activate = () => {
@@ -361,10 +392,8 @@ function FileTree({
         if (current.node.type === "directory" && current.isOpen) {
           toggleDirectory(current.node.path);
         } else if (current.parentPath) {
-          const parentIdx = flattenedRows.findIndex(
-            (r) => r.node.path === current.parentPath,
-          );
-          if (parentIdx !== -1) focusLogicalIndex(parentIdx);
+          const parentIdx = pathIndexMap.get(current.parentPath);
+          if (parentIdx !== undefined) focusLogicalIndex(parentIdx);
         }
         break;
       case "Enter":
@@ -444,6 +473,8 @@ function FileTree({
             >
               <button
                 type="button"
+                tabIndex={-1}
+                title={node.path}
                 onClick={() => {
                   if (isDir) {
                     toggleDirectory(node.path);
@@ -453,13 +484,24 @@ function FileTree({
                   }
                 }}
                 className={cn(
-                  "flex h-full w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs transition-colors duration-150",
+                  "relative flex h-full w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs transition-colors duration-150 outline-none",
                   isSelected
-                    ? "bg-accent text-foreground font-medium"
-                    : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                    ? "bg-[var(--cv-accent-soft)] text-foreground font-medium shadow-[inset_2px_0_0_var(--primary)]"
+                    : !isDir && (node.isLockfile || node.isMinified)
+                      ? "text-muted-foreground/55 hover:bg-accent/40 hover:text-muted-foreground"
+                      : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
                 )}
                 style={{ paddingLeft: `${depth * 12 + 8}px` }}
               >
+                {depth > 0 &&
+                  Array.from({ length: depth }).map((_, guideIdx) => (
+                    <span
+                      key={guideIdx}
+                      aria-hidden="true"
+                      className="bg-border/60 pointer-events-none absolute top-0 bottom-0 w-px"
+                      style={{ left: `${guideIdx * 12 + 14}px` }}
+                    />
+                  ))}
                 {isDir ? (
                   <>
                     <ChevronRight

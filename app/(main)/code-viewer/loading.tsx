@@ -2,22 +2,40 @@ import { Skeleton } from "@/shared/components/ui/skeleton";
 
 export default function Loading() {
   return (
-    <div className="container mx-auto max-w-7xl py-8 px-4 space-y-6">
-      {/* Header skeleton */}
-      <div className="flex items-center gap-3">
-        <Skeleton className="h-10 w-10 rounded-xl" />
-        <div>
-          <Skeleton className="h-7 w-40 mb-1.5" />
-          <Skeleton className="h-4 w-60" />
+    <div className="code-view-surface antialiased min-h-[100dvh]">
+      <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6 sm:py-10">
+        {/* Header skeleton */}
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <Skeleton className="h-10 w-10 rounded-xl" />
+            <div className="space-y-1.5">
+              <Skeleton className="h-6 w-36" />
+              <Skeleton className="h-4 w-56" />
+            </div>
+          </div>
+          <Skeleton className="h-8 w-24 rounded-md" />
         </div>
-      </div>
 
-      {/* Command + list skeleton */}
-      <Skeleton className="h-10 w-full rounded-xl" />
-      <div className="space-y-0">
-        {Array.from({ length: 6 }).map((_, i) => (
-            <Skeleton key={i} className="h-14 w-full rounded-xl" />
-        ))}
+        {/* Toolbar skeleton */}
+        <div className="flex flex-wrap items-center gap-2">
+          <Skeleton className="h-9 min-w-[200px] flex-1 rounded-lg" />
+          <Skeleton className="h-9 w-56 rounded-lg" />
+          <Skeleton className="h-9 w-[130px] rounded-lg" />
+        </div>
+
+        {/* List skeleton */}
+        <div className="border-border bg-card divide-border/70 divide-y overflow-hidden rounded-xl border">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="flex items-center gap-3.5 px-4 py-3.5">
+              <Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <Skeleton className="h-4 w-44" />
+                <Skeleton className="h-3 w-72" />
+              </div>
+              <Skeleton className="hidden h-4 w-24 sm:block" />
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

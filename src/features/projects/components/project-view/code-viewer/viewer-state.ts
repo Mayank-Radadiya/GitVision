@@ -21,6 +21,7 @@ export type ViewerAction =
   | { type: "set-query"; query: string }
   | { type: "set-filter"; filter: ViewerIndexFilter }
   | { type: "select-file"; path: string; available: ReadonlySet<string> }
+  | { type: "sync-url"; path: string | null; available: ReadonlySet<string> }
   | { type: "close-recent"; path: string }
   | { type: "toggle-sidebar" }
   | {
@@ -119,11 +120,11 @@ export function resolveActivePath(input: {
   requestedPath: string | null;
   autoSelectedPath: string | null;
 }): string | null {
-  if (input.selectedPath && input.files.has(input.selectedPath)) {
-    return input.selectedPath;
-  }
   if (input.requestedPath && input.files.has(input.requestedPath)) {
     return input.requestedPath;
+  }
+  if (input.selectedPath && input.files.has(input.selectedPath)) {
+    return input.selectedPath;
   }
   if (input.autoSelectedPath && input.files.has(input.autoSelectedPath)) {
     return input.autoSelectedPath;
@@ -144,6 +145,17 @@ export function viewerReducer(state: ViewerState, action: ViewerAction): ViewerS
         selectedPath: action.path,
         recentPaths: pushRecentPath(state.recentPaths, action.path, action.available),
       };
+    case "sync-url": {
+      if (action.path === null) {
+        return state.selectedPath === null ? state : { ...state, selectedPath: null };
+      }
+      if (!action.available.has(action.path)) return state;
+      return {
+        ...state,
+        selectedPath: action.path,
+        recentPaths: pushRecentPath(state.recentPaths, action.path, action.available),
+      };
+    }
     case "close-recent":
       return {
         ...state,

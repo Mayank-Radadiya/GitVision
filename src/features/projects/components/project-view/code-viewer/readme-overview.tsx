@@ -8,10 +8,88 @@
  */
 
 import { memo } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import { BookOpen, FileCode2, GitBranch } from "lucide-react";
 import type { RepoBriefing } from "@/db/schema";
 import { formatCount } from "@/shared/lib/format";
+import { cn } from "@/shared/lib/utils";
+
+const README_MARKDOWN_COMPONENTS: Components = {
+  a: ({ href, children, ...props }) => {
+    const isExternal = typeof href === "string" && /^https?:\/\//i.test(href);
+    return (
+      <a
+        href={href}
+        target={isExternal ? "_blank" : undefined}
+        rel={isExternal ? "noopener noreferrer" : undefined}
+        className="text-[var(--gv-wire)] underline decoration-[var(--gv-wire)]/40 underline-offset-4 transition-colors hover:decoration-[var(--gv-wire)]"
+        {...props}
+      >
+        {children}
+      </a>
+    );
+  },
+  h1: ({ children, ...props }) => (
+    <h1
+      className="border-border text-foreground border-b pb-2 text-xl font-semibold tracking-tight"
+      {...props}
+    >
+      {children}
+    </h1>
+  ),
+  h2: ({ children, ...props }) => (
+    <h2
+      className="border-border/60 text-foreground mt-6 border-b pb-1.5 text-base font-semibold"
+      {...props}
+    >
+      {children}
+    </h2>
+  ),
+  h3: ({ children, ...props }) => (
+    <h3 className="text-foreground mt-4 text-sm font-semibold" {...props}>
+      {children}
+    </h3>
+  ),
+  p: ({ children, ...props }) => (
+    <p className="text-muted-foreground leading-relaxed" {...props}>
+      {children}
+    </p>
+  ),
+  blockquote: ({ children, ...props }) => (
+    <blockquote
+      className="border-[var(--cv-accent-border)] text-muted-foreground border-l-2 pl-4 italic"
+      {...props}
+    >
+      {children}
+    </blockquote>
+  ),
+  code: ({ className, children, ...props }) => {
+    const isBlock = Boolean(className?.includes("language-"));
+    if (isBlock) {
+      return (
+        <code className={cn("font-mono text-[12px]", className)} {...props}>
+          {children}
+        </code>
+      );
+    }
+    return (
+      <code
+        className="bg-muted text-foreground rounded px-1.5 py-0.5 font-mono text-[12px]"
+        {...props}
+      >
+        {children}
+      </code>
+    );
+  },
+  pre: ({ children, ...props }) => (
+    <pre
+      className="border-border bg-background overflow-x-auto rounded-lg border p-3.5 text-[12px] leading-relaxed"
+      {...props}
+    >
+      {children}
+    </pre>
+  ),
+};
 
 interface ReadmeOverviewProps {
   projectName: string;
@@ -125,8 +203,10 @@ function ReadmeOverview({
                 </button>
               )}
             </div>
-            <div className="text-foreground max-w-none space-y-3 px-6 py-5 text-sm leading-relaxed [overflow-wrap:anywhere] [&_a]:text-foreground [&_a]:underline [&_a]:decoration-border [&_a]:underline-offset-4 [&_a:hover]:decoration-foreground [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground [&_code]:rounded [&_code]:bg-foreground/[0.07] [&_code]:px-1 [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[12px] [&_h1]:border-b [&_h1]:border-border [&_h1]:pb-2 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-6 [&_h2]:border-b [&_h2]:border-border/60 [&_h2]:pb-1.5 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:text-sm [&_h3]:font-semibold [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:text-muted-foreground [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:border-border [&_pre]:bg-background [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_strong]:font-semibold [&_strong]:text-foreground [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:text-muted-foreground">
-              <ReactMarkdown>{readmeContent}</ReactMarkdown>
+            <div className="text-foreground max-w-none space-y-3 px-6 py-5 text-sm leading-relaxed [overflow-wrap:anywhere] [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_strong]:font-semibold [&_strong]:text-foreground [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:text-muted-foreground">
+              <ReactMarkdown components={README_MARKDOWN_COMPONENTS}>
+                {readmeContent}
+              </ReactMarkdown>
             </div>
           </section>
         )}

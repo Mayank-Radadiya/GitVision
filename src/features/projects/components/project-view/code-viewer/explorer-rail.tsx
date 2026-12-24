@@ -3,20 +3,19 @@
 /**
  * Code Viewer — explorer rail.
  *
- * The old rail opened with an "EXPLORER" caption, which told the reader
- * nothing they could not already see from the tree below it, and cost a whole
- * row of vertical space. The space it used to hold now carries the sidebar
- * toggle and a ⌘K affordance that makes the palette discoverable to people who
- * will never read a shortcut sheet.
- *
- * Everything else here was already right and is preserved verbatim: the search
- * input, the three filter chips with live counts, and the WAI-ARIA tree. Those
- * chips carry an index-state vocabulary the tests pin, so the labels are not
- * reworded for looks.
+ * Uses `useDeferredValue` on the search query so typing stays responsive on
+ * large repositories, provides a clear `×` button and expand/collapse-all
+ * toggle, and preserves the exact filter chip vocabulary tests depend on.
  */
 
-import { memo, type RefObject } from "react";
-import { PanelLeftClose, Search } from "lucide-react";
+import { memo, useDeferredValue, useRef, useState, type RefObject } from "react";
+import {
+  ChevronsDownUp,
+  ChevronsUpDown,
+  PanelLeftClose,
+  Search,
+  X,
+} from "lucide-react";
 import { Input } from "@/shared/components/ui/input";
 import { cn } from "@/shared/lib/utils";
 import FileTree from "./file-tree";
@@ -69,11 +68,24 @@ function ExplorerRail({
   indexStatus,
   searchRef,
 }: ExplorerRailProps) {
-  const hasResult = visibleCount > 0;
+  const deferredQuery = useDeferredValue(query);
+  const [allExpanded, setAllExpanded] = useState(false);
+  const [expandSignal, setExpandSignal] = useState<{
+    action: "expand" | "collapse";
+    id: number;
+  } | null>(null);
+  const signalCounterRef = useRef(0);
 
-  /** The "not-indexed" chip id is the UI vocabulary; the count key is not. */
+  const hasResult = visibleCount > 0;
   const chipCount = (id: ViewerIndexFilter): number =>
     counts[id === "not-indexed" ? "notIndexed" : id];
+
+  const handleToggleExpandAll = () => {
+    const nextAction = allExpanded ? "collapse" : "expand";
+    signalCounterRef.current += 1;
+    setAllExpanded(!allExpanded);
+    setExpandSignal({ action: nextAction, id: signalCounterRef.current });
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -85,11 +97,27 @@ function ExplorerRail({
           aria-label="Hide file explorer"
           title="Hide explorer (⌘B)"
           className={cn(
-            "text-muted-foreground hover:text-foreground hover:bg-accent/50 cursor-pointer rounded-md p-1.5 transition-colors outline-none",
+            "text-muted-foreground hover:text-foreground hover:bg-accent/50 cursor-pointer rounded-md p-1.5 transition-colors duration-150 outline-none",
             "focus-visible:ring-ring/70 focus-visible:ring-2 focus-visible:ring-inset",
           )}
         >
           <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={handleToggleExpandAll}
+          aria-label={allExpanded ? "Collapse all folders" : "Expand all folders"}
+          title={allExpanded ? "Collapse all folders" : "Expand all folders"}
+          className={cn(
+            "text-muted-foreground hover:text-foreground hover:bg-accent/50 cursor-pointer rounded-md p-1.5 transition-colors duration-150 outline-none",
+            "focus-visible:ring-ring/70 focus-visible:ring-2 focus-visible:ring-inset",
+          )}
+        >
+          {allExpanded ? (
+            <ChevronsDownUp className="h-3.5 w-3.5" aria-hidden="true" />
+          ) : (
+            <ChevronsUpDown className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
         </button>
         <span className="sr-only">File explorer</span>
         <button
@@ -101,7 +129,7 @@ function ExplorerRail({
           )}
         >
           <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="hidden sm:inline">Search files</span>
+          <span className="hidden sm:inline">Quick open</span>
           <kbd className="border-border bg-muted hidden rounded border px-1 py-px font-mono text-[10px] sm:inline">
             ⌘P
           </kbd>
@@ -110,18 +138,33 @@ function ExplorerRail({
 
       {/* ─── Filter ───────────────────────────────────────────────────── */}
       <div className="shrink-0 px-2 pt-2">
-        <Input
-          ref={searchRef}
-          value={query}
-          onChange={(event) => onQueryChange(event.target.value)}
-          placeholder="Filter by path…"
-          aria-label="Filter files by path"
-          className="h-8 text-xs"
-        />
+        <div className="relative">
+          <Input
+            ref={searchRef}
+            value={query}
+            onChange={(event) => onQueryChange(event.target.value)}
+            placeholder="Filter by path…"
+            aria-label="Filter files by path"
+            className={cn("h-8 text-xs", query && "pr-7")}
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear path filter"
+              onClick={() => {
+                onQueryChange("");
+                searchRef?.current?.focus();
+              }}
+              className="text-muted-foreground hover:text-foreground hover:bg-accent absolute top-1/2 right-1.5 flex h-5 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <X className="h-3 w-3" aria-hidden="true" />
+            </button>
+          )}
+        </div>
         <div
           role="group"
           aria-label="Filter files by index state"
-          className="mt-2 flex flex-wrap items-center gap-1"
+          className="mt-2 flex flex-nowrap items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {FILTER_CHIPS.map((chip) => {
             const isActive = filter === chip.id;
@@ -132,10 +175,10 @@ function ExplorerRail({
                 aria-pressed={isActive}
                 onClick={() => onFilterChange(chip.id)}
                 className={cn(
-                  "flex shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] whitespace-nowrap transition-colors duration-150 outline-none",
+                  "flex shrink-0 cursor-pointer items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] whitespace-nowrap transition-colors duration-150 outline-none",
                   "focus-visible:ring-ring/70 focus-visible:ring-1 focus-visible:ring-inset",
                   isActive
-                    ? "border-border bg-accent text-foreground font-medium"
+                    ? "border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] text-foreground font-medium"
                     : "text-muted-foreground hover:text-foreground hover:bg-accent/40 border-transparent",
                 )}
               >
@@ -143,7 +186,7 @@ function ExplorerRail({
                 <span
                   className={cn(
                     "font-mono text-[10px] tabular-nums",
-                    isActive ? "text-muted-foreground" : "text-muted-foreground/70",
+                    isActive ? "text-foreground/75" : "text-muted-foreground/70",
                   )}
                 >
                   {chipCount(chip.id)}
@@ -162,7 +205,8 @@ function ExplorerRail({
             selectedPath={selectedPath}
             onSelect={onSelectFile}
             indexStatus={indexStatus}
-            autoExpandAll={query.trim().length > 0}
+            autoExpandAll={deferredQuery.trim().length > 0}
+            expandSignal={expandSignal}
           />
         ) : (
           <div className="px-2 py-3">
@@ -188,7 +232,7 @@ function ExplorerRail({
       {visibleCount > 0 && (
         <div
           aria-label={`${visibleCount} of ${totalCount} files shown`}
-          className="text-muted-foreground/70 shrink-0 px-3 py-1.5 font-mono text-[10px] tabular-nums"
+          className="border-border/60 text-muted-foreground/75 shrink-0 border-t px-3 py-1.5 font-mono text-[10px] tabular-nums"
         >
           {visibleCount === totalCount
             ? `${totalCount} shown`

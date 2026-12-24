@@ -17,6 +17,7 @@
 
 import {
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
   useReducer,
@@ -26,7 +27,10 @@ import {
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import {
   AlertTriangle,
+  Copy,
   ExternalLink,
+  FileSearch,
+  FileText,
   FileWarning,
   FolderOpen,
   Keyboard,
@@ -57,11 +61,10 @@ import { cn } from "@/shared/lib/utils";
 import { formatBytes, formatCount } from "@/shared/lib/format";
 import { describeFileIndex } from "@/src/lib/file-index-state";
 import {
-  useFileContent,
+  useFileContentMeta,
   useIndexedProjectFiles,
+  useResyncProject,
 } from "@/features/projects/hooks/use-project";
-import { trpc } from "@/src/lib/trpc/client";
-import type { RepoBriefing } from "@/db/schema";
 import AskOutlinePanel, { type RightPanelTab } from "./ask-outline-panel";
 import CodeCommandBar, { type FileFacts } from "./code-command-bar";
 import CodeSurface, { type LineRange } from "./code-surface";
@@ -79,13 +82,14 @@ import {
   applyIndexFilter,
   buildFileTree,
   filterViewerFiles,
+  isMinifiedPath,
   summarizeIndexedFiles,
   type FileEntry,
 } from "./utils";
+import { entryPointCandidates } from "./viewer-insights";
 import {
   clampProgress,
   formatViewerStrip,
-  type ViewerIndexProject,
 } from "./file-stats";
 import {
   initialViewerState,
@@ -97,15 +101,6 @@ import {
 
 type ViewerFill = "page" | "embedded";
 
-interface ViewerProjectMeta extends ViewerIndexProject {
-  totalBranches?: number;
-  lastSyncedAt?: Date | string | null;
-  githubUrl?: string;
-  projectName?: string;
-  embeddingError?: string | null;
-  briefing?: RepoBriefing | null;
-}
-
 interface CodeViewerProps {
   projectId: string;
   /** `"page"` only for the route mount; the workspace tab uses the default. */
@@ -114,6 +109,8 @@ interface CodeViewerProps {
 
 const LARGE_FILE_BYTES = 200_000;
 const LARGE_FILE_LINES = 5_000;
+const MINIFIED_MAX_LINE_LENGTH = 2_000;
+const STALE_SYNC_THRESHOLD_MS = 30 * 24 * 60 * 60 * 1000;
 
 const BINARY_EXTENSIONS = new Set([
   "png",
@@ -187,18 +184,47 @@ function isDesktopViewport(): boolean {
   return window.innerWidth >= 1024;
 }
 
+function encodeGitHubBlobUrl(
+  githubUrl: string | undefined,
+  filePath: string,
+): string | null {
+  if (!githubUrl) return null;
+  const encodedPath = filePath
+    .split("/")
+    .filter(Boolean)
+    .map(encodeURIComponent)
+    .join("/");
+  return `${githubUrl.replace(/\/$/, "")}/blob/HEAD/${encodedPath}`;
+}
+
 export default function CodeViewer({
   projectId,
   fill = "embedded",
 }: CodeViewerProps) {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const utils = trpc.useUtils();
 
   const [state, dispatch] = useReducer(viewerReducer, undefined, () =>
     initialViewerState(),
   );
   const [explicitOverview, setExplicitOverview] = useState(false);
+  const [pendingNav, setPendingNav] = useState<{
+    from: string | null;
+    to: string | null;
+  } | null>(null);
+
+  // Track breakpoint reactively so mobile and desktop never mount duplicate
+  // AskOutlinePanel instances simultaneously.
+  const [isDesktop, setIsDesktop] = useState(true);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const update = () => setIsDesktop(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
 
   // Desktop collapsible panels vs mobile slide-over drawers.
   const [railOpen, setRailOpen] = useState(true);
@@ -206,6 +232,8 @@ export default function CodeViewer({
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [mobileRightOpen, setMobileRightOpen] = useState(false);
   const [rightTab, setRightTab] = useState<RightPanelTab>("ask");
+  const [pendingSearchFocus, setPendingSearchFocus] = useState(false);
+  const [resyncNonce, setResyncNonce] = useState(0);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -235,13 +263,19 @@ export default function CodeViewer({
   // ─── Data ────────────────────────────────────────────────────────────────
   const filesQuery = useIndexedProjectFiles(projectId);
   const files = useMemo<FileEntry[]>(
-    () => (filesQuery.data?.files ?? []) as FileEntry[],
+    () => filesQuery.data?.files ?? [],
     [filesQuery.data],
   );
-  const project = filesQuery.data?.project as ViewerProjectMeta | undefined;
+  const project = filesQuery.data?.project;
   const projectStatus = project?.status ?? "pending";
   const githubUrl = project?.githubUrl;
   const projectName = project?.projectName || "Repository";
+  const cacheVersion = useMemo(() => {
+    const syncStamp = project?.lastSyncedAt
+      ? new Date(project.lastSyncedAt).getTime()
+      : 0;
+    return `${syncStamp}:${resyncNonce}`;
+  }, [project?.lastSyncedAt, resyncNonce]);
 
   const available = useMemo(
     () => new Set(files.map((file) => file.path)),
@@ -258,9 +292,10 @@ export default function CodeViewer({
     }),
     [files.length, summary.indexed, summary.notIndexed],
   );
+  const deferredQuery = useDeferredValue(state.query);
   const matched = useMemo(
-    () => filterViewerFiles(files, state.query),
-    [files, state.query],
+    () => filterViewerFiles(files, deferredQuery),
+    [files, deferredQuery],
   );
   const filtered = useMemo(
     () => applyIndexFilter(matched, state.filter),
@@ -287,7 +322,7 @@ export default function CodeViewer({
     [state.recentPaths],
   );
 
-  // ─── Recents: hydrate once, then persist on change ───────────────────────
+  // ─── Recents: hydrate once, then persist (including empty clears) ────────
   useEffect(() => {
     if (hydratedFor.current === projectId || available.size === 0) return;
     hydratedFor.current = projectId;
@@ -299,7 +334,7 @@ export default function CodeViewer({
   }, [projectId, available]);
 
   useEffect(() => {
-    if (state.recentPaths.length === 0) return;
+    if (hydratedFor.current !== projectId) return;
     writeRecentPaths(projectId, state.recentPaths);
   }, [projectId, state.recentPaths]);
 
@@ -310,13 +345,40 @@ export default function CodeViewer({
     () => parseLineParam(rawLineParam),
     [rawLineParam],
   );
+  const hasPendingNavForUrl =
+    pendingNav !== null && pendingNav.from === requestedPath;
   const isMissingRequestedFile =
+    !hasPendingNavForUrl &&
     !filesQuery.isLoading &&
     files.length > 0 &&
     requestedPath !== null &&
     !available.has(requestedPath);
 
+  // Sync URL `?file=` changes into reducer state on Back/Forward or client nav,
+  // without clobbering in-flight UI selections before `router.replace` commits.
+  const prevUrlSyncRef = useRef<{ path: string | null; hasFiles: boolean }>({
+    path: null,
+    hasFiles: false,
+  });
+  useEffect(() => {
+    if (available.size === 0) return;
+    const prev = prevUrlSyncRef.current;
+    if (prev.hasFiles && prev.path === requestedPath) return;
+    prevUrlSyncRef.current = { path: requestedPath, hasFiles: true };
+    setPendingNav(null);
+    if (requestedPath && available.has(requestedPath)) {
+      setExplicitOverview(false);
+      dispatch({ type: "sync-url", path: requestedPath, available });
+    } else if (requestedPath === null && prev.hasFiles) {
+      dispatch({ type: "sync-url", path: null, available });
+    }
+  }, [available, requestedPath]);
+
   const selectedPath = useMemo(() => {
+    if (pendingNav && pendingNav.from === requestedPath) {
+      if (pendingNav.to === null) return null;
+      if (available.has(pendingNav.to)) return pendingNav.to;
+    }
     if (explicitOverview && !requestedPath) return null;
     if (isMissingRequestedFile) return null;
     return resolveActivePath({
@@ -329,6 +391,7 @@ export default function CodeViewer({
     available,
     explicitOverview,
     isMissingRequestedFile,
+    pendingNav,
     requestedPath,
     state.selectedPath,
   ]);
@@ -343,12 +406,16 @@ export default function CodeViewer({
     [files],
   );
 
-  const contentQuery = useFileContent(projectId, activeFile?.id);
-  const readmeQuery = useFileContent(
+  const contentQuery = useFileContentMeta(projectId, activeFile?.id, {
+    cacheVersion,
+  });
+  const readmeQuery = useFileContentMeta(
     projectId,
     !activeFile && !isMissingRequestedFile ? readmeFile?.id : undefined,
+    { cacheVersion },
   );
-  const content = contentQuery.data ?? "";
+  const contentMeta = contentQuery.data;
+  const content = contentMeta?.content ?? "";
 
   // Record viewed file for cross-repo "Recently viewed files" on /code-viewer.
   useEffect(() => {
@@ -367,9 +434,16 @@ export default function CodeViewer({
     setFindOpen(false);
   }, [selectedPath]);
 
-  // Sync deep-linked `?line=` into amber highlight target.
+  // Sync deep-linked `?line=` into amber highlight target, and clear it when
+  // Back/Forward navigates to the same file without a `?line=` query param.
   useEffect(() => {
-    if (!parsedLineRange || !requestedPath) return;
+    if (!requestedPath) return;
+    if (!parsedLineRange) {
+      setLineTarget((prev) =>
+        prev && prev.path === requestedPath ? null : prev,
+      );
+      return;
+    }
     setLineTarget((prev) =>
       prev &&
       prev.path === requestedPath &&
@@ -452,7 +526,12 @@ export default function CodeViewer({
       }
 
       const qs = next.toString();
-      router.replace(qs ? `?${qs}` : "?", { scroll: false });
+      const target = qs
+        ? `?${qs}`
+        : typeof window !== "undefined"
+          ? window.location.pathname
+          : "";
+      router.replace(target, { scroll: false });
     },
     [router, searchParams],
   );
@@ -461,6 +540,7 @@ export default function CodeViewer({
     (path: string, targetRange?: LineRange | null) => {
       if (!available.has(path)) return;
       setExplicitOverview(false);
+      setPendingNav(path !== requestedPath ? { from: requestedPath, to: path } : null);
       dispatch({ type: "select-file", path, available });
       if (targetRange) {
         setLineTarget({ path, range: targetRange });
@@ -470,19 +550,23 @@ export default function CodeViewer({
       replaceUrl(path, targetRange ?? null);
       if (!isDesktopViewport()) setMobileRailOpen(false);
     },
-    [available, replaceUrl],
+    [available, replaceUrl, requestedPath],
   );
 
   const openOverview = useCallback(() => {
     setExplicitOverview(true);
+    setPendingNav(requestedPath !== null ? { from: requestedPath, to: null } : null);
     setLineTarget(null);
     replaceUrl(null, null);
-  }, [replaceUrl]);
+  }, [replaceUrl, requestedPath]);
 
   const handleCloseTab = useCallback(
     (closedPath: string) => {
       const remaining = state.recentPaths.filter((p) => p !== closedPath);
       dispatch({ type: "close-recent", path: closedPath });
+      if (remaining.length === 0) {
+        writeRecentPaths(projectId, []);
+      }
       if (selectedPath === closedPath) {
         const nextPath = remaining[0] ?? null;
         if (nextPath) {
@@ -492,30 +576,36 @@ export default function CodeViewer({
         }
       }
     },
-    [openOverview, selectFile, selectedPath, state.recentPaths],
+    [openOverview, projectId, selectFile, selectedPath, state.recentPaths],
   );
 
-  const resyncMutation = trpc.project.resync.useMutation({
-    onSuccess: () => {
-      toast.success("Re-sync started");
-      void utils.project.getIndexedFiles.invalidate({ projectId });
-    },
-    onError: (err) => {
-      toast.error(err.message || "Could not re-sync repository");
-    },
-  });
+  const resyncMutation = useResyncProject(projectId);
+  const triggerResync = useCallback(() => {
+    resyncMutation.mutate(
+      { projectId },
+      {
+        onSuccess: () => {
+          toast.success("Re-sync started");
+          setResyncNonce((n) => n + 1);
+        },
+        onError: (err) => {
+          toast.error(err.message || "Could not re-sync repository");
+        },
+      },
+    );
+  }, [projectId, resyncMutation]);
 
   const facts: FileFacts | null = useMemo(() => {
     if (!activeFile) return null;
     return {
-      lines: activeFile.lines ?? 0,
-      bytes: activeFile.bytes ?? 0,
+      lines: contentMeta?.lines ?? activeFile.lines ?? 0,
+      bytes: contentMeta?.bytes ?? activeFile.bytes ?? 0,
       chunks: activeFile.chunkCount ?? 0,
       tokens: activeFile.tokenCount ?? 0,
       indexState: activeFile.indexState ?? "not-indexed",
       status: projectStatus,
     };
-  }, [activeFile, projectStatus]);
+  }, [activeFile, contentMeta?.bytes, contentMeta?.lines, projectStatus]);
 
   const indexDescription = useMemo(
     () =>
@@ -529,19 +619,21 @@ export default function CodeViewer({
     [facts],
   );
 
-  const copyText = useCallback(async (value: string) => {
+  const copyText = useCallback(async (value: string): Promise<boolean> => {
     try {
-      await navigator.clipboard?.writeText(value);
+      if (!navigator.clipboard?.writeText) return false;
+      await navigator.clipboard.writeText(value);
+      return true;
     } catch {
-      // Clipboard unavailable on insecure origins
+      return false;
     }
   }, []);
 
   const copyPath = useCallback(() => {
-    if (activeFile) {
-      void copyText(activeFile.path);
-      toast.success("Path copied");
-    }
+    if (!activeFile) return;
+    void copyText(activeFile.path).then((ok) =>
+      ok ? toast.success("Path copied") : toast.error("Could not copy path"),
+    );
   }, [activeFile, copyText]);
 
   const copyLink = useCallback(
@@ -558,6 +650,8 @@ export default function CodeViewer({
       }
       void copyText(
         `${window.location.origin}/code-viewer/${projectId}?${params.toString()}`,
+      ).then((ok) =>
+        ok ? toast.success("Link copied") : toast.error("Could not copy link"),
       );
       if (range) replaceUrl(activeFile.path, range);
     },
@@ -626,10 +720,11 @@ export default function CodeViewer({
           if (isDesktopViewport()) {
             leftPanelRef.current?.expand();
             setRailOpen(true);
+            requestAnimationFrame(() => searchRef.current?.focus());
           } else {
             setMobileRailOpen(true);
+            setPendingSearchFocus(true);
           }
-          requestAnimationFrame(() => searchRef.current?.focus());
           break;
         case "toggle-insights":
           event.preventDefault();
@@ -648,23 +743,65 @@ export default function CodeViewer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleRail, toggleRight]);
 
+  // Focus mobile explorer filter input after drawer mounts to avoid race.
+  useEffect(() => {
+    if (!pendingSearchFocus || !mobileRailOpen) return;
+    const raf = requestAnimationFrame(() => {
+      searchRef.current?.focus();
+      setPendingSearchFocus(false);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [mobileRailOpen, pendingSearchFocus]);
+
   const hasFiles = files.length > 0;
   const isIndexing =
     projectStatus === "processing" || projectStatus === "pending";
   const isFailed = projectStatus === "failed";
   const shownProgress = clampProgress(project?.progress ?? null);
 
-  const isBinaryActive =
-    Boolean(activeFile && content && hasBinaryContent(content));
+  const isStaleRepo = useMemo(() => {
+    if (!project || isIndexing || isFailed) return false;
+    if (!project.lastSyncedAt) return true;
+    if (!mounted) return false;
+    const syncedMs = new Date(project.lastSyncedAt).getTime();
+    return Number.isFinite(syncedMs) && Date.now() - syncedMs > STALE_SYNC_THRESHOLD_MS;
+  }, [isFailed, isIndexing, mounted, project]);
+
+  const isBinaryActive = Boolean(
+    activeFile &&
+      (contentMeta?.isBinary || (content && hasBinaryContent(content))),
+  );
+  const isTruncatedActive = Boolean(activeFile && contentMeta?.isTruncated);
+  const isMinifiedActive = Boolean(
+    activeFile &&
+      !isBinaryActive &&
+      (activeFile.isMinified ||
+        isMinifiedPath(activeFile.path) ||
+        (contentMeta?.maxLineLength ?? 0) > MINIFIED_MAX_LINE_LENGTH),
+  );
   const isLargeActive = Boolean(
     activeFile &&
       !isBinaryActive &&
-      ((activeFile.bytes ?? 0) > LARGE_FILE_BYTES ||
+      (isMinifiedActive ||
+        isTruncatedActive ||
+        (activeFile.bytes ?? 0) > LARGE_FILE_BYTES ||
         (activeFile.lines ?? 0) > LARGE_FILE_LINES ||
         content.length > LARGE_FILE_BYTES),
   );
   const usePlainText =
     isLargeActive && forceHighlightPath !== activeFile?.path;
+  const isEmptyFileActive = Boolean(
+    activeFile &&
+      !contentQuery.isLoading &&
+      !contentQuery.isError &&
+      !isBinaryActive &&
+      content.length === 0,
+  );
+
+  const entryPointPaths = useMemo(
+    () => entryPointCandidates(files, 4).map((candidate) => candidate.path),
+    [files],
+  );
 
   const railProps = useMemo(
     () => ({
@@ -698,7 +835,7 @@ export default function CodeViewer({
     ],
   );
 
-  const rightPanelContent = (
+  const renderRightPanel = (open: boolean) => (
     <AskOutlinePanel
       projectId={projectId}
       activeFilePath={activeFile?.path ?? null}
@@ -721,6 +858,7 @@ export default function CodeViewer({
       onJumpToCitation={handleJumpToCitation}
       onJumpToLine={handleJumpToLine}
       onClose={toggleRight}
+      isOpen={open}
       pendingQuestion={pendingQuestion}
       onPendingQuestionHandled={() => setPendingQuestion(null)}
     />
@@ -749,15 +887,13 @@ export default function CodeViewer({
         <ViewerEmpty
           githubUrl={githubUrl}
           isSyncing={resyncMutation.isPending}
-          onResync={() => resyncMutation.mutate({ projectId })}
+          onResync={triggerResync}
         />
       );
     }
     if (isMissingRequestedFile && requestedPath) {
       const looksBinary = isBinaryExtension(requestedPath);
-      const githubFileUrl = githubUrl
-        ? `${githubUrl.replace(/\/$/, "")}/blob/HEAD/${requestedPath.replace(/^\/+/, "")}`
-        : null;
+      const githubFileUrl = encodeGitHubBlobUrl(githubUrl, requestedPath);
       return (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
           <FileWarning
@@ -810,11 +946,11 @@ export default function CodeViewer({
         <ReadmeOverview
           projectName={projectName}
           briefing={project?.briefing ?? null}
-          readmeContent={readmeQuery.data ?? null}
+          readmeContent={readmeQuery.data?.content ?? null}
           readmePath={readmeFile?.path ?? null}
           fileCount={files.length}
           totalBranches={project?.totalBranches ?? 0}
-          suggestions={heaviestPaths(files)}
+          suggestions={entryPointPaths}
           onPickFile={(path) => selectFile(path)}
         />
       );
@@ -833,9 +969,7 @@ export default function CodeViewer({
       );
     }
     if (isBinaryActive) {
-      const githubFileUrl = githubUrl
-        ? `${githubUrl.replace(/\/$/, "")}/blob/HEAD/${activeFile.path.replace(/^\/+/, "")}`
-        : null;
+      const githubFileUrl = encodeGitHubBlobUrl(githubUrl, activeFile.path);
       return (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
           <FileWarning
@@ -846,7 +980,7 @@ export default function CodeViewer({
             Binary file cannot be displayed
           </p>
           <p className="text-muted-foreground font-mono text-xs">
-            {activeFile.path} · {formatBytes(activeFile.bytes ?? 0)}
+            {activeFile.path} · {formatBytes(contentMeta?.bytes ?? activeFile.bytes ?? 0)}
           </p>
           {githubFileUrl && (
             <Button asChild variant="outline" size="sm">
@@ -859,28 +993,71 @@ export default function CodeViewer({
         </div>
       );
     }
+    if (isEmptyFileActive) {
+      const githubFileUrl = encodeGitHubBlobUrl(githubUrl, activeFile.path);
+      return (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2.5 p-8 text-center">
+          <FileText
+            className="text-muted-foreground/70 h-6 w-6"
+            aria-hidden="true"
+          />
+          <p className="text-foreground text-sm font-medium">This file is empty</p>
+          <p className="text-muted-foreground font-mono text-xs">
+            {activeFile.path} · 0 bytes
+          </p>
+          {githubFileUrl && (
+            <Button asChild variant="outline" size="sm" className="mt-1">
+              <a href={githubFileUrl} target="_blank" rel="noopener noreferrer">
+                View on GitHub
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            </Button>
+          )}
+        </div>
+      );
+    }
+    const githubActiveUrl = encodeGitHubBlobUrl(githubUrl, activeFile.path);
     return (
       <>
         {isLargeActive && (
           <div className="border-border bg-muted/40 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs">
             <span className="text-muted-foreground">
-              Large file ({formatCount(activeFile.lines ?? 0)} lines ·{" "}
-              {formatBytes(activeFile.bytes ?? content.length)}).{" "}
-              {usePlainText
-                ? "Syntax highlighting is paused for fast scrolling."
-                : "Full syntax highlighting enabled."}
+              {isTruncatedActive
+                ? `File exceeds 1 MB (${formatBytes(contentMeta?.bytes ?? activeFile.bytes ?? 0)}). Showing first 1 MB in plain text.`
+                : isMinifiedActive
+                  ? "Minified or very long-line file detected. Plain-text preview keeps scrolling fast."
+                  : `Large file (${formatCount(facts?.lines ?? 0)} lines · ${formatBytes(facts?.bytes ?? content.length)}). ${
+                      usePlainText
+                        ? "Syntax highlighting is paused for fast scrolling."
+                        : "Full syntax highlighting enabled."
+                    }`}
             </span>
-            <button
-              type="button"
-              onClick={() =>
-                setForceHighlightPath((prev) =>
-                  prev === activeFile.path ? null : activeFile.path,
-                )
-              }
-              className="text-foreground cursor-pointer font-medium underline decoration-border underline-offset-2 hover:decoration-foreground"
-            >
-              {usePlainText ? "Highlight anyway" : "Pause highlighting"}
-            </button>
+            <div className="flex items-center gap-3">
+              {isTruncatedActive && githubActiveUrl && (
+                <a
+                  href={githubActiveUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-foreground inline-flex items-center gap-1 font-medium underline decoration-border underline-offset-2 hover:decoration-foreground"
+                >
+                  Open full on GitHub
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
+              )}
+              {!isTruncatedActive && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForceHighlightPath((prev) =>
+                      prev === activeFile.path ? null : activeFile.path,
+                    )
+                  }
+                  className="text-foreground cursor-pointer font-medium underline decoration-border underline-offset-2 hover:decoration-foreground"
+                >
+                  {usePlainText ? "Highlight anyway" : "Pause highlighting"}
+                </button>
+              )}
+            </div>
           </div>
         )}
         <CodeSurface
@@ -937,7 +1114,10 @@ export default function CodeViewer({
                   aria-label="Project files"
                   className="flex h-full min-h-0 flex-col"
                 >
-                  <ExplorerRail {...railProps} searchRef={searchRef} />
+                  <ExplorerRail
+                    {...railProps}
+                    searchRef={isDesktop ? searchRef : undefined}
+                  />
                 </aside>
               </ResizablePanel>
 
@@ -967,6 +1147,35 @@ export default function CodeViewer({
                     </div>
                   )}
 
+                  {isStaleRepo && hasFiles && (
+                    <div
+                      role="status"
+                      className="border-border bg-[var(--cv-cited-bg)] flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
+                    >
+                      <span className="text-[var(--cv-cited)]">
+                        {project?.lastSyncedAt
+                          ? "Snapshot may be out of date (last synced over 30 days ago)."
+                          : "This repository has not been re-synced yet."}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-6 gap-1 px-2 text-[11px]"
+                        disabled={resyncMutation.isPending}
+                        onClick={triggerResync}
+                      >
+                        <RefreshCw
+                          className={cn(
+                            "h-3 w-3",
+                            resyncMutation.isPending && "animate-spin",
+                          )}
+                          aria-hidden="true"
+                        />
+                        Re-sync
+                      </Button>
+                    </div>
+                  )}
+
                   {isFailed && (
                     <div
                       role="alert"
@@ -985,7 +1194,7 @@ export default function CodeViewer({
                         size="sm"
                         className="h-6 gap-1 px-2 text-[11px]"
                         disabled={resyncMutation.isPending}
-                        onClick={() => resyncMutation.mutate({ projectId })}
+                        onClick={triggerResync}
                       >
                         <RefreshCw
                           className={cn(
@@ -1153,7 +1362,7 @@ export default function CodeViewer({
                   aria-label="Ask and Outline"
                   className="flex h-full min-h-0 flex-col"
                 >
-                  {rightPanelContent}
+                  {isDesktop && rightOpen ? renderRightPanel(true) : null}
                 </aside>
               </ResizablePanel>
             </ResizablePanelGroup>
@@ -1174,20 +1383,70 @@ export default function CodeViewer({
               <span className="text-foreground min-w-0 flex-1 truncate text-center font-mono text-xs">
                 {activeFile ? activeFile.path.split("/").pop() : "Overview"}
               </span>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Quick open file"
+                onClick={() => setPaletteOpen(true)}
+                className="text-muted-foreground hover:text-foreground h-7 w-7 shrink-0"
+              >
+                <Search className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
               {activeFile && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-pressed={wrap}
-                  aria-label="Toggle word wrap"
-                  onClick={() => setWrap((w) => !w)}
-                  className={cn(
-                    "text-muted-foreground hover:text-foreground h-7 w-7 shrink-0",
-                    wrap && "bg-accent text-foreground",
+                <>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Find in file"
+                    aria-pressed={findOpen}
+                    onClick={() => setFindOpen((f) => !f)}
+                    className={cn(
+                      "text-muted-foreground hover:text-foreground h-7 w-7 shrink-0",
+                      findOpen && "bg-accent text-foreground",
+                    )}
+                  >
+                    <FileSearch className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Copy file contents"
+                    onClick={() => {
+                      void copyText(content).then((ok) =>
+                        ok
+                          ? toast.success("File contents copied")
+                          : toast.error("Could not copy to clipboard"),
+                      );
+                    }}
+                    className="text-muted-foreground hover:text-foreground h-7 w-7 shrink-0"
+                  >
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-pressed={wrap}
+                    aria-label="Toggle word wrap"
+                    onClick={() => setWrap((w) => !w)}
+                    className={cn(
+                      "text-muted-foreground hover:text-foreground h-7 w-7 shrink-0",
+                      wrap && "bg-accent text-foreground",
+                    )}
+                  >
+                    <WrapText className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                  {githubUrl && (
+                    <a
+                      href={encodeGitHubBlobUrl(githubUrl, activeFile.path) ?? githubUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Open file on GitHub"
+                      className="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
                   )}
-                >
-                  <WrapText className="h-3.5 w-3.5" aria-hidden="true" />
-                </Button>
+                </>
               )}
               <Button
                 variant="ghost"
@@ -1216,6 +1475,28 @@ export default function CodeViewer({
               </div>
             )}
 
+            {isStaleRepo && hasFiles && (
+              <div
+                role="status"
+                className="border-border bg-[var(--cv-cited-bg)] flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
+              >
+                <span className="text-[var(--cv-cited)] min-w-0 truncate">
+                  {project?.lastSyncedAt
+                    ? "Snapshot may be out of date."
+                    : "Not re-synced yet."}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-6 shrink-0 gap-1 px-2 text-[11px]"
+                  disabled={resyncMutation.isPending}
+                  onClick={triggerResync}
+                >
+                  Re-sync
+                </Button>
+              </div>
+            )}
+
             {isFailed && (
               <div
                 role="alert"
@@ -1232,7 +1513,7 @@ export default function CodeViewer({
                   size="sm"
                   className="h-6 shrink-0 gap-1 px-2 text-[11px]"
                   disabled={resyncMutation.isPending}
-                  onClick={() => resyncMutation.mutate({ projectId })}
+                  onClick={triggerResync}
                 >
                   Re-sync
                 </Button>
@@ -1249,11 +1530,12 @@ export default function CodeViewer({
               strip={strip}
               summary={summary}
               language={activeFile?.language ?? null}
-              fileLines={activeFile?.lines ?? null}
-              fileBytes={activeFile?.bytes ?? null}
+              fileLines={contentMeta?.lines ?? activeFile?.lines ?? null}
+              fileBytes={contentMeta?.bytes ?? activeFile?.bytes ?? null}
               totalBranches={project?.totalBranches ?? 0}
               lastSyncedAt={project?.lastSyncedAt ?? null}
               progress={project?.progress ?? null}
+              status={projectStatus}
               onShowRightPanel={() => openRightPanel()}
             />
           )}
@@ -1281,7 +1563,10 @@ export default function CodeViewer({
                   aria-label="Project files"
                   className="border-border bg-card fixed inset-y-0 start-0 z-50 w-72 max-w-[85vw] overflow-hidden border-e lg:hidden"
                 >
-                  <ExplorerRail {...railProps} searchRef={searchRef} />
+                  <ExplorerRail
+                    {...railProps}
+                    searchRef={!isDesktop ? searchRef : undefined}
+                  />
                 </motion.aside>
               </>
             )}
@@ -1310,7 +1595,7 @@ export default function CodeViewer({
                   aria-label="Ask and Outline"
                   className="border-border bg-card fixed inset-y-0 end-0 z-50 w-80 max-w-[90vw] overflow-hidden border-s lg:hidden"
                 >
-                  {rightPanelContent}
+                  {!isDesktop && mobileRightOpen ? renderRightPanel(true) : null}
                 </motion.aside>
               </>
             )}
@@ -1334,14 +1619,6 @@ export default function CodeViewer({
       </MotionConfig>
     </TooltipProvider>
   );
-}
-
-function heaviestPaths(files: readonly FileEntry[]): string[] {
-  return files
-    .slice()
-    .sort((a, b) => (b.tokenCount ?? 0) - (a.tokenCount ?? 0))
-    .slice(0, 4)
-    .map((file) => file.path);
 }
 
 function ViewerSkeleton({ variant = "full" }: { variant?: "full" | "code" }) {

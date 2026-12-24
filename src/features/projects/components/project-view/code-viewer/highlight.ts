@@ -129,16 +129,39 @@ export function isHighlighterReady(): boolean {
 const MAX_HIGHLIGHT_CACHE = 100;
 const highlightCache = new Map<string, string>();
 
+/**
+ * Dual 32-bit hash (FNV-1a + DJB2) paired with content length so cache keys
+ * stay compact instead of pinning megabytes of raw source text inside Map keys.
+ */
+function compactContentDigest(content: string): string {
+  let fnv = 0x811c9dc5;
+  let djb = 5381;
+  for (let i = 0; i < content.length; i++) {
+    const ch = content.charCodeAt(i);
+    fnv ^= ch;
+    fnv = Math.imul(fnv, 0x01000193);
+    djb = Math.imul(djb, 33) ^ ch;
+  }
+  return `${content.length.toString(36)}:${(fnv >>> 0).toString(36)}:${(djb >>> 0).toString(36)}`;
+}
+
 export function getHighlightCacheKey(theme: string, lang: string, content: string): string {
-  return `${theme}::${lang}::${content}`;
+  return `${theme}::${lang}::${compactContentDigest(content)}`;
 }
 
 export function getCachedHighlight(key: string): string | undefined {
-  return highlightCache.get(key);
+  const value = highlightCache.get(key);
+  if (value === undefined) return undefined;
+  // Refresh recency for true LRU eviction.
+  highlightCache.delete(key);
+  highlightCache.set(key, value);
+  return value;
 }
 
 function setCachedHighlight(key: string, html: string): void {
-  if (highlightCache.size >= MAX_HIGHLIGHT_CACHE) {
+  if (highlightCache.has(key)) {
+    highlightCache.delete(key);
+  } else if (highlightCache.size >= MAX_HIGHLIGHT_CACHE) {
     const oldest = highlightCache.keys().next().value;
     if (oldest !== undefined) highlightCache.delete(oldest);
   }

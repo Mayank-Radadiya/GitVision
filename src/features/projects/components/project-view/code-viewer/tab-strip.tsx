@@ -85,7 +85,12 @@ function ViewerTabStrip({ tabs, activePath, onSelect, onClose }: ViewerTabStripP
               animate={{ opacity: 1, width: "auto" }}
               exit={{ opacity: 0, width: 0 }}
               transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
-              className="shrink-0 overflow-hidden"
+              className={cn(
+                "flex max-w-52 shrink-0 items-center overflow-hidden rounded-md transition-colors duration-150",
+                isActive
+                  ? "bg-accent text-foreground shadow-[inset_0_-2px_0_var(--primary)]"
+                  : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+              )}
             >
               <div
                 ref={(node) => {
@@ -98,33 +103,28 @@ function ViewerTabStrip({ tabs, activePath, onSelect, onClose }: ViewerTabStripP
                 onClick={() => onSelect(tab.path)}
                 onKeyDown={(event) => handleKeyDown(event, index)}
                 className={cn(
-                  "flex max-w-48 cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs whitespace-nowrap transition-colors duration-150 outline-none",
+                  "flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1 text-xs whitespace-nowrap outline-none",
                   "focus-visible:ring-ring/70 focus-visible:ring-1 focus-visible:ring-inset",
-                  isActive
-                    ? "bg-accent text-foreground font-medium"
-                    : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                  isActive ? "pl-2.5 pr-1 font-medium" : "px-2.5",
                 )}
               >
                 <span className="min-w-0 flex-1 truncate">{tab.name}</span>
                 {tab.parent && (
-                  <span className="hidden max-w-20 truncate opacity-70 xl:inline">
+                  <span className="hidden max-w-20 truncate opacity-65 xl:inline">
                     {tab.parent}
                   </span>
                 )}
-                {isActive && (
-                  <button
-                    type="button"
-                    aria-label={`Close ${tab.name} tab`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onClose(tab.path);
-                    }}
-                    className="hover:bg-foreground/15 -mr-1 shrink-0 cursor-pointer rounded p-0.5 transition-colors duration-150"
-                  >
-                    <X className="h-3 w-3" aria-hidden="true" />
-                  </button>
-                )}
               </div>
+              {isActive && (
+                <button
+                  type="button"
+                  aria-label={`Close ${tab.name} tab`}
+                  onClick={() => onClose(tab.path)}
+                  className="hover:bg-foreground/15 mr-1 shrink-0 cursor-pointer rounded p-0.5 transition-colors duration-150 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              )}
             </motion.div>
           );
         })}

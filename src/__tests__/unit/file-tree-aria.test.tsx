@@ -178,4 +178,17 @@ describe("FileTree", () => {
     expect(rows()).toHaveLength(2);
     expect(tabbable()).toEqual([row("src")]);
   });
+
+  it("keeps every inner row button out of the tab order for a single tab stop", () => {
+    const { container } = renderTree("src/index.ts");
+    const buttons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[role="treeitem"] button'),
+    );
+
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const button of buttons) {
+      expect(button.tabIndex).toBe(-1);
+    }
+    expect(tabbable()).toHaveLength(1);
+  });
 });
