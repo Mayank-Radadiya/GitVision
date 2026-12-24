@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { RepositorySnapshot } from "@/features/projects/components/project-view/overview/repository-snapshot";
+import RepositorySnapshotDefault, {
+  RepositorySnapshot,
+} from "@/features/projects/components/project-view/overview/repository-snapshot";
 
 vi.mock("@/features/projects/components/project-view/overview/use-now", () => ({
   useNow: () => new Date("2026-12-24T12:00:00.000Z"),
@@ -80,6 +82,12 @@ describe("RepositorySnapshot", () => {
 
     rerender(<RepositorySnapshot star={1} />);
     expect(screen.queryByRole("button", { name: "View details" })).toBeNull();
+  });
+
+  it("exports a memoized component from both entry points", () => {
+    const memoType = Symbol.for("react.memo");
+    expect((RepositorySnapshot as unknown as { $$typeof?: symbol }).$$typeof).toBe(memoType);
+    expect((RepositorySnapshotDefault as unknown as { $$typeof?: symbol }).$$typeof).toBe(memoType);
   });
 
   it("does not render the raw sync error message", () => {

@@ -40,7 +40,7 @@ function formatMetric(value: number | null | undefined): string {
     : "—";
 }
 
-export function RepositorySnapshot({
+function RepositorySnapshotComponent({
   star,
   forks,
   totalCommits,
@@ -176,4 +176,5 @@ export function RepositorySnapshot({
   );
 }
 
-export default memo(RepositorySnapshot);
+export const RepositorySnapshot = memo(RepositorySnapshotComponent);
+export default RepositorySnapshot;
