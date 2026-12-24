@@ -59,13 +59,24 @@ export async function getRepositoryFiles(
     const response = await fetchRepoTarballStream(owner, repo);
 
     // ── Stream directly into DB (bounded memory) ──
-    const totalStored = await streamAndStoreTarball(response.data, projectId);
+    const { totalStored, commitSha } = await streamAndStoreTarball(
+      response.data,
+      projectId,
+    );
 
-    // ── Persist the final file count to the project row ──
-    // This avoids a SELECT COUNT(*) on every dashboard load (N+1 fix).
+    // ── Persist the final file count + initial sync stamp to the project row ──
+    // Setting `lastSyncedAt` here prevents freshly imported repos from showing
+    // "Not synced yet" / "Stale" right after creation.
     await db
       .update(projectTables)
-      .set({ totalFiles: totalStored })
+      .set({
+        totalFiles: totalStored,
+        lastSyncedAt: new Date(),
+        syncStatus: "ready",
+        lastSyncError: null,
+        ...(commitSha ? { lastSyncedCommitSha: commitSha } : {}),
+        updatedAt: new Date(),
+      })
       .where(eq(projectTables.id, projectId));
 
     logger.info( `Stored ${totalStored} files from tarball`, {
@@ -118,7 +129,7 @@ export async function getRepositoryFiles(
 async function streamAndStoreTarball(
   stream: NodeJS.ReadableStream,
   projectId: string,
-): Promise<number> {
+): Promise<{ totalStored: number; commitSha: string | null }> {
   return new Promise((resolve, reject) => {
     const extract = tar.extract();
 
@@ -137,8 +148,15 @@ async function streamAndStoreTarball(
     let skippedCount = 0;
     let unsafePathCount = 0;
     let firstUnsafePath: string | null = null;
+    let commitSha: string | null = null;
 
     extract.on("entry", (header, entryStream, next) => {
+      // Capture commit SHA from GitHub's `<owner>-<repo>-<sha>/` tarball prefix.
+      if (!commitSha) {
+        const rootSegment = header.name.split("/")[0] ?? "";
+        const shaMatch = /-([0-9a-f]{7,40})$/i.exec(rootSegment);
+        if (shaMatch) commitSha = shaMatch[1].toLowerCase();
+      }
       // GitHub puts every entry under a single `<repo>-<sha>/` prefix.
       // Dropping that one segment is not sanitisation: a `..` that follows
       // it survives into `fileName`, which is persisted, rendered in the
@@ -249,7 +267,7 @@ async function streamAndStoreTarball(
             { projectId, totalStored, firstUnsafePath },
           );
         }
-        resolve(totalStored);
+        resolve({ totalStored, commitSha });
       } catch (err) {
         reject(err);
       }

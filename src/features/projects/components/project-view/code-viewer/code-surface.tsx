@@ -22,9 +22,11 @@ import {
   Copy,
   Link2,
   MessageSquare,
+  ShieldAlert,
   X,
 } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
+import { CHAT_TURN_COST } from "@/src/lib/credits-constants";
 import {
   escapeHtml,
   getCachedHighlight,
@@ -47,6 +49,10 @@ interface CodeSurfaceProps {
   highlightLine?: number;
   /** Optional range highlight (from citations or outline click). */
   highlightRange?: LineRange | null;
+  /** Monotonic trigger to re-scroll even when targeting the same line again. */
+  highlightNonce?: number;
+  /** Defer scroll measurement while the viewer tab is hidden (`display: none`). */
+  isActive?: boolean;
   lineCount: number;
   wrap?: boolean;
   /** Skip Shiki tokenization for very large files so scrolling stays instant. */
@@ -56,6 +62,7 @@ interface CodeSurfaceProps {
   selectedRange?: LineRange | null;
   onSelectRange?: (range: LineRange | null) => void;
   onExplainSelection?: (range: LineRange) => void;
+  onFindRisksSelection?: (range: LineRange) => void;
   onCopyLinkToRange?: (range: LineRange) => void;
   className?: string;
 }
@@ -69,6 +76,8 @@ function CodeSurface({
   theme,
   highlightLine,
   highlightRange,
+  highlightNonce,
+  isActive = true,
   lineCount,
   wrap = false,
   plainText = false,
@@ -77,6 +86,7 @@ function CodeSurface({
   selectedRange = null,
   onSelectRange,
   onExplainSelection,
+  onFindRisksSelection,
   onCopyLinkToRange,
   className,
 }: CodeSurfaceProps) {
@@ -207,16 +217,23 @@ function CodeSurface({
       : undefined,
   });
 
-  // Scroll to deep-linked or cited line
+  // Scroll to deep-linked or cited line once visible (and re-scroll when
+  // repeated clicks carry a new `highlightNonce`).
   useEffect(() => {
+    if (!isActive) return;
     const target = highlightRange?.start ?? highlightLine;
     if (!target || isHighlighting) return;
     if (target < 1 || target > highlighted.lines.length) return;
-    virtualizer.scrollToIndex(target - 1, { align: "center" });
+    const raf = requestAnimationFrame(() => {
+      virtualizer.scrollToIndex(target - 1, { align: "center" });
+    });
+    return () => cancelAnimationFrame(raf);
   }, [
     highlightLine,
+    highlightNonce,
     highlightRange?.start,
     highlighted.lines.length,
+    isActive,
     isHighlighting,
     virtualizer,
   ]);
@@ -388,7 +405,7 @@ function CodeSurface({
         <div
           role="toolbar"
           aria-label="Selected line actions"
-          className="border-border bg-card absolute right-4 bottom-3 z-20 flex items-center gap-1 rounded-md border px-2 py-1 shadow-sm"
+          className="border-border bg-card absolute right-3 bottom-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1 rounded-md border px-2 py-1 shadow-sm"
         >
           <span className="text-muted-foreground mr-1 font-mono text-[11px] tabular-nums">
             {selectedRange.start === selectedRange.end
@@ -399,10 +416,22 @@ function CodeSurface({
             <button
               type="button"
               onClick={() => onExplainSelection(selectedRange)}
-              className="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors"
+              title={`Explain selected lines (${CHAT_TURN_COST} credit)`}
+              className="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors duration-150"
             >
               <MessageSquare className="h-3 w-3" aria-hidden="true" />
               Explain
+            </button>
+          )}
+          {onFindRisksSelection && (
+            <button
+              type="button"
+              onClick={() => onFindRisksSelection(selectedRange)}
+              title={`Find AI-suggested risks (${CHAT_TURN_COST} credit)`}
+              className="border-border bg-background text-foreground hover:bg-accent inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium transition-colors duration-150"
+            >
+              <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+              Find risks
             </button>
           )}
           <button
@@ -411,7 +440,7 @@ function CodeSurface({
             className="text-foreground hover:bg-accent inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors"
           >
             {copiedAction === "copy" ? (
-              <Check className="h-3 w-3 text-emerald-500" aria-hidden="true" />
+              <Check className="text-gv-moss h-3 w-3" aria-hidden="true" />
             ) : (
               <Copy className="h-3 w-3" aria-hidden="true" />
             )}
@@ -424,7 +453,7 @@ function CodeSurface({
               className="text-foreground hover:bg-accent inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors"
             >
               {copiedAction === "link" ? (
-                <Check className="h-3 w-3 text-emerald-500" aria-hidden="true" />
+                <Check className="text-gv-moss h-3 w-3" aria-hidden="true" />
               ) : (
                 <Link2 className="h-3 w-3" aria-hidden="true" />
               )}

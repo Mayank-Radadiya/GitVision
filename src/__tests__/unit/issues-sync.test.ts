@@ -97,9 +97,18 @@ const makePage = (nodeCount: number) => ({
   },
 });
 
+const graphqlCalls: Array<Record<string, unknown>> = [];
+let customPages: Array<Record<string, unknown>> | null = null;
+
 vi.mock("@/src/lib/github/client", () => ({
+  withGitHubRetry: async <T,>(op: () => Promise<T>) => op(),
   getOctokit: () => ({
-    graphql: vi.fn(async () => {
+    graphql: vi.fn(async (_query: string, vars: Record<string, unknown>) => {
+      graphqlCalls.push(vars);
+      if (customPages && customPages.length > 0) {
+        events.push("graphql");
+        return customPages.shift()!;
+      }
       const page = pagesRemaining;
       events.push("graphql");
       if (page === failOnPage) {
@@ -122,6 +131,8 @@ beforeEach(() => {
   events = [];
   failOnPage = null;
   pagesRemaining = 0;
+  graphqlCalls.length = 0;
+  customPages = null;
 });
 
 describe("syncIssuesAndComments", () => {
@@ -173,5 +184,68 @@ describe("syncIssuesAndComments", () => {
 
     expect(result.truncated).toBe(false);
     expect(result.issuesFetched).toBeGreaterThan(0);
+  });
+
+  it("stops requesting issues once issues.pageInfo.hasNextPage is false while PRs continue", async () => {
+    customPages = [
+      {
+        repository: {
+          issues: {
+            nodes: [
+              {
+                number: 1,
+                title: "Issue 1",
+                body: "",
+                state: "OPEN",
+                author: { login: "acme", avatarUrl: "a.png" },
+                createdAt: "2024-01-01T00:00:00Z",
+                updatedAt: "2024-01-02T00:00:00Z",
+                closedAt: null,
+                comments: { nodes: [] },
+              },
+            ],
+            pageInfo: { hasNextPage: false, endCursor: "issue-end" },
+          },
+          pullRequests: {
+            nodes: [],
+            pageInfo: { hasNextPage: true, endCursor: "pr-cursor-1" },
+          },
+        },
+      },
+      {
+        repository: {
+          issues: {
+            nodes: [
+              {
+                number: 1,
+                title: "Duplicate should be ignored",
+                body: "",
+                state: "OPEN",
+                author: { login: "acme", avatarUrl: "a.png" },
+                createdAt: "2024-01-01T00:00:00Z",
+                updatedAt: "2024-01-02T00:00:00Z",
+                closedAt: null,
+                comments: { nodes: [] },
+              },
+            ],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+          pullRequests: {
+            nodes: [],
+            pageInfo: { hasNextPage: false, endCursor: "pr-end" },
+          },
+        },
+      },
+    ];
+
+    const result = await syncIssuesAndComments(URL_UNDER_TEST, PROJECT);
+    expect(result.truncated).toBe(false);
+    expect(graphqlCalls).toHaveLength(2);
+    expect(graphqlCalls[1]).toMatchObject({
+      issueCount: 0,
+      issueCursor: null,
+      prCursor: "pr-cursor-1",
+    });
+    expect(result.issuesFetched).toBe(1);
   });
 });

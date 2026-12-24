@@ -247,9 +247,12 @@ describe("onFailure hooks", () => {
       error: { message: "boom" },
     });
 
-    const final = updates.at(-1)!;
-    expect(final.embeddingStatus).toBe("failed");
-    expect(final.embeddingError).toContain("boom");
+    const indexingUpdate = updates.find((u) => "embeddingStatus" in u)!;
+    expect(indexingUpdate.embeddingStatus).toBe("failed");
+    expect(indexingUpdate.embeddingError).toContain("boom");
+    const syncUpdate = updates.find((u) => "syncStatus" in u)!;
+    expect(syncUpdate.syncStatus).toBe("failed");
+    expect(syncUpdate.lastSyncError).toContain("boom");
   });
 
   it("projectCreated logs and skips the write when the event carries no projectId", async () => {
@@ -281,8 +284,8 @@ describe("generateEmbeddings Prepare", () => {
 
     await run();
 
-    // A LIMIT must be pushed into the query, not applied in JS.
-    expect(limits).toEqual([expect.any(Number)]);
+    // First LIMIT bounds the projectFiles read; second (1) checks briefing SHA cache.
+    expect(limits).toEqual([500, 1]);
     // The body handed on to the Inngest step must be capped.
     const call = vi.mocked(processFileForRag).mock.calls[0];
     expect(call[2].length).toBeLessThan(big.length);

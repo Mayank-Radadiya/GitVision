@@ -24,6 +24,7 @@ import {
   TooltipTrigger,
 } from "@/shared/components/ui/tooltip";
 import { cn } from "@/shared/lib/utils";
+import { safeGitHubBlobUrl } from "@/shared/lib/url";
 import type { FileIndexState } from "@/src/lib/file-index-state";
 import IndexDot from "./index-dot";
 
@@ -115,13 +116,7 @@ function CodeCommandBar({
     URL.revokeObjectURL(url);
   };
 
-  const githubFileUrl = githubUrl
-    ? `${githubUrl.replace(/\/$/, "")}/blob/HEAD/${filePath
-        .split("/")
-        .filter(Boolean)
-        .map(encodeURIComponent)
-        .join("/")}`
-    : null;
+  const githubFileUrl = safeGitHubBlobUrl(githubUrl, filePath);
 
   return (
     <div className="border-border bg-card flex h-10 min-w-0 shrink-0 items-center gap-1.5 border-b px-2">
@@ -239,7 +234,7 @@ function CodeCommandBar({
               className="text-muted-foreground hover:text-foreground h-7 w-7"
             >
               {copied ? (
-                <Check className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
+                <Check className="text-gv-moss h-3.5 w-3.5" aria-hidden="true" />
               ) : (
                 <Copy className="h-3.5 w-3.5" aria-hidden="true" />
               )}

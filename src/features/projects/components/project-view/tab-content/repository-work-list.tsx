@@ -25,6 +25,7 @@ import {
   useSyncIssues,
 } from "@/features/projects/hooks/use-project";
 import { cn } from "@/shared/lib/utils";
+import { safeRepoPathUrl } from "@/shared/lib/url";
 import {
   EmptyState,
   InlineError,
@@ -124,9 +125,12 @@ function WorkRow({
 }) {
   const [expanded, setExpanded] = useState(false);
   const panelId = `work-discussion-${item.id}`;
-  const githubUrl = repoUrl
-    ? `${repoUrl.replace(/\.git$/, "")}/${isPullRequest ? "pull" : "issues"}/${item.issueNumber}`
-    : undefined;
+  const githubUrl =
+    safeRepoPathUrl(
+      repoUrl,
+      isPullRequest ? "pull" : "issues",
+      item.issueNumber,
+    ) ?? undefined;
   const Icon = isPullRequest
     ? GitPullRequest
     : item.state === "open"

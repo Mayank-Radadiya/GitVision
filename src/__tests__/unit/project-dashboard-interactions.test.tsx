@@ -2,7 +2,6 @@ import {
   fireEvent,
   render,
   screen,
-  within,
   cleanup,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -69,13 +68,12 @@ describe("project dashboard data and navigation", () => {
       <OverviewDashboard {...props} insightsError onRetryInsights={retry} />,
     );
     expect(
-      screen.getByText(/200 repository commits reported by GitHub/),
+      screen.getByText(/Activity and work insights are unavailable/),
     ).toBeVisible();
     expect(screen.getByText("A repository summary.")).toBeVisible();
     expect(screen.getByText("100%")).toBeVisible();
-    const metrics = screen.getByLabelText("Project metrics");
-    expect(within(metrics).getAllByText("—")).toHaveLength(3);
-    expect(screen.queryByText("No open work")).not.toBeInTheDocument();
+    expect(screen.getByText("Work-item counts couldn’t be loaded.")).toBeVisible();
+    expect(screen.queryByText("None open")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(retry).toHaveBeenCalledOnce();
   });
@@ -98,12 +96,10 @@ describe("project dashboard data and navigation", () => {
     expect(screen.getByText("Previous 30 days")).toBeVisible();
     expect(screen.getByText("Current 30 days")).toBeVisible();
     expect(screen.queryByText("Current 7 days")).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Commits: 4. 30d." }),
-    ).toBeVisible();
+    expect(screen.getByText(/Loading the 7-day view/)).toBeInTheDocument();
   });
 
-  it("opens the correct detail section from each operational metric", () => {
+  it("opens the correct detail section from the backlog rows in the status panel", () => {
     const navigate = vi.fn();
     render(
       <OverviewDashboard
@@ -113,15 +109,12 @@ describe("project dashboard data and navigation", () => {
       />,
     );
     fireEvent.click(
-      screen.getByRole("button", { name: /Open pull requests: 2/ }),
+      screen.getByRole("button", { name: /Pull requests: 2 open/ }),
     );
     expect(navigate).toHaveBeenLastCalledWith("pull-requests");
-    fireEvent.click(screen.getByRole("button", { name: /Open issues: 3/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Issues: 3 open/ }));
     expect(navigate).toHaveBeenLastCalledWith("issues");
-    fireEvent.click(
-      screen.getByRole("button", { name: /Searchable files: 10/ }),
-    );
-    expect(navigate).toHaveBeenLastCalledWith("files");
+    expect(screen.queryByLabelText("Project metrics")).not.toBeInTheDocument();
   });
 
   it("does not lose omitted languages from the composition denominator", () => {
@@ -183,9 +176,19 @@ describe("project dashboard data and navigation", () => {
         totalFiles={428}
       />,
     );
-    expect(screen.getByText("of 428 repository files")).toBeVisible();
+    expect(screen.getByText(/384 \/ 428 files indexed/)).toBeVisible();
+    expect(screen.getByText(/400 considered/)).toBeVisible();
     expect(
-      screen.queryByText("of 400 repository files"),
+      screen.queryByText(/384 \/ 400 files indexed/),
     ).not.toBeInTheDocument();
+  });
+
+  it("renders a single collapsed Contributors section landmark when empty with no languages", () => {
+    render(<OverviewDashboard {...props} insights={insights} />);
+    const contributors = screen.getByRole("region", {
+      name: /Contributors\s+30d/i,
+    });
+    expect(contributors).toBeVisible();
+    expect(contributors).toHaveTextContent(/No activity in 30d · 4 all time/i);
   });
 });

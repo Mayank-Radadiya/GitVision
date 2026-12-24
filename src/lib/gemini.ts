@@ -1,6 +1,10 @@
 import { generateText } from "ai";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { LLM_SETTINGS } from "@/src/lib/llm/config";
+import {
+  fenceContext,
+  UNTRUSTED_DATA_DELIMITER,
+} from "@/src/lib/llm/context-fence";
 import { logger } from "@/src/lib/logger";
 
 let cachedApiKey: string | null = null;
@@ -103,9 +107,8 @@ EXAMPLE SUMMARY (for reference, don't copy):
 
 Now analyze this Git diff and provide your summary:
 
----
-${diff}
----
+${fenceContext(diff)}
+${UNTRUSTED_DATA_DELIMITER}
 
 Remember: Your summary should help developers understand this commit in 30 seconds or less. Be clear, specific, and focus on what matters.`,
     });

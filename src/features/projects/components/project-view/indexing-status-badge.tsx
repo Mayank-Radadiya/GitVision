@@ -21,6 +21,8 @@ export function IndexingStatusBadge({
 }: IndexingStatusBadgeProps) {
   const waiting =
     embeddingStatus === "pending" || embeddingStatus === "processing";
+  const isProcessing = embeddingStatus === "processing";
+  const isPending = embeddingStatus === "pending";
   const isReady = embeddingStatus === "completed";
   const isPartial = embeddingStatus === "partial";
   const isFailed = embeddingStatus === "failed";
@@ -33,9 +35,9 @@ export function IndexingStatusBadge({
         : "Partial index — some files not indexed"
       : isFailed
         ? "Indexing failed"
-        : embeddingStatus === "processing"
+        : isProcessing
           ? "Indexing"
-          : embeddingStatus === "pending"
+          : isPending
             ? "Queued for indexing"
             : "Index status unavailable";
 
@@ -46,18 +48,22 @@ export function IndexingStatusBadge({
         "gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium",
         isReady &&
           "text-gv-moss border-[var(--ws-ok-border)] bg-[var(--ws-ok-bg)]",
-        (isPartial || waiting) &&
+        isPartial &&
           "text-gv-amber border-[var(--ws-warn-border)] bg-[var(--ws-warn-bg)]",
+        isProcessing &&
+          "text-[var(--ws-accent-text)] border-[var(--ws-accent-border)] bg-[var(--ws-accent-soft)]",
+        isPending &&
+          "border-border bg-[var(--ws-surface-inset)] text-muted-foreground",
         isFailed &&
           "text-gv-ember border-[var(--ws-bad-border)] bg-[var(--ws-bad-bg)]",
         !isReady &&
           !isPartial &&
           !waiting &&
           !isFailed &&
-          "border-border bg-muted/60 text-muted-foreground",
+          "border-border bg-[var(--ws-surface-inset)] text-muted-foreground",
       )}
     >
-      {waiting && (!staticQueue || embeddingStatus === "processing") ? (
+      {waiting && (!staticQueue || isProcessing) ? (
         <Loader2
           className="size-3 animate-spin motion-reduce:animate-none"
           aria-hidden="true"
@@ -67,12 +73,10 @@ export function IndexingStatusBadge({
           className={cn(
             "size-1.5 shrink-0 rounded-full",
             isReady && "bg-gv-moss",
-            (isPartial || waiting) && "bg-gv-amber",
+            isPartial && "bg-gv-amber",
+            isProcessing && "bg-[var(--ws-accent-text)]",
             isFailed && "bg-gv-ember",
-            !isReady &&
-              !isPartial &&
-              !isFailed &&
-              !waiting &&
+            (isPending || (!isReady && !isPartial && !isFailed && !waiting)) &&
               "bg-muted-foreground",
           )}
           aria-hidden="true"

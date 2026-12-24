@@ -3,11 +3,8 @@
 import { memo } from "react";
 import { GitBranch, GitFork, GitCommitHorizontal, Star } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import {
-  formatCount,
-  formatDate,
-  formatRelativeShort,
-} from "@/shared/lib/format";
+import { formatCount, formatDate } from "@/shared/lib/format";
+import { resolveProjectSyncStatus } from "@/src/lib/project-status";
 import { cn } from "@/shared/lib/utils";
 import { useNow } from "./use-now";
 
@@ -19,6 +16,9 @@ export interface RepositoryVitals {
   /** Whole days between the first and last commit; null when unknown. */
   spanDays?: number | null;
   lastSyncedAt?: Date | string | null;
+  syncStatus?: string | null;
+  createdAt?: Date | string | null;
+  lastSyncError?: string | null;
 }
 
 export type Freshness = "fresh" | "recent" | "stale";
@@ -29,45 +29,67 @@ export interface SyncFreshness {
   className: string;
 }
 
-/**
- * How long ago the repository was last pulled from GitHub.
- *
- * One hour is the freshness window an on-demand sync implies — data fetched in
- * the last hour cannot have meaningfully drifted. Past a day the project may have
- * moved on GitHub without this copy knowing, which is worth flagging; past a week
- * the index is describing history that has probably been rewritten. The
- * distinction the old drawer could not make is between *the index was built* and
- * *the repository was fetched*, and only the second one is what staleness means
- * here.
- */
 export function describeSyncFreshness(
   at: Date | string | null | undefined,
   now: Date,
+  options?: {
+    syncStatus?: string | null;
+    createdAt?: Date | string | null;
+    lastSyncError?: string | null;
+  },
 ): SyncFreshness {
-  const time = at instanceof Date ? at : at ? new Date(at) : null;
-  const hours =
-    time && !Number.isNaN(time.getTime())
-      ? (now.getTime() - time.getTime()) / 3_600_000
-      : Number.POSITIVE_INFINITY;
+  const resolved = resolveProjectSyncStatus({
+    syncStatus: options?.syncStatus,
+    lastSyncedAt: at,
+    createdAt: options?.createdAt,
+    lastSyncError: options?.lastSyncError,
+    now,
+  });
 
-  if (hours <= 1) {
+  if (resolved.status === "failed") {
     return {
-      freshness: "fresh",
-      label: "Synced just now",
-      className: "text-gv-moss",
+      freshness: "stale",
+      label: resolved.label,
+      className: "text-gv-ember",
     };
   }
-  if (hours <= 24) {
+
+  if (resolved.status === "stale") {
+    return {
+      freshness: "stale",
+      label: resolved.label,
+      className: "text-gv-amber",
+    };
+  }
+
+  if (resolved.status === "syncing") {
     return {
       freshness: "recent",
-      label: `Synced ${formatRelativeShort(at!, now)}`,
+      label: resolved.label,
+      className: "text-[var(--ws-accent-text)]",
+    };
+  }
+
+  if (resolved.status === "queued") {
+    return {
+      freshness: "recent",
+      label: resolved.label,
       className: "text-muted-foreground",
     };
   }
+
+  if (resolved.label === "Synced just now") {
+    return {
+      freshness: "fresh",
+      label: resolved.label,
+      className: "text-gv-moss",
+    };
+  }
+
   return {
-    freshness: "stale",
-    label: `Stale · ${formatRelativeShort(at!, now)}`,
-    className: "text-gv-amber",
+    freshness: "recent",
+    label: resolved.label,
+    className: "text-muted-foreground",
   };
 }
 
@@ -116,13 +138,28 @@ function RepositoryVitalsBand({
     );
   }
 
-  const { star, forks, branches, firstCommitAt, spanDays, lastSyncedAt } =
-    vitals ?? {};
+  const {
+    star,
+    forks,
+    branches,
+    firstCommitAt,
+    spanDays,
+    lastSyncedAt,
+    syncStatus,
+    createdAt,
+    lastSyncError,
+  } = vitals ?? {};
 
   // `useNow`, not `new Date()`: this band is server-rendered, and a
   // `typeof window` guard only separates SSR from the browser — the server pass
   // and the hydration pass are both in a browser and are the two that disagree.
-  const freshness = now ? describeSyncFreshness(lastSyncedAt, now) : null;
+  const freshness = now
+    ? describeSyncFreshness(lastSyncedAt, now, {
+        syncStatus,
+        createdAt,
+        lastSyncError,
+      })
+    : null;
 
   const figures = [
     {

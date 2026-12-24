@@ -58,7 +58,9 @@ import {
   TooltipTrigger,
 } from "@/shared/components/ui/tooltip";
 import { cn } from "@/shared/lib/utils";
+import { resolveProjectSyncStatus } from "@/src/lib/project-status";
 import { formatBytes, formatCount } from "@/shared/lib/format";
+import { safeExternalUrl, safeGitHubBlobUrl } from "@/shared/lib/url";
 import { describeFileIndex } from "@/src/lib/file-index-state";
 import {
   useFileContentMeta,
@@ -77,6 +79,7 @@ import { recordGlobalRecentFile } from "./recent-repos";
 import ShortcutSheet from "./shortcut-sheet";
 import TabStrip, { type ViewerTab } from "./tab-strip";
 import { useShikiTheme } from "./use-shiki-theme";
+import { useNow } from "../overview/use-now";
 import { isTypingTarget, resolveViewerCommand } from "./viewer-keys";
 import {
   applyIndexFilter,
@@ -101,16 +104,27 @@ import {
 
 type ViewerFill = "page" | "embedded";
 
+export interface FileNavigationRequest {
+  id: number;
+  path: string;
+  line: LineRange | null;
+}
+
 interface CodeViewerProps {
   projectId: string;
   /** `"page"` only for the route mount; the workspace tab uses the default. */
   fill?: ViewerFill;
+  /** Optional creation timestamp so never-synced grace window matches Header/Overview. */
+  createdAt?: Date | string | null;
+  /** False while the workspace Files tab is hidden (`display: none`). */
+  isActive?: boolean;
+  /** Monotonic deep-link request so repeated citation clicks (same file or line) always focus and scroll. */
+  fileRequest?: FileNavigationRequest | null;
 }
 
 const LARGE_FILE_BYTES = 200_000;
 const LARGE_FILE_LINES = 5_000;
 const MINIFIED_MAX_LINE_LENGTH = 2_000;
-const STALE_SYNC_THRESHOLD_MS = 30 * 24 * 60 * 60 * 1000;
 
 const BINARY_EXTENSIONS = new Set([
   "png",
@@ -188,19 +202,17 @@ function encodeGitHubBlobUrl(
   githubUrl: string | undefined,
   filePath: string,
 ): string | null {
-  if (!githubUrl) return null;
-  const encodedPath = filePath
-    .split("/")
-    .filter(Boolean)
-    .map(encodeURIComponent)
-    .join("/");
-  return `${githubUrl.replace(/\/$/, "")}/blob/HEAD/${encodedPath}`;
+  return safeGitHubBlobUrl(githubUrl, filePath);
 }
 
 export default function CodeViewer({
   projectId,
-  fill = "embedded",
+  fill: _fill = "embedded",
+  createdAt = null,
+  isActive = true,
+  fileRequest = null,
 }: CodeViewerProps) {
+  void _fill;
   const searchParams = useSearchParams();
   const router = useRouter();
 
@@ -214,11 +226,9 @@ export default function CodeViewer({
   } | null>(null);
 
   // Track breakpoint reactively so mobile and desktop never mount duplicate
-  // AskOutlinePanel instances simultaneously.
+  // AskOutlinePanel or CodeSurface instances simultaneously.
   const [isDesktop, setIsDesktop] = useState(true);
-  const [mounted, setMounted] = useState(false);
   useEffect(() => {
-    setMounted(true);
     const mq = window.matchMedia("(min-width: 1024px)");
     const update = () => setIsDesktop(mq.matches);
     update();
@@ -246,7 +256,10 @@ export default function CodeViewer({
   const [lineTarget, setLineTarget] = useState<{
     path: string;
     range: LineRange;
+    nonce?: number;
   } | null>(null);
+  const lineNonceRef = useRef(0);
+  const handledFileRequestIdRef = useRef<number | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<{
     id: number;
     text: string;
@@ -268,7 +281,7 @@ export default function CodeViewer({
   );
   const project = filesQuery.data?.project;
   const projectStatus = project?.status ?? "pending";
-  const githubUrl = project?.githubUrl;
+  const githubUrl = safeExternalUrl(project?.githubUrl) ?? undefined;
   const projectName = project?.projectName || "Repository";
   const cacheVersion = useMemo(() => {
     const syncStamp = project?.lastSyncedAt
@@ -338,13 +351,14 @@ export default function CodeViewer({
     writeRecentPaths(projectId, state.recentPaths);
   }, [projectId, state.recentPaths]);
 
-  // ─── URL Selection (no auto-select so empty URL shows README & overview) ─
+  // ─── URL Selection (auto-open single-file repos; multi-file shows overview) ─
   const requestedPath = normalizePath(searchParams?.get("file") ?? null);
   const rawLineParam = searchParams?.get("line") ?? null;
   const parsedLineRange = useMemo(
     () => parseLineParam(rawLineParam),
     [rawLineParam],
   );
+  const autoSelectedPath = files.length === 1 ? (files[0]?.path ?? null) : null;
   const hasPendingNavForUrl =
     pendingNav !== null && pendingNav.from === requestedPath;
   const isMissingRequestedFile =
@@ -353,6 +367,35 @@ export default function CodeViewer({
     files.length > 0 &&
     requestedPath !== null &&
     !available.has(requestedPath);
+
+  // Handle explicit deep-link requests from parent workspace (Overview / Risk
+  // Analysis citations) even when targeting the same file or line again while
+  // the Files tab was already mounted and hidden.
+  useEffect(() => {
+    if (!fileRequest || available.size === 0) return;
+    if (handledFileRequestIdRef.current === fileRequest.id) return;
+    handledFileRequestIdRef.current = fileRequest.id;
+    const normalized = normalizePath(fileRequest.path);
+    if (!normalized) return;
+
+    setExplicitOverview(false);
+    setPendingNav(null);
+
+    if (available.has(normalized)) {
+      dispatch({ type: "select-file", path: normalized, available });
+    }
+    if (fileRequest.line) {
+      lineNonceRef.current += 1;
+      setLineTarget({
+        path: normalized,
+        range: fileRequest.line,
+        nonce: lineNonceRef.current,
+      });
+    } else {
+      setLineTarget(null);
+    }
+    if (!isDesktopViewport()) setMobileRailOpen(false);
+  }, [available, fileRequest]);
 
   // Sync URL `?file=` changes into reducer state on Back/Forward or client nav,
   // without clobbering in-flight UI selections before `router.replace` commits.
@@ -364,12 +407,13 @@ export default function CodeViewer({
     if (available.size === 0) return;
     const prev = prevUrlSyncRef.current;
     if (prev.hasFiles && prev.path === requestedPath) return;
+    const wasInitialized = prev.hasFiles;
     prevUrlSyncRef.current = { path: requestedPath, hasFiles: true };
     setPendingNav(null);
     if (requestedPath && available.has(requestedPath)) {
       setExplicitOverview(false);
       dispatch({ type: "sync-url", path: requestedPath, available });
-    } else if (requestedPath === null && prev.hasFiles) {
+    } else if (requestedPath === null && wasInitialized) {
       dispatch({ type: "sync-url", path: null, available });
     }
   }, [available, requestedPath]);
@@ -385,9 +429,10 @@ export default function CodeViewer({
       files: available,
       selectedPath: state.selectedPath,
       requestedPath,
-      autoSelectedPath: null,
+      autoSelectedPath,
     });
   }, [
+    autoSelectedPath,
     available,
     explicitOverview,
     isMissingRequestedFile,
@@ -434,28 +479,56 @@ export default function CodeViewer({
     setFindOpen(false);
   }, [selectedPath]);
 
-  // Sync deep-linked `?line=` into amber highlight target, and clear it when
-  // Back/Forward navigates to the same file without a `?line=` query param.
+  // Sync deep-linked `?line=` into amber highlight target, and clear it only
+  // when the URL `?line=` param actually transitions back to absent (so a
+  // stale/empty `?line=` on mount never wipes a fresh `fileRequest` target).
+  const prevLineUrlRef = useRef<{
+    path: string | null;
+    rawLine: string | null;
+    initialized: boolean;
+  }>({ path: null, rawLine: null, initialized: false });
   useEffect(() => {
+    const prevUrl = prevLineUrlRef.current;
+    const urlChanged =
+      prevUrl.path !== requestedPath || prevUrl.rawLine !== rawLineParam;
+    prevLineUrlRef.current = {
+      path: requestedPath,
+      rawLine: rawLineParam,
+      initialized: true,
+    };
+
     if (!requestedPath) return;
     if (!parsedLineRange) {
-      setLineTarget((prev) =>
-        prev && prev.path === requestedPath ? null : prev,
-      );
+      if (prevUrl.initialized && urlChanged && prevUrl.rawLine !== null) {
+        setLineTarget((prev) =>
+          prev && prev.path === requestedPath ? null : prev,
+        );
+      }
       return;
     }
-    setLineTarget((prev) =>
-      prev &&
-      prev.path === requestedPath &&
-      prev.range.start === parsedLineRange.start &&
-      prev.range.end === parsedLineRange.end
-        ? prev
-        : { path: requestedPath, range: parsedLineRange },
-    );
-  }, [requestedPath, parsedLineRange]);
+    if (prevUrl.initialized && !urlChanged) return;
+    setLineTarget((prev) => {
+      if (
+        prev &&
+        prev.path === requestedPath &&
+        prev.range.start === parsedLineRange.start &&
+        prev.range.end === parsedLineRange.end
+      ) {
+        return prev;
+      }
+      lineNonceRef.current += 1;
+      return {
+        path: requestedPath,
+        range: parsedLineRange,
+        nonce: lineNonceRef.current,
+      };
+    });
+  }, [requestedPath, rawLineParam, parsedLineRange]);
 
   const activeHighlightRange =
     lineTarget?.path === selectedPath ? lineTarget.range : null;
+  const activeHighlightNonce =
+    lineTarget?.path === selectedPath ? lineTarget.nonce : undefined;
 
   // ─── Panel Toggles ───────────────────────────────────────────────────────
   const toggleRail = useCallback(() => {
@@ -543,7 +616,8 @@ export default function CodeViewer({
       setPendingNav(path !== requestedPath ? { from: requestedPath, to: path } : null);
       dispatch({ type: "select-file", path, available });
       if (targetRange) {
-        setLineTarget({ path, range: targetRange });
+        lineNonceRef.current += 1;
+        setLineTarget({ path, range: targetRange, nonce: lineNonceRef.current });
       } else {
         setLineTarget(null);
       }
@@ -676,6 +750,24 @@ export default function CodeViewer({
     [activeFile, openRightPanel],
   );
 
+  const handleFindRisksSelection = useCallback(
+    (range: LineRange) => {
+      if (!activeFile) return;
+      setSelectedRange(range);
+      openRightPanel("ask");
+      questionCounterRef.current += 1;
+      const label =
+        range.start === range.end
+          ? `line ${range.start}`
+          : `lines ${range.start}-${range.end}`;
+      setPendingQuestion({
+        id: questionCounterRef.current,
+        text: `Find potential risks in ${activeFile.path} (${label}). Treat these as AI suggestions to verify against the code: highlight bugs, edge cases, security issues, or unsafe assumptions with exact file and line citations.`,
+      });
+    },
+    [activeFile, openRightPanel],
+  );
+
   const handleJumpToCitation = useCallback(
     (path: string, line?: number) => {
       const range = line ? { start: line, end: line } : null;
@@ -688,7 +780,8 @@ export default function CodeViewer({
     (line: number) => {
       if (!activeFile) return;
       const range = { start: line, end: line };
-      setLineTarget({ path: activeFile.path, range });
+      lineNonceRef.current += 1;
+      setLineTarget({ path: activeFile.path, range, nonce: lineNonceRef.current });
       replaceUrl(activeFile.path, range);
     },
     [activeFile, replaceUrl],
@@ -696,7 +789,16 @@ export default function CodeViewer({
 
   // ─── Keyboard ────────────────────────────────────────────────────────────
   useEffect(() => {
+    if (!isActive) return;
+
     function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented) return;
+      if (event.key === "Escape" && (mobileRailOpen || mobileRightOpen)) {
+        event.preventDefault();
+        setMobileRailOpen(false);
+        setMobileRightOpen(false);
+        return;
+      }
       const command = resolveViewerCommand({
         key: event.key,
         metaKey: event.metaKey,
@@ -741,7 +843,7 @@ export default function CodeViewer({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleRail, toggleRight]);
+  }, [isActive, mobileRailOpen, mobileRightOpen, toggleRail, toggleRight]);
 
   // Focus mobile explorer filter input after drawer mounts to avoid race.
   useEffect(() => {
@@ -759,13 +861,21 @@ export default function CodeViewer({
   const isFailed = projectStatus === "failed";
   const shownProgress = clampProgress(project?.progress ?? null);
 
-  const isStaleRepo = useMemo(() => {
-    if (!project || isIndexing || isFailed) return false;
-    if (!project.lastSyncedAt) return true;
-    if (!mounted) return false;
-    const syncedMs = new Date(project.lastSyncedAt).getTime();
-    return Number.isFinite(syncedMs) && Date.now() - syncedMs > STALE_SYNC_THRESHOLD_MS;
-  }, [isFailed, isIndexing, mounted, project]);
+  const now = useNow();
+
+  const syncResolution = useMemo(() => {
+    if (!project || isIndexing || isFailed || !now) return null;
+    return resolveProjectSyncStatus({
+      syncStatus: project.syncStatus,
+      lastSyncedAt: project.lastSyncedAt,
+      createdAt,
+      lastSyncError: project.lastSyncError,
+      now,
+    });
+  }, [createdAt, isFailed, isIndexing, now, project]);
+
+  const isSyncFailed = syncResolution?.status === "failed";
+  const isStaleRepo = Boolean(syncResolution?.isStale && !isSyncFailed);
 
   const isBinaryActive = Boolean(
     activeFile &&
@@ -851,7 +961,9 @@ export default function CodeViewer({
             ? "Indexing failed. Re-sync the repository to ask questions."
             : activeFile
               ? indexDescription?.askDisabledReason ?? null
-              : null
+              : summary.indexed === 0
+                ? "No files are indexed yet. Re-sync the repository to ask questions."
+                : null
       }
       activeTab={rightTab}
       onTabChange={setRightTab}
@@ -949,7 +1061,7 @@ export default function CodeViewer({
           readmeContent={readmeQuery.data?.content ?? null}
           readmePath={readmeFile?.path ?? null}
           fileCount={files.length}
-          totalBranches={project?.totalBranches ?? 0}
+          totalBranches={project?.totalBranches ?? null}
           suggestions={entryPointPaths}
           onPickFile={(path) => selectFile(path)}
         />
@@ -1065,6 +1177,8 @@ export default function CodeViewer({
           language={activeFile.language || "text"}
           theme={theme}
           highlightRange={activeHighlightRange}
+          highlightNonce={activeHighlightNonce}
+          isActive={isActive}
           lineCount={facts?.lines ?? 0}
           wrap={wrap}
           plainText={usePlainText}
@@ -1073,6 +1187,7 @@ export default function CodeViewer({
           selectedRange={selectedRange}
           onSelectRange={setSelectedRange}
           onExplainSelection={handleExplainSelection}
+          onFindRisksSelection={handleFindRisksSelection}
           onCopyLinkToRange={copyLink}
         />
       </>
@@ -1082,14 +1197,91 @@ export default function CodeViewer({
   return (
     <TooltipProvider delayDuration={200}>
       <MotionConfig reducedMotion="user" transition={{ duration: 0.16 }}>
-        <div
-          className={cn(
-            "border-border bg-background flex w-full flex-1 flex-col overflow-hidden",
-            fill === "page"
-              ? "min-h-0"
-              : "h-[640px] rounded-xl border lg:h-[720px]",
+        <div className="code-view-surface bg-background flex min-h-0 w-full flex-1 flex-col overflow-hidden">
+          {/* ─── Shared workspace status / error banners (single mount) ── */}
+          {isIndexing && hasFiles && (
+            <div
+              role="status"
+              className="border-border bg-muted/50 flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-xs whitespace-nowrap"
+            >
+              <Loader2
+                className="text-foreground h-3.5 w-3.5 shrink-0 motion-safe:animate-spin"
+                aria-hidden="true"
+              />
+              <span className="text-foreground">
+                Indexing in progress
+                {shownProgress !== null ? ` (${shownProgress}%)` : "…"}
+              </span>
+              <span className="text-muted-foreground hidden sm:inline">
+                Files can be read immediately; Ask unlocks as chunks finish.
+              </span>
+            </div>
           )}
-        >
+
+          {isStaleRepo && hasFiles && syncResolution && (
+            <div
+              role="status"
+              className="border-[var(--ws-warn-border)] bg-[var(--ws-warn-bg)] flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
+            >
+              <span className="text-gv-amber min-w-0 truncate">
+                Repository files may be out of date — re-sync to refresh code and AI context.
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-6 shrink-0 gap-1 px-2 text-[11px]"
+                disabled={resyncMutation.isPending}
+                onClick={triggerResync}
+              >
+                <RefreshCw
+                  className={cn(
+                    "h-3 w-3",
+                    resyncMutation.isPending && "motion-safe:animate-spin",
+                  )}
+                  aria-hidden="true"
+                />
+                Re-sync
+              </Button>
+            </div>
+          )}
+
+          {(isFailed || isSyncFailed) && (
+            <div
+              role="alert"
+              className="border-[var(--ws-bad-border)] bg-[var(--ws-bad-bg)] flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
+            >
+              <span className="text-gv-ember flex min-w-0 items-center gap-1.5">
+                <AlertTriangle
+                  className="h-3.5 w-3.5 shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="min-w-0 break-words">
+                  {isFailed
+                    ? project?.embeddingError ||
+                      project?.lastSyncError ||
+                      "Repository indexing failed."
+                    : `${syncResolution?.label ?? "Sync failed"}${syncResolution?.error ? ` — ${syncResolution.error}` : ""}`}
+                </span>
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-6 shrink-0 gap-1 px-2 text-[11px]"
+                disabled={resyncMutation.isPending}
+                onClick={triggerResync}
+              >
+                <RefreshCw
+                  className={cn(
+                    "h-3 w-3",
+                    resyncMutation.isPending && "motion-safe:animate-spin",
+                  )}
+                  aria-hidden="true"
+                />
+                Re-sync
+              </Button>
+            </div>
+          )}
+
           {/* ─── Desktop 3-panel resizable workspace ───────────────────── */}
           <div className="hidden min-h-0 flex-1 lg:flex">
             <ResizablePanelGroup
@@ -1128,86 +1320,6 @@ export default function CodeViewer({
                   aria-label="Code"
                   className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden"
                 >
-                  {isIndexing && hasFiles && (
-                    <div
-                      role="status"
-                      className="border-border bg-muted/50 flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-xs whitespace-nowrap"
-                    >
-                      <Loader2
-                        className="text-foreground h-3.5 w-3.5 shrink-0 animate-spin"
-                        aria-hidden="true"
-                      />
-                      <span className="text-foreground">
-                        Indexing in progress
-                        {shownProgress !== null ? ` (${shownProgress}%)` : "…"}
-                      </span>
-                      <span className="text-muted-foreground hidden sm:inline">
-                        Files can be read immediately; Ask unlocks as chunks finish.
-                      </span>
-                    </div>
-                  )}
-
-                  {isStaleRepo && hasFiles && (
-                    <div
-                      role="status"
-                      className="border-border bg-[var(--cv-cited-bg)] flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
-                    >
-                      <span className="text-[var(--cv-cited)]">
-                        {project?.lastSyncedAt
-                          ? "Snapshot may be out of date (last synced over 30 days ago)."
-                          : "This repository has not been re-synced yet."}
-                      </span>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-6 gap-1 px-2 text-[11px]"
-                        disabled={resyncMutation.isPending}
-                        onClick={triggerResync}
-                      >
-                        <RefreshCw
-                          className={cn(
-                            "h-3 w-3",
-                            resyncMutation.isPending && "animate-spin",
-                          )}
-                          aria-hidden="true"
-                        />
-                        Re-sync
-                      </Button>
-                    </div>
-                  )}
-
-                  {isFailed && (
-                    <div
-                      role="alert"
-                      className="border-border bg-rose-500/10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
-                    >
-                      <span className="text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
-                        <AlertTriangle
-                          className="h-3.5 w-3.5 shrink-0"
-                          aria-hidden="true"
-                        />
-                        {project?.embeddingError ||
-                          "Repository indexing failed."}
-                      </span>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-6 gap-1 px-2 text-[11px]"
-                        disabled={resyncMutation.isPending}
-                        onClick={triggerResync}
-                      >
-                        <RefreshCw
-                          className={cn(
-                            "h-3 w-3",
-                            resyncMutation.isPending && "animate-spin",
-                          )}
-                          aria-hidden="true"
-                        />
-                        Re-sync
-                      </Button>
-                    </div>
-                  )}
-
                   {hasFiles && tabs.length > 0 && (
                     <TabStrip
                       tabs={tabs}
@@ -1277,18 +1389,22 @@ export default function CodeViewer({
                           Overview
                         </span>
                         <div className="ms-auto flex items-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setPaletteOpen(true)}
-                            className="text-muted-foreground hover:text-foreground h-7 gap-1.5 px-2 text-xs"
-                          >
-                            <Search className="h-3.5 w-3.5" aria-hidden="true" />
-                            Quick open
-                            <kbd className="border-border bg-muted rounded border px-1 font-mono text-[10px]">
-                              ⌘P
-                            </kbd>
-                          </Button>
+                          {!railOpen && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setPaletteOpen(true)}
+                              aria-label="Quick open file (Cmd+P or Ctrl+P)"
+                              title="Quick open (⌘P / Ctrl+P)"
+                              className="text-muted-foreground hover:text-foreground h-7 gap-1.5 px-2 text-xs"
+                            >
+                              <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                              Quick open
+                              <kbd className="border-border bg-muted rounded border px-1 font-mono text-[10px]">
+                                ⌘P
+                              </kbd>
+                            </Button>
+                          )}
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <Button
@@ -1337,7 +1453,7 @@ export default function CodeViewer({
                   )}
 
                   <div className="flex min-h-0 flex-1 flex-col">
-                    {centerBody()}
+                    {isDesktop ? centerBody() : null}
                   </div>
                 </section>
               </ResizablePanel>
@@ -1418,7 +1534,7 @@ export default function CodeViewer({
                           : toast.error("Could not copy to clipboard"),
                       );
                     }}
-                    className="text-muted-foreground hover:text-foreground h-7 w-7 shrink-0"
+                    className="text-muted-foreground hover:text-foreground hidden h-7 w-7 shrink-0 sm:inline-flex"
                   >
                     <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                   </Button>
@@ -1441,7 +1557,7 @@ export default function CodeViewer({
                       target="_blank"
                       rel="noopener noreferrer"
                       aria-label="Open file on GitHub"
-                      className="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors"
+                      className="text-muted-foreground hover:text-foreground hover:bg-accent hidden h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors sm:inline-flex"
                     >
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     </a>
@@ -1459,69 +1575,8 @@ export default function CodeViewer({
               </Button>
             </div>
 
-            {isIndexing && hasFiles && (
-              <div
-                role="status"
-                className="border-border bg-muted/40 flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-xs"
-              >
-                <Loader2
-                  className="text-foreground h-3.5 w-3.5 shrink-0 animate-spin"
-                  aria-hidden="true"
-                />
-                <span className="text-foreground">
-                  Indexing in progress
-                  {shownProgress !== null ? ` (${shownProgress}%)` : "…"}
-                </span>
-              </div>
-            )}
-
-            {isStaleRepo && hasFiles && (
-              <div
-                role="status"
-                className="border-border bg-[var(--cv-cited-bg)] flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
-              >
-                <span className="text-[var(--cv-cited)] min-w-0 truncate">
-                  {project?.lastSyncedAt
-                    ? "Snapshot may be out of date."
-                    : "Not re-synced yet."}
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-6 shrink-0 gap-1 px-2 text-[11px]"
-                  disabled={resyncMutation.isPending}
-                  onClick={triggerResync}
-                >
-                  Re-sync
-                </Button>
-              </div>
-            )}
-
-            {isFailed && (
-              <div
-                role="alert"
-                className="border-border bg-rose-500/10 flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
-              >
-                <span className="text-rose-700 dark:text-rose-300 flex min-w-0 items-center gap-1.5 truncate">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span className="truncate">
-                    {project?.embeddingError || "Repository indexing failed."}
-                  </span>
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-6 shrink-0 gap-1 px-2 text-[11px]"
-                  disabled={resyncMutation.isPending}
-                  onClick={triggerResync}
-                >
-                  Re-sync
-                </Button>
-              </div>
-            )}
-
             <div className="flex min-h-0 flex-1 flex-col">
-              {centerBody()}
+              {!isDesktop ? centerBody() : null}
             </div>
           </div>
 
@@ -1532,8 +1587,7 @@ export default function CodeViewer({
               language={activeFile?.language ?? null}
               fileLines={contentMeta?.lines ?? activeFile?.lines ?? null}
               fileBytes={contentMeta?.bytes ?? activeFile?.bytes ?? null}
-              totalBranches={project?.totalBranches ?? 0}
-              lastSyncedAt={project?.lastSyncedAt ?? null}
+              totalBranches={project?.totalBranches ?? null}
               progress={project?.progress ?? null}
               status={projectStatus}
               onShowRightPanel={() => openRightPanel()}
@@ -1556,6 +1610,8 @@ export default function CodeViewer({
                 />
                 <motion.aside
                   key="mobile-rail-sheet"
+                  role="dialog"
+                  aria-modal="true"
                   initial={{ x: "-100%" }}
                   animate={{ x: 0 }}
                   exit={{ x: "-100%" }}
@@ -1588,6 +1644,8 @@ export default function CodeViewer({
                 />
                 <motion.aside
                   key="mobile-right-sheet"
+                  role="dialog"
+                  aria-modal="true"
                   initial={{ x: "100%" }}
                   animate={{ x: 0 }}
                   exit={{ x: "100%" }}
@@ -1613,7 +1671,15 @@ export default function CodeViewer({
           onCopyLink={() => copyLink()}
           onAsk={() => openRightPanel("ask")}
           onShowShortcuts={() => setShortcutsOpen(true)}
-          canAsk={Boolean(activeFile && indexDescription?.askDisabledReason == null)}
+          activeFilePath={activeFile?.path ?? null}
+          selectedRange={selectedRange}
+          canAsk={
+            !isIndexing &&
+            !isFailed &&
+            (activeFile
+              ? indexDescription?.askDisabledReason == null
+              : summary.indexed > 0)
+          }
         />
         <ShortcutSheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       </MotionConfig>
@@ -1640,9 +1706,9 @@ function ViewerSkeleton({ variant = "full" }: { variant?: "full" | "code" }) {
           className="flex gap-4"
           style={{ opacity: Math.max(0.25, 1 - index * 0.04) }}
         >
-          <div className="bg-muted h-4 w-8 animate-pulse rounded" />
+          <div className="bg-muted h-4 w-8 rounded motion-safe:animate-pulse" />
           <div
-            className="bg-muted/60 h-4 animate-pulse rounded"
+            className="bg-muted/60 h-4 rounded motion-safe:animate-pulse"
             style={{ width: `${30 + ((index * 37) % 50)}%` }}
           />
         </div>
@@ -1683,7 +1749,7 @@ function ViewerError({
         className="gap-1.5"
       >
         {isRetrying ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden="true" />
         ) : (
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
         )}
@@ -1722,7 +1788,7 @@ function ViewerEmpty({
           className="gap-1.5"
         >
           <RefreshCw
-            className={cn("h-3.5 w-3.5", isSyncing && "animate-spin")}
+            className={cn("h-3.5 w-3.5", isSyncing && "motion-safe:animate-spin")}
             aria-hidden="true"
           />
           Re-sync repository

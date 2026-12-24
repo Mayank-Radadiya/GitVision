@@ -23,6 +23,8 @@ type Events = {
   "project/resync": {
     data: {
       projectId: string;
+      /** Optional idempotency key for event deduplication (e.g. cron date key). */
+      idempotencyKey?: string;
     };
   };
 };

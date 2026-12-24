@@ -563,89 +563,171 @@ body {
   }
 }
 
-/* Project workspace tokens also travel with portalled menus and dialogs. */
-.project-workspace {
-  --background: #f8fafc;
-  --card: #ffffff;
-  --foreground: #0f172a;
-  --card-foreground: var(--foreground);
-  --muted: #f1f5f9;
-  --border: rgb(15 23 42 / 0.085);
-  --input: rgb(15 23 42 / 0.14);
-  --accent: #f1f5f9;
-  --accent-foreground: var(--foreground);
-  --secondary: var(--muted);
-  --secondary-foreground: var(--foreground);
-  --popover: var(--card);
-  --popover-foreground: var(--foreground);
-  --gv-moss: #047857;
-  --gv-amber: #92400e;
-  --gv-ember: #b91c1c;
-  --gv-wire: #1d4ed8;
-  --destructive: #b91c1c;
-  --primary: #2563eb;
-  --primary-foreground: #ffffff;
-  --ring: #2563eb;
-  --muted-foreground: #475569;
-  --ws-surface-inset: #f1f5f9;
-  --ws-surface-hover: #f8fafc;
-  --ws-border-strong: rgb(15 23 42 / 0.16);
-  --ws-top-highlight: rgb(255 255 255 / 0.9);
-  --ws-subtle: #56657a;
-  --ws-accent-text: #1d4ed8;
-  --ws-accent-hover: #1d4ed8;
-  --ws-accent-soft: rgb(37 99 235 / 0.08);
-  --ws-accent-border: rgb(37 99 235 / 0.22);
-  --ws-ok-bg: rgb(16 185 129 / 0.1);
-  --ws-ok-border: rgb(16 185 129 / 0.24);
-  --ws-warn-bg: rgb(245 158 11 / 0.11);
-  --ws-warn-border: rgb(245 158 11 / 0.26);
-  --ws-bad-bg: rgb(239 68 68 / 0.09);
-  --ws-bad-border: rgb(239 68 68 / 0.24);
-  --ws-header-wash: rgb(37 99 235 / 0.045);
+/* ─── Unified Project Workspace & Code Viewer design tokens ──────────────────
+ * Single authoritative token layer shared by `.project-workspace` (including
+ * Overview & portalled menus/dialogs) and `.code-view-surface` (Files tab and
+ * standalone `/code-viewer`).
+ *
+ * Foundations:
+ * - Dark palette: #0A0C10 bg, #11141B surface, #171B24 raised, #262D3A border,
+ *   #E8EBF2 text, #9AA3B5 muted, #4C7DFF accent (#0A0C10 fg = 5.30:1 AA),
+ *   #3FCF8E success, #F2B84B warning, #F0616D danger.
+ * - Light palette: matched calm neutrals verified >= 4.5:1 WCAG AA.
+ * - 8px spacing grid, clear type scale, and exactly 3 corner radius tokens.
+ * - Flat surfaces: no decorative gradients, glows, or glassmorphism.
+ * - Motion: 150ms–200ms ease-out, honoring prefers-reduced-motion.
+ */
+.project-workspace,
+.code-view-surface {
+  color-scheme: light;
+  /* Core palette (light) */
+  --gv-bg: #f7f8fa;
+  --gv-surface: #ffffff;
+  --gv-raised: #eff2f7;
+  --gv-border: #d7dce5;
+  --gv-border-strong: #b8c1d1;
+  --gv-text: #10141e;
+  --gv-muted: #4b5568;
+  --gv-subtle: #566074;
+  --gv-accent: #2553d6;
+  --gv-accent-hover: #1d45ba;
+  --gv-accent-text: #1d45ba;
+  --gv-accent-fg: #ffffff;
+  --gv-success: #08663f;
+  --gv-warning: #8f5400;
+  --gv-danger: #b42336;
+
+  /* 8px spacing grid */
+  --gv-space-1: 0.5rem;
+  --gv-space-2: 1rem;
+  --gv-space-3: 1.5rem;
+  --gv-space-4: 2rem;
+  --gv-space-6: 3rem;
+
+  /* Type scale */
+  --gv-text-xs: 0.75rem;
+  --gv-text-sm: 0.875rem;
+  --gv-text-base: 0.9375rem;
+  --gv-text-lg: 1.125rem;
+  --gv-text-xl: 1.25rem;
+  --gv-text-2xl: 1.5rem;
+
+  /* Corner radii (max 3) */
+  --gv-radius-sm: 4px;
+  --gv-radius-md: 8px;
+  --gv-radius-lg: 12px;
+
+  /* Semantic shadcn/Tailwind mappings */
+  --background: var(--gv-bg);
+  --card: var(--gv-surface);
+  --foreground: var(--gv-text);
+  --card-foreground: var(--gv-text);
+  --muted: var(--gv-raised);
+  --muted-foreground: var(--gv-muted);
+  --border: var(--gv-border);
+  --input: var(--gv-border-strong);
+  --accent: var(--gv-raised);
+  --accent-foreground: var(--gv-text);
+  --secondary: var(--gv-raised);
+  --secondary-foreground: var(--gv-text);
+  --popover: var(--gv-surface);
+  --popover-foreground: var(--gv-text);
+  --primary: var(--gv-accent);
+  --primary-foreground: var(--gv-accent-fg);
+  --destructive: var(--gv-danger);
+  --ring: var(--gv-accent);
+
+  /* Semantic status & accent aliases used by existing components */
+  --gv-moss: var(--gv-success);
+  --gv-amber: var(--gv-warning);
+  --gv-ember: var(--gv-danger);
+  --gv-wire: var(--gv-accent-text);
+
+  /* Workspace aliases */
+  --ws-surface-inset: var(--gv-raised);
+  --ws-surface-hover: var(--gv-raised);
+  --ws-border-strong: var(--gv-border-strong);
+  --ws-top-highlight: transparent;
+  --ws-subtle: var(--gv-subtle);
+  --ws-accent-text: var(--gv-accent-text);
+  --ws-accent-hover: var(--gv-accent-hover);
+  --ws-accent-soft: rgb(37 83 214 / 0.08);
+  --ws-accent-border: rgb(37 83 214 / 0.28);
+  --ws-ok-bg: rgb(8 102 63 / 0.08);
+  --ws-ok-border: rgb(8 102 63 / 0.28);
+  --ws-warn-bg: rgb(143 84 0 / 0.09);
+  --ws-warn-border: rgb(143 84 0 / 0.28);
+  --ws-bad-bg: rgb(180 35 54 / 0.08);
+  --ws-bad-border: rgb(180 35 54 / 0.28);
+  --ws-header-wash: transparent;
+  --overview-chart-previous: var(--gv-subtle);
+
+  /* Code Viewer surface aliases */
+  --cv-cited: var(--gv-warning);
+  --cv-cited-bg: rgb(143 84 0 / 0.1);
+  --cv-cited-gutter: #faf2e4;
+  --cv-cited-border: var(--gv-warning);
+  --cv-selected-bg: var(--ws-accent-soft);
+  --cv-selected-gutter: #e6ecf9;
+  --cv-selected-border: var(--gv-accent);
+  --cv-match-bg: rgb(143 84 0 / 0.14);
+  --cv-accent-soft: var(--ws-accent-soft);
+  --cv-accent-border: var(--ws-accent-border);
+  --cv-ok: var(--gv-success);
+  --cv-warn: var(--gv-warning);
+  --cv-bad: var(--gv-danger);
+
+  /* Motion (150ms–200ms) */
   --ws-dur-fast: 150ms;
   --ws-dur-panel: 200ms;
   --ws-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  background-color: var(--background);
   color: var(--foreground);
   font-family: var(--font-geist-sans), sans-serif;
 }
-.dark .project-workspace {
-  --background: #0a0c10;
-  --card: #11141c;
-  --foreground: #f1f5f9;
-  --muted: #171b26;
-  --border: rgb(255 255 255 / 0.08);
-  --input: rgb(255 255 255 / 0.13);
-  --accent: #1b202d;
-  --popover: #141821;
-  --gv-moss: #34d399;
-  --gv-amber: #fbbf24;
-  --gv-ember: #f87171;
-  --gv-wire: #60a5fa;
-  --destructive: #f87171;
-  --primary: #2563eb;
-  --primary-foreground: #ffffff;
-  --ring: #3b82f6;
-  --muted-foreground: #94a3b8;
-  --ws-surface-inset: #171b26;
-  --ws-surface-hover: #151923;
-  --ws-border-strong: rgb(255 255 255 / 0.15);
-  --ws-top-highlight: rgb(255 255 255 / 0.045);
-  --ws-subtle: #7f8ea3;
-  --ws-accent-text: #60a5fa;
-  --ws-accent-hover: #1d4ed8;
-  --ws-accent-soft: rgb(59 130 246 / 0.13);
-  --ws-accent-border: rgb(96 165 250 / 0.28);
-  --ws-ok-bg: rgb(16 185 129 / 0.12);
-  --ws-ok-border: rgb(52 211 153 / 0.26);
-  --ws-warn-bg: rgb(245 158 11 / 0.12);
-  --ws-warn-border: rgb(251 191 36 / 0.26);
-  --ws-bad-bg: rgb(239 68 68 / 0.13);
-  --ws-bad-border: rgb(248 113 113 / 0.26);
-  --ws-header-wash: rgb(37 99 235 / 0.075);
+
+.dark .project-workspace,
+.dark .code-view-surface {
+  color-scheme: dark;
+  /* Core palette (dark) */
+  --gv-bg: #0a0c10;
+  --gv-surface: #11141b;
+  --gv-raised: #171b24;
+  --gv-border: #262d3a;
+  --gv-border-strong: #374154;
+  --gv-text: #e8ebf2;
+  --gv-muted: #9aa3b5;
+  --gv-subtle: #8b95a8;
+  --gv-accent: #4c7dff;
+  --gv-accent-hover: #6690ff;
+  --gv-accent-text: #7aa0ff;
+  --gv-accent-fg: #0a0c10;
+  --gv-success: #3fcf8e;
+  --gv-warning: #f2b84b;
+  --gv-danger: #f0616d;
+
+  /* Workspace aliases */
+  --ws-accent-soft: rgb(76 125 255 / 0.14);
+  --ws-accent-border: rgb(76 125 255 / 0.34);
+  --ws-ok-bg: rgb(63 207 142 / 0.12);
+  --ws-ok-border: rgb(63 207 142 / 0.3);
+  --ws-warn-bg: rgb(242 184 75 / 0.12);
+  --ws-warn-border: rgb(242 184 75 / 0.3);
+  --ws-bad-bg: rgb(240 97 109 / 0.13);
+  --ws-bad-border: rgb(240 97 109 / 0.3);
+
+  /* Code Viewer surface aliases */
+  --cv-cited-bg: rgb(242 184 75 / 0.14);
+  --cv-cited-gutter: #252014;
+  --cv-selected-gutter: #151f33;
+  --cv-match-bg: rgb(242 184 75 / 0.18);
 }
+
 @layer base {
   .project-workspace
+    :where(button, a, input, select, summary, [role="button"]):focus-visible,
+  .code-view-surface
     :where(button, a, input, select, summary, [role="button"]):focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
@@ -656,69 +738,58 @@ body {
   .project-workspace select {
     min-height: 36px;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: var(--gv-radius-md);
     background: var(--card);
     color: var(--foreground);
     padding: 6px 12px;
     font-size: 13px;
   }
 }
-.project-workspace [data-slot="button"].bg-primary {
+.project-workspace [data-slot="button"].bg-primary,
+.code-view-surface [data-slot="button"].bg-primary {
   color: var(--primary-foreground);
 }
-.project-workspace [data-slot="button"].bg-primary:hover:not(:disabled) {
-  background: var(--ws-accent-hover);
+.project-workspace [data-slot="button"].bg-primary:hover:not(:disabled),
+.code-view-surface [data-slot="button"].bg-primary:hover:not(:disabled) {
+  background-color: var(--ws-accent-hover);
 }
 .project-workspace [data-slot="button"].bg-destructive,
-.project-workspace [data-slot="alert-dialog-action"] {
-  color: #ffffff;
+.project-workspace [data-slot="alert-dialog-action"],
+.code-view-surface [data-slot="button"].bg-destructive,
+.code-view-surface [data-slot="alert-dialog-action"] {
+  background-color: var(--destructive);
+  color: var(--gv-accent-fg);
 }
-.dark .project-workspace [data-slot="alert-dialog-action"] {
-  color: #0f172a;
+.project-workspace [data-slot="button"].bg-destructive:hover:not(:disabled),
+.project-workspace [data-slot="alert-dialog-action"]:hover:not(:disabled),
+.code-view-surface [data-slot="button"].bg-destructive:hover:not(:disabled),
+.code-view-surface [data-slot="alert-dialog-action"]:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--destructive) 90%, transparent);
 }
 .project-header-surface {
-  background:
-    linear-gradient(180deg, var(--ws-header-wash) 0%, transparent 100%),
-    var(--background);
+  background: var(--background);
 }
 .project-content {
   container-type: inline-size;
 }
 .overview-panel {
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
+  border-radius: var(--gv-radius-lg);
   background: var(--card);
-  box-shadow:
-    inset 0 1px 0 0 var(--ws-top-highlight),
-    0 1px 2px rgb(0 0 0 / 0.035);
   transition:
     border-color var(--ws-dur-panel) var(--ws-ease-out),
-    background-color var(--ws-dur-panel) var(--ws-ease-out),
-    box-shadow var(--ws-dur-panel) var(--ws-ease-out);
+    background-color var(--ws-dur-panel) var(--ws-ease-out);
 }
 .dark .overview-panel {
-  box-shadow:
-    inset 0 1px 0 0 var(--ws-top-highlight),
-    0 1px 0 rgb(0 0 0 / 0.4);
+  background: var(--card);
 }
 .overview-ai-hub {
   border: 1px solid var(--ws-accent-border);
-  border-radius: 0.875rem;
-  background:
-    radial-gradient(
-      52% 140% at 0% 0%,
-      var(--ws-header-wash),
-      transparent 68%
-    ),
-    var(--card);
-  box-shadow:
-    inset 0 1px 0 0 var(--ws-top-highlight),
-    0 2px 12px -8px rgb(0 0 0 / 0.14);
+  border-radius: var(--gv-radius-lg);
+  background: var(--card);
 }
 .dark .overview-ai-hub {
-  box-shadow:
-    inset 0 1px 0 0 var(--ws-top-highlight),
-    0 12px 32px -24px rgb(0 0 0 / 0.85);
+  background: var(--card);
 }
 .project-metrics-bar {
   display: grid;
@@ -1304,101 +1375,11 @@ details[open] > .overview-details-body {
   color: var(--shiki-dark) !important;
 }
 
-/* ─── Code Viewer surface tokens ──────────────────────────────────────────────
- * Aligned with GitVision's unified 3-tier dark surface hierarchy:
- * #0a0c10 canvas, #11141c card/rail, #171b26 muted/inset, soft low-alpha
- * hairlines, calm primary blue (#2563eb / #3b82f6), amber for cited lines.
- * Shared `--cv-*` tokens also attach to `.project-workspace` so the embedded
- * Files tab resolves cited/selected/match line highlights identically.
+/* ─── Code Viewer scrollbar & reduced-motion rules ──────────────────────────
+ * Surface and `--cv-*` tokens live in the unified `.project-workspace,
+ * .code-view-surface` block above so Overview, Files, and `/code-viewer` share
+ * one authoritative palette with zero drift.
  */
-.code-view-surface,
-.project-workspace {
-  --cv-cited: #92400e;
-  --cv-cited-bg: rgb(245 158 11 / 0.14);
-  --cv-cited-gutter: #fef3c7;
-  --cv-cited-border: #d97706;
-  --cv-selected-bg: rgb(37 99 235 / 0.08);
-  --cv-selected-gutter: #dbeafe;
-  --cv-selected-border: #2563eb;
-  --cv-match-bg: rgb(245 158 11 / 0.18);
-  --cv-accent-soft: rgb(37 99 235 / 0.08);
-  --cv-accent-border: rgb(37 99 235 / 0.28);
-  --cv-ok: #047857;
-  --cv-warn: #92400e;
-  --cv-bad: #b91c1c;
-}
-
-.dark .code-view-surface,
-.dark .project-workspace {
-  --cv-cited: #fbbf24;
-  --cv-cited-bg: rgb(245 158 11 / 0.12);
-  --cv-cited-gutter: #241d11;
-  --cv-cited-border: #f59e0b;
-  --cv-selected-bg: rgb(59 130 246 / 0.12);
-  --cv-selected-gutter: #151f33;
-  --cv-selected-border: #3b82f6;
-  --cv-match-bg: rgb(245 158 11 / 0.16);
-  --cv-accent-soft: rgb(59 130 246 / 0.13);
-  --cv-accent-border: rgb(96 165 250 / 0.3);
-  --cv-ok: #34d399;
-  --cv-warn: #fbbf24;
-  --cv-bad: #f87171;
-}
-
-.code-view-surface {
-  color-scheme: light;
-  --background: #f8fafc;
-  --card: #ffffff;
-  --popover: #ffffff;
-  --foreground: #0f172a;
-  --card-foreground: #0f172a;
-  --popover-foreground: #0f172a;
-  --muted: #f1f5f9;
-  --muted-foreground: #475569;
-  --accent: #f1f5f9;
-  --accent-foreground: #0f172a;
-  --secondary: #f1f5f9;
-  --secondary-foreground: #0f172a;
-  --border: rgb(15 23 42 / 0.085);
-  --input: rgb(15 23 42 / 0.14);
-  --primary: #2563eb;
-  --primary-foreground: #ffffff;
-  --ring: #2563eb;
-  --gv-moss: #047857;
-  --gv-amber: #92400e;
-  --gv-ember: #b91c1c;
-  --gv-wire: #1d4ed8;
-  --destructive: #b91c1c;
-  background-color: var(--background);
-  color: var(--foreground);
-}
-
-.dark .code-view-surface {
-  color-scheme: dark;
-  --background: #0a0c10;
-  --card: #11141c;
-  --popover: #141821;
-  --foreground: #f1f5f9;
-  --card-foreground: #f1f5f9;
-  --popover-foreground: #f1f5f9;
-  --muted: #171b26;
-  --muted-foreground: #94a3b8;
-  --accent: #1b202d;
-  --accent-foreground: #f8fafc;
-  --secondary: #171b26;
-  --secondary-foreground: #f1f5f9;
-  --border: rgb(255 255 255 / 0.08);
-  --input: rgb(255 255 255 / 0.13);
-  --primary: #2563eb;
-  --primary-foreground: #ffffff;
-  --ring: #3b82f6;
-  --gv-moss: #34d399;
-  --gv-amber: #fbbf24;
-  --gv-ember: #f87171;
-  --gv-wire: #60a5fa;
-  --destructive: #f87171;
-}
-
 .code-view-surface ::-webkit-scrollbar-thumb {
   background: rgb(148 163 184 / 0.24);
 }

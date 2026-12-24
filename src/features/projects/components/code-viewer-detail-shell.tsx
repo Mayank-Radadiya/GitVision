@@ -9,6 +9,7 @@
  */
 
 import { Suspense } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -22,52 +23,24 @@ import { Button } from "@/shared/components/ui/button";
 import { Skeleton } from "@/shared/components/ui/skeleton";
 import { useIndexedProjectFiles } from "@/features/projects/hooks/use-project";
 import { cn } from "@/shared/lib/utils";
-import CodeViewer from "@/features/projects/components/project-view/code-viewer";
+import { safeExternalUrl } from "@/shared/lib/url";
+import { IndexingStatusBadge } from "@/features/projects/components/project-view/indexing-status-badge";
+import { ProjectStatusBadge } from "@/features/projects/components/project-view/project-status-badge";
+
+const CodeViewerSkeleton = () => (
+  <div className="flex flex-1 gap-3 p-4">
+    <Skeleton className="hidden h-full w-64 rounded-md lg:block" />
+    <Skeleton className="h-full flex-1 rounded-md" />
+  </div>
+);
+
+const CodeViewer = dynamic(
+  () => import("@/features/projects/components/project-view/code-viewer"),
+  { loading: CodeViewerSkeleton },
+);
 
 interface CodeViewerDetailShellProps {
   projectId: string;
-}
-
-function StatusBadge({ status }: { status: string | undefined }) {
-  switch (status) {
-    case "completed":
-      return (
-        <span className="border-[var(--cv-ok)]/25 bg-[var(--cv-ok)]/10 text-[var(--cv-ok)] hidden shrink-0 items-center gap-1 rounded-full border px-2 py-px text-[10px] font-medium whitespace-nowrap sm:inline-flex">
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--cv-ok)]" aria-hidden="true" />
-          AI ready
-        </span>
-      );
-    case "processing":
-      return (
-        <span className="border-[var(--cv-warn)]/25 bg-[var(--cv-warn)]/10 text-[var(--cv-warn)] hidden shrink-0 items-center gap-1 rounded-full border px-2 py-px text-[10px] font-medium whitespace-nowrap sm:inline-flex">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--cv-warn)]" aria-hidden="true" />
-          Syncing
-        </span>
-      );
-    case "pending":
-      return (
-        <span className="border-[var(--cv-warn)]/25 bg-[var(--cv-warn)]/10 text-[var(--cv-warn)] hidden shrink-0 items-center gap-1 rounded-full border px-2 py-px text-[10px] font-medium whitespace-nowrap sm:inline-flex">
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--cv-warn)]" aria-hidden="true" />
-          Queued
-        </span>
-      );
-    case "partial":
-      return (
-        <span className="border-[var(--cv-warn)]/25 bg-[var(--cv-warn)]/10 text-[var(--cv-warn)] hidden shrink-0 items-center gap-1 rounded-full border px-2 py-px text-[10px] font-medium whitespace-nowrap sm:inline-flex">
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--cv-warn)]" aria-hidden="true" />
-          Partial
-        </span>
-      );
-    case "failed":
-      return (
-        <span className="border-[var(--cv-bad)]/25 bg-[var(--cv-bad)]/10 text-[var(--cv-bad)] hidden shrink-0 items-center gap-1 rounded-full border px-2 py-px text-[10px] font-medium whitespace-nowrap sm:inline-flex">
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--cv-bad)]" aria-hidden="true" />
-          Attention
-        </span>
-      );
-    default:
-      return null;
-  }
 }
 
 export default function CodeViewerDetailShell({
@@ -77,10 +50,13 @@ export default function CodeViewerDetailShell({
   const { data, isLoading, error } = useIndexedProjectFiles(projectId);
   const project = data?.project;
 
-  const repoPath = project?.githubUrl
-    ?.replace(/^https?:\/\/(www\.)?github\.com\//, "")
-    .replace(/\.git$/i, "")
-    .replace(/\/+$/, "");
+  const safeGithubUrl = safeExternalUrl(project?.githubUrl);
+  const repoPath = safeGithubUrl
+    ? safeGithubUrl
+        .replace(/^https?:\/\/(www\.)?github\.com\//, "")
+        .replace(/\.git$/i, "")
+        .replace(/\/+$/, "")
+    : undefined;
 
   if (error) {
     return (
@@ -147,7 +123,19 @@ export default function CodeViewerDetailShell({
               ? "Loading repository…"
               : project?.projectName || "Repository"}
           </h1>
-          <StatusBadge status={project?.status} />
+          {project && (
+            <>
+              <ProjectStatusBadge
+                syncStatus={project.syncStatus}
+                lastSyncedAt={project.lastSyncedAt}
+                lastSyncError={project.lastSyncError}
+                className="hidden shrink-0 sm:inline-flex"
+              />
+              <span className="hidden shrink-0 md:inline-flex">
+                <IndexingStatusBadge embeddingStatus={project.status} />
+              </span>
+            </>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -163,9 +151,9 @@ export default function CodeViewerDetailShell({
             </Link>
           )}
 
-          {project?.githubUrl && (
+          {safeGithubUrl && repoPath && (
             <a
-              href={project.githubUrl}
+              href={safeGithubUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="text-muted-foreground hover:text-foreground hover:bg-accent hidden h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-1 focus-visible:ring-ring sm:inline-flex"
@@ -178,14 +166,7 @@ export default function CodeViewerDetailShell({
         </div>
       </header>
 
-      <Suspense
-        fallback={
-          <div className="flex flex-1 gap-3 p-4">
-            <Skeleton className="hidden h-full w-64 rounded-md lg:block" />
-            <Skeleton className="h-full flex-1 rounded-md" />
-          </div>
-        }
-      >
+      <Suspense fallback={<CodeViewerSkeleton />}>
         <CodeViewer projectId={projectId} fill="page" />
       </Suspense>
     </div>

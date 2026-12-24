@@ -180,7 +180,7 @@ function ageTone(days: number | null): {
   if (days <= 7) return { label: "Fresh", className: "text-gv-moss" };
   if (days <= 30) return { label: "On track", className: "text-gv-moss" };
   if (days <= 90) return { label: "Ageing", className: "text-gv-amber" };
-  return { label: "Stale", className: "text-gv-ember" };
+  return { label: "Older than 90d", className: "text-gv-ember" };
 }
 
 interface WorkItemsProps {

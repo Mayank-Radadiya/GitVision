@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useId, useState } from "react";
+import { memo, useCallback, useState } from "react";
 import { cn } from "@/shared/lib/utils";
 import { formatCount } from "@/shared/lib/format";
 import {
@@ -50,7 +50,6 @@ function ActivityChart({
 }: ActivityChartProps) {
   const { width, ref } = useElementSize();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const gradientId = useId();
 
   const days = series.length;
   const base = buildGeometry({ width, height, series, prior });
@@ -190,21 +189,6 @@ function ActivityChart({
               peak,
             )} in a day.`}
           >
-            <defs>
-              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                <stop
-                  offset="0%"
-                  stopColor="var(--ws-accent-text)"
-                  stopOpacity="0.28"
-                />
-                <stop
-                  offset="100%"
-                  stopColor="var(--ws-accent-text)"
-                  stopOpacity="0.01"
-                />
-              </linearGradient>
-            </defs>
-
             {geometry.ticks.map((tick) => (
               <line
                 key={tick.value}
@@ -236,7 +220,8 @@ function ActivityChart({
               <path
                 key={`area-${days}-${total}`}
                 d={currentAreaPath}
-                fill={`url(#${gradientId})`}
+                fill="var(--ws-accent-soft)"
+                fillOpacity={0.45}
                 className="chart-area-enter"
               />
             )}

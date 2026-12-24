@@ -30,6 +30,7 @@ import {
   SectionHeading,
 } from "../workspace-ui";
 import { initials } from "../overview/top-contributors";
+import { safeRepoPathUrl } from "@/shared/lib/url";
 
 function CommitRow({
   commit,
@@ -79,20 +80,27 @@ function CommitRow({
                 addSuffix: true,
               })}
             </time>
-            {repoUrl ? (
-              <a
-                href={`${repoUrl.replace(/\.git$/, "")}/commit/${commit.commitHash}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hover:text-primary inline-flex items-center gap-1.5 rounded-sm font-mono transition-colors"
-                aria-label={`View commit ${commit.commitHash.slice(0, 7)} on GitHub`}
-              >
-                {commit.commitHash.slice(0, 7)}
-                <ExternalLink className="size-3" aria-hidden="true" />
-              </a>
-            ) : (
-              <code>{commit.commitHash.slice(0, 7)}</code>
-            )}
+            {(() => {
+              const commitHref = safeRepoPathUrl(
+                repoUrl,
+                "commit",
+                commit.commitHash,
+              );
+              return commitHref ? (
+                <a
+                  href={commitHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-primary inline-flex items-center gap-1.5 rounded-sm font-mono transition-colors"
+                  aria-label={`View commit ${commit.commitHash.slice(0, 7)} on GitHub`}
+                >
+                  {commit.commitHash.slice(0, 7)}
+                  <ExternalLink className="size-3" aria-hidden="true" />
+                </a>
+              ) : (
+                <code>{commit.commitHash.slice(0, 7)}</code>
+              );
+            })()}
             {commit.aiSummary && (
               <span className="text-primary inline-flex items-center gap-1">
                 <Sparkles className="size-3" />
@@ -117,7 +125,7 @@ function CommitRow({
               role="status"
               className="text-muted-foreground flex items-center gap-2 text-sm"
             >
-              <Loader2 className="size-4 animate-spin" />
+              <Loader2 className="size-4 motion-safe:animate-spin" />
               Analyzing this commit…
             </p>
           ) : commit.aiSummary ? (

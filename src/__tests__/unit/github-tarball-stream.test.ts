@@ -29,6 +29,7 @@ vi.mock("axios", () => ({
 
 /** Every row handed to `db.insert`, so we can see what was ingested. */
 const inserted: Record<string, unknown>[][] = [];
+const updated: Record<string, unknown>[] = [];
 
 vi.mock("@/db", () => {
   const thenable = (value: unknown) => {
@@ -50,7 +51,14 @@ vi.mock("@/db", () => {
         };
         return b;
       },
-      update: () => thenable([]),
+      update: () => {
+        const b: Record<string, unknown> = thenable([]);
+        b.set = (payload: Record<string, unknown>) => {
+          updated.push(payload);
+          return b;
+        };
+        return b;
+      },
     },
   };
 });
@@ -111,6 +119,7 @@ function truncatedTarball(): Buffer {
 
 beforeEach(() => {
   inserted.length = 0;
+  updated.length = 0;
   responseBody = Buffer.alloc(0);
 });
 
@@ -182,6 +191,31 @@ describe("tarball ingestion", () => {
     expect(inserted.flat()).toEqual([
       expect.objectContaining({ fileName: "src/index.ts" }),
     ]);
+    expect(updated).toHaveLength(1);
+    expect(updated[0]).toMatchObject({
+      totalFiles: 1,
+      syncStatus: "ready",
+      lastSyncError: null,
+    });
+    expect(updated[0]!.lastSyncedAt).toBeInstanceOf(Date);
+    // 6-char prefix `abc123` is shorter than a 7+ char GitHub SHA, so it must not be stored.
+    expect(updated[0]!.lastSyncedCommitSha).toBeUndefined();
+  });
+
+  it("extracts a 7+ char commit SHA from the GitHub tarball prefix on initial import", async () => {
+    responseBody = await tarballWith([
+      { name: "owner-repo-9f2a1c3d4e/src/index.ts", body: "export const a = 1;\n" },
+    ]);
+
+    await expect(
+      getRepositoryFiles("owner", "repo", "proj_1"),
+    ).resolves.toBe(1);
+
+    expect(updated[0]).toMatchObject({
+      totalFiles: 1,
+      syncStatus: "ready",
+      lastSyncedCommitSha: "9f2a1c3d4e",
+    });
   });
 });
 

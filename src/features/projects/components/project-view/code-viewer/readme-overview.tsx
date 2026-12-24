@@ -13,13 +13,16 @@ import { BookOpen, FileCode2, GitBranch } from "lucide-react";
 import type { RepoBriefing } from "@/db/schema";
 import { formatCount } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
+import { safeMarkdownHref } from "@/shared/lib/url";
 
 const README_MARKDOWN_COMPONENTS: Components = {
   a: ({ href, children, ...props }) => {
-    const isExternal = typeof href === "string" && /^https?:\/\//i.test(href);
+    const safeHref = safeMarkdownHref(href);
+    if (!safeHref) return <span>{children}</span>;
+    const isExternal = /^https?:\/\//i.test(safeHref);
     return (
       <a
-        href={href}
+        href={safeHref}
         target={isExternal ? "_blank" : undefined}
         rel={isExternal ? "noopener noreferrer" : undefined}
         className="text-[var(--gv-wire)] underline decoration-[var(--gv-wire)]/40 underline-offset-4 transition-colors hover:decoration-[var(--gv-wire)]"
@@ -30,25 +33,25 @@ const README_MARKDOWN_COMPONENTS: Components = {
     );
   },
   h1: ({ children, ...props }) => (
-    <h1
+    <h3
       className="border-border text-foreground border-b pb-2 text-xl font-semibold tracking-tight"
       {...props}
     >
       {children}
-    </h1>
+    </h3>
   ),
   h2: ({ children, ...props }) => (
-    <h2
+    <h4
       className="border-border/60 text-foreground mt-6 border-b pb-1.5 text-base font-semibold"
       {...props}
     >
       {children}
-    </h2>
+    </h4>
   ),
   h3: ({ children, ...props }) => (
-    <h3 className="text-foreground mt-4 text-sm font-semibold" {...props}>
+    <h5 className="text-foreground mt-4 text-sm font-semibold" {...props}>
       {children}
-    </h3>
+    </h5>
   ),
   p: ({ children, ...props }) => (
     <p className="text-muted-foreground leading-relaxed" {...props}>
@@ -97,7 +100,7 @@ interface ReadmeOverviewProps {
   readmeContent: string | null;
   readmePath: string | null;
   fileCount: number;
-  totalBranches: number;
+  totalBranches: number | null;
   suggestions: string[];
   onPickFile: (path: string) => void;
 }
@@ -123,10 +126,13 @@ function ReadmeOverview({
             </h2>
             <div className="text-muted-foreground flex items-center gap-3 font-mono text-[11px] tabular-nums">
               <span>{formatCount(fileCount)} stored</span>
-              <span className="inline-flex items-center gap-1">
-                <GitBranch className="h-3 w-3" aria-hidden="true" />
-                {formatCount(totalBranches)}
-              </span>
+              {typeof totalBranches === "number" && Number.isFinite(totalBranches) && (
+                <span className="inline-flex items-center gap-1">
+                  <GitBranch className="h-3 w-3" aria-hidden="true" />
+                  {formatCount(totalBranches)}{" "}
+                  {totalBranches === 1 ? "branch" : "branches"}
+                </span>
+              )}
             </div>
           </div>
 

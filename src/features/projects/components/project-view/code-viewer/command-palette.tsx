@@ -19,7 +19,8 @@ import {
   CommandSeparator,
 } from "@/shared/components/ui/command";
 import { formatCount } from "@/shared/lib/format";
-import IndexDot from "./index-dot";
+import { describeAskContext, type AskLineRange } from "./ask-context";
+import IndexDot, { indexStateLabel } from "./index-dot";
 import { filterViewerFiles, type FileEntry } from "./utils";
 
 const MAX_PALETTE_RESULTS = 100;
@@ -38,15 +39,19 @@ interface CommandPaletteProps {
   onShowShortcuts: () => void;
   /** Asking is unavailable while the file has no index; hide it then. */
   canAsk: boolean;
+  /** Active file path for context-aware Ask action label. */
+  activeFilePath?: string | null;
+  /** Selected line range for context-aware Ask action label. */
+  selectedRange?: AskLineRange | null;
 }
 
-const ACTION_DEFINITIONS = [
-  { id: "toggle", label: "Toggle Ask & Outline", keywords: "ask outline panel toggle insights" },
-  { id: "ask", label: "Ask about this file", keywords: "ask chat about this file explain" },
-  { id: "copy-path", label: "Copy file path", keywords: "copy path file path clipboard" },
-  { id: "copy-link", label: "Copy link to this file", keywords: "copy link share url" },
-  { id: "shortcuts", label: "Keyboard shortcuts", keywords: "keyboard shortcuts help keys" },
-] as const;
+type ActionId = "toggle" | "ask" | "copy-path" | "copy-link" | "shortcuts";
+
+interface ActionDefinition {
+  id: ActionId;
+  label: string;
+  keywords: string;
+}
 
 function CommandPalette({
   open,
@@ -60,6 +65,8 @@ function CommandPalette({
   onAsk,
   onShowShortcuts,
   canAsk,
+  activeFilePath = null,
+  selectedRange = null,
 }: CommandPaletteProps) {
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
@@ -67,6 +74,22 @@ function CommandPalette({
   useEffect(() => {
     if (!open) setSearch("");
   }, [open]);
+
+  const askContext = useMemo(
+    () => describeAskContext(activeFilePath, selectedRange),
+    [activeFilePath, selectedRange],
+  );
+
+  const actions = useMemo<readonly ActionDefinition[]>(
+    () => [
+      { id: "toggle", label: "Toggle Ask & Outline", keywords: "ask outline panel toggle insights" },
+      { id: "ask", label: askContext.commandLabel, keywords: "ask chat about explain repository file selection" },
+      { id: "copy-path", label: "Copy file path", keywords: "copy path file path clipboard" },
+      { id: "copy-link", label: "Copy link to this file", keywords: "copy link share url" },
+      { id: "shortcuts", label: "Keyboard shortcuts", keywords: "keyboard shortcuts help keys" },
+    ],
+    [askContext.commandLabel],
+  );
 
   const { matchedFiles, totalMatches } = useMemo(() => {
     const trimmed = deferredSearch.trim();
@@ -81,17 +104,18 @@ function CommandPalette({
 
   const visibleActions = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
-    return ACTION_DEFINITIONS.filter((action) => {
+    return actions.filter((action) => {
       if (action.id === "ask" && !canAsk) return false;
+      if ((action.id === "copy-path" || action.id === "copy-link") && !activeFilePath) return false;
       if (!q) return true;
       return (
         action.label.toLowerCase().includes(q) ||
         action.keywords.toLowerCase().includes(q)
       );
     });
-  }, [canAsk, deferredSearch]);
+  }, [actions, activeFilePath, canAsk, deferredSearch]);
 
-  const runAction = (id: (typeof ACTION_DEFINITIONS)[number]["id"]) => {
+  const runAction = (id: ActionId) => {
     switch (id) {
       case "toggle":
         onToggleInsights();
@@ -139,30 +163,52 @@ function CommandPalette({
                 : "Files"
             }
           >
-            {matchedFiles.map((file) => (
-              <CommandItem
-                key={file.path}
-                value={file.path}
-                onSelect={() => {
-                  onSelectFile(file.path);
-                  onOpenChange(false);
-                }}
-                className="font-mono text-xs"
-              >
-                <IndexDot
-                  state={file.indexState ?? "unresolved"}
-                  status={indexStatus}
-                  dimmed
-                  className="me-1.5"
-                />
-                <span className="truncate">{file.path}</span>
-                {typeof file.lines === "number" && file.lines > 0 && (
-                  <span className="text-muted-foreground ms-auto shrink-0 font-mono text-[10px] tabular-nums">
-                    {formatCount(file.lines)}
+            {matchedFiles.map((file) => {
+              const statusLabel = indexStateLabel(
+                file.indexState ?? "unresolved",
+                indexStatus,
+              );
+              const lines = typeof file.lines === "number" && file.lines > 0 ? file.lines : null;
+              const linesLabel =
+                lines !== null
+                  ? `${formatCount(lines)} ${lines === 1 ? "line" : "lines"}`
+                  : null;
+              return (
+                <CommandItem
+                  key={file.path}
+                  value={file.path}
+                  onSelect={() => {
+                    onSelectFile(file.path);
+                    onOpenChange(false);
+                  }}
+                  className="font-mono text-xs"
+                >
+                  <IndexDot
+                    state={file.indexState ?? "unresolved"}
+                    status={indexStatus}
+                    dimmed
+                    className="me-1.5"
+                  />
+                  <span className="truncate">{file.path}</span>
+                  <span className="ms-auto flex shrink-0 items-center gap-2 pl-2">
+                    {statusLabel && (
+                      <span className="text-muted-foreground font-sans text-[10px]">
+                        {statusLabel}
+                      </span>
+                    )}
+                    {lines !== null && linesLabel && (
+                      <span
+                        className="text-muted-foreground font-mono text-[10px] tabular-nums"
+                        aria-label={linesLabel}
+                        title={linesLabel}
+                      >
+                        {formatCount(lines)}L
+                      </span>
+                    )}
                   </span>
-                )}
-              </CommandItem>
-            ))}
+                </CommandItem>
+              );
+            })}
           </CommandGroup>
         )}
 

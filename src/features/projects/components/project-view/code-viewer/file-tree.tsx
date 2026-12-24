@@ -97,6 +97,7 @@ function getFileIcon(node: TreeNode) {
     case "rust":
     case "go":
     case "java":
+    case "solidity":
     case "css":
     case "scss":
     case "html":
@@ -543,10 +544,11 @@ function FileTree({
                     <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
                       {(node.lines ?? 0) > 0 && (
                         <span
-                          className="text-muted-foreground/60 hidden font-mono text-[10px] tabular-nums sm:inline"
-                          title={`${formatCount(node.lines ?? 0)} lines`}
+                          className="text-muted-foreground/70 hidden font-mono text-[10px] tabular-nums sm:inline"
+                          aria-label={`${formatCount(node.lines ?? 0)} ${(node.lines ?? 0) === 1 ? "line" : "lines"}`}
+                          title={`${formatCount(node.lines ?? 0)} ${(node.lines ?? 0) === 1 ? "line" : "lines"}`}
                         >
-                          {formatCount(node.lines ?? 0)}
+                          {formatCount(node.lines ?? 0)}L
                         </span>
                       )}
                       <IndexDot

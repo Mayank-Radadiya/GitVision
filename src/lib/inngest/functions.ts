@@ -28,7 +28,11 @@ import {
   publishIndexingProgress,
   publishIndexingScope,
 } from "@/src/lib/indexing-state";
-import { isIndexingInFlight } from "@/src/lib/indexing-status";
+import {
+  isIndexingInFlight,
+  isSearchableIndexingStatus,
+} from "@/src/lib/indexing-status";
+import { STALE_RESYNC_AFTER_DAYS } from "@/src/lib/project-status";
 
 // Ceilings for the embedding pipeline's file load. The SQL LIMIT bounds how much
 // of the repo enters memory (and the Inngest step payload); the per-file cap
@@ -80,6 +84,14 @@ export const projectCreated = inngest.createFunction(
         failedProjectId,
         `Project setup failed after all retries: ${error.message}`,
       );
+      await db
+        .update(projectTables)
+        .set({
+          syncStatus: "failed",
+          lastSyncError: `Project setup failed after all retries: ${error.message}`,
+          updatedAt: new Date(),
+        })
+        .where(eq(projectTables.id, failedProjectId));
     },
   },
   async ({ event, step }) => {
@@ -433,6 +445,27 @@ export const generateEmbeddings = inngest.createFunction(
         return { generated: false };
       }
 
+      const [meta] = await db
+        .select({
+          briefing: projectTables.briefing,
+          briefingCommitSha: projectTables.briefingCommitSha,
+          lastSyncedCommitSha: projectTables.lastSyncedCommitSha,
+        })
+        .from(projectTables)
+        .where(eq(projectTables.id, projectId))
+        .limit(1);
+
+      if (
+        meta?.briefing &&
+        meta.lastSyncedCommitSha &&
+        meta.briefingCommitSha === meta.lastSyncedCommitSha
+      ) {
+        logger.info(
+          `[Inngest] Briefing cache hit for ${projectId} @ ${meta.lastSyncedCommitSha.slice(0, 7)}`,
+        );
+        return { generated: false, cached: true };
+      }
+
       const result = await generateRepoBriefing(projectId);
 
       if (!result) {
@@ -442,7 +475,11 @@ export const generateEmbeddings = inngest.createFunction(
 
       await db
         .update(projectTables)
-        .set({ briefing: result, updatedAt: new Date() })
+        .set({
+          briefing: result,
+          briefingCommitSha: meta?.lastSyncedCommitSha ?? null,
+          updatedAt: new Date(),
+        })
         .where(eq(projectTables.id, projectId));
 
       logger.info(
@@ -593,29 +630,59 @@ export const resyncProject = inngest.createFunction(
     // Two is enough to ride out a transient 5xx; the cron is what makes a
     // genuinely flaky repo retryable a week later, not a tighter retry budget.
     retries: 2,
+    concurrency: [{ limit: 1, key: "event.data.projectId" }],
+    idempotency: "event.data.idempotencyKey",
     triggers: [{ event: "project/resync" }],
-    // No status column to write: a failed re-sync leaves the previous index
-    // fully intact and `lastSyncedAt` untouched, so the project is not
-    // stranded. The timestamp *is* the status — it only moves on success.
+    // Persist failure explicitly while leaving `lastSyncedAt` and the previous
+    // index intact so the UI shows the real failure state instead of "Stale".
     onFailure: async ({ event, error }) => {
+      const failedProjectId = event.data.event.data?.projectId;
       logger.error(
-        `[Inngest] resyncProject exhausted retries for ${event.data.event.data?.projectId}: ${error.message}`,
+        `[Inngest] resyncProject exhausted retries for ${failedProjectId}: ${error.message}`,
       );
+      if (failedProjectId) {
+        await db
+          .update(projectTables)
+          .set({
+            syncStatus: "failed",
+            lastSyncError: error.message.slice(0, 1000),
+            updatedAt: new Date(),
+          })
+          .where(eq(projectTables.id, failedProjectId));
+      }
     },
   },
   async ({ event, step }) => {
     const { projectId } = event.data;
 
-    const [project] = await db
-      .select({ githubUrl: projectTables.githubUrl })
-      .from(projectTables)
-      .where(eq(projectTables.id, projectId))
-      .limit(1);
+    const project = await step.run("Load Project", async () => {
+      const [row] = await db
+        .select({
+          githubUrl: projectTables.githubUrl,
+          briefingCommitSha: projectTables.briefingCommitSha,
+          lastSyncedCommitSha: projectTables.lastSyncedCommitSha,
+        })
+        .from(projectTables)
+        .where(eq(projectTables.id, projectId))
+        .limit(1);
+      return row ?? null;
+    });
 
     if (!project) {
       logger.warn(`[Inngest] resyncProject skipped: project ${projectId} is gone`);
       return { success: false, projectId, reason: "not-found" };
     }
+
+    await step.run("Mark Syncing", async () => {
+      await db
+        .update(projectTables)
+        .set({
+          syncStatus: "syncing",
+          lastSyncError: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(projectTables.id, projectId));
+    });
 
     const { owner, repo } = parseGitHubUrl(project.githubUrl);
 
@@ -624,6 +691,8 @@ export const resyncProject = inngest.createFunction(
       return resyncRepositoryFiles(owner, repo, projectId);
     });
 
+    const syncedCommitSha = diff.commitSha ?? project.lastSyncedCommitSha ?? null;
+
     // Nothing moved. Bail before spending an embedding call, and still stamp
     // lastSyncedAt — an up-to-date project that is not stamped would be
     // re-polled by the staleness cron every single night forever.
@@ -631,7 +700,13 @@ export const resyncProject = inngest.createFunction(
       await step.run("Finalize", async () => {
         await db
           .update(projectTables)
-          .set({ lastSyncedAt: new Date() })
+          .set({
+            lastSyncedAt: new Date(),
+            syncStatus: "ready",
+            lastSyncError: null,
+            ...(syncedCommitSha ? { lastSyncedCommitSha: syncedCommitSha } : {}),
+            updatedAt: new Date(),
+          })
           .where(eq(projectTables.id, projectId));
       });
       return {
@@ -641,6 +716,7 @@ export const resyncProject = inngest.createFunction(
         removed: 0,
         unchanged: diff.unchanged,
         truncated: diff.truncated,
+        commitSha: syncedCommitSha,
       };
     }
 
@@ -648,17 +724,37 @@ export const resyncProject = inngest.createFunction(
     // concurrently would double-write every changed file's embeddings, and the
     // delta ids were computed against a snapshot the full run is about to
     // replace. lastSyncedAt is left alone so tomorrow's cron retries it.
+    let embeddingStatusBeforeResync: string | null = null;
     if (diff.changedFileIds.length > 0) {
-      const [state] = await db
-        .select({ embeddingStatus: projectTables.embeddingStatus })
-        .from(projectTables)
-        .where(eq(projectTables.id, projectId))
-        .limit(1);
+      embeddingStatusBeforeResync = await step.run(
+        "Check Embeddings Status",
+        async () => {
+          const [state] = await db
+            .select({ embeddingStatus: projectTables.embeddingStatus })
+            .from(projectTables)
+            .where(eq(projectTables.id, projectId))
+            .limit(1);
+          return state?.embeddingStatus ?? null;
+        },
+      );
 
-      if (state && isIndexingInFlight(state.embeddingStatus)) {
+      if (
+        embeddingStatusBeforeResync &&
+        isIndexingInFlight(embeddingStatusBeforeResync)
+      ) {
         logger.warn(
           `[Inngest] resyncProject deferred for ${projectId}: embeddings already processing`,
         );
+        await step.run("Mark Deferred", async () => {
+          await db
+            .update(projectTables)
+            .set({
+              syncStatus: "ready",
+              lastSyncError: null,
+              updatedAt: new Date(),
+            })
+            .where(eq(projectTables.id, projectId));
+        });
         return { success: false, projectId, reason: "embeddings-processing" };
       }
     }
@@ -720,7 +816,7 @@ export const resyncProject = inngest.createFunction(
       ),
     );
 
-    await step.run("Finalize", async () => {
+    const finalizeResult = await step.run("Finalize", async () => {
       const [tokenRow] = await db
         .select({ total: sum(codeEmbeddings.tokenCount) })
         .from(codeEmbeddings)
@@ -769,10 +865,27 @@ export const resyncProject = inngest.createFunction(
           ? indexedFileCount + missingFileCount
           : diff.totalSeen;
 
+      const nextEmbeddingStatus =
+        errors.length === 0 &&
+        indexedFileCount !== undefined &&
+        indexedFileCount > 0
+          ? isPartialAfterResync
+            ? "partial"
+            : "completed"
+          : errors.length === 0 &&
+              indexedFileCount === 0 &&
+              missingFilesRow !== undefined &&
+              missingFileCount === 0
+            ? "pending"
+            : embeddingStatusBeforeResync;
+
       await db
         .update(projectTables)
         .set({
           lastSyncedAt: new Date(),
+          syncStatus: "ready",
+          lastSyncError: null,
+          ...(syncedCommitSha ? { lastSyncedCommitSha: syncedCommitSha } : {}),
           // The tarball pass is authoritative for how many files the repo has,
           // same as the initial import writes it.
           totalFiles: diff.totalSeen,
@@ -804,7 +917,42 @@ export const resyncProject = inngest.createFunction(
           updatedAt: new Date(),
         })
         .where(eq(projectTables.id, projectId));
+
+      return { nextEmbeddingStatus };
     });
+
+    // Regenerate briefing only when code actually changed (SHA cache miss)
+    // and the repository is genuinely searchable after Finalize.
+    const shaChanged =
+      syncedCommitSha !== null
+        ? syncedCommitSha !== project.briefingCommitSha
+        : diff.changedFileIds.length > 0 || diff.removed > 0;
+    const isSearchableAfterResync =
+      errors.length === 0 &&
+      (diff.changedFileIds.length > 0 || diff.removed > 0) &&
+      finalizeResult.nextEmbeddingStatus !== null &&
+      isSearchableIndexingStatus(finalizeResult.nextEmbeddingStatus);
+
+    let briefingRegenerated = false;
+    if (shaChanged && isSearchableAfterResync) {
+      const briefingStep = await step.run(
+        "Regenerate Briefing",
+        async () => {
+          const result = await generateRepoBriefing(projectId);
+          if (!result) return { generated: false };
+          await db
+            .update(projectTables)
+            .set({
+              briefing: result,
+              briefingCommitSha: syncedCommitSha,
+              updatedAt: new Date(),
+            })
+            .where(eq(projectTables.id, projectId));
+          return { generated: true };
+        },
+      );
+      briefingRegenerated = briefingStep.generated;
+    }
 
     if (errors.length > 0) {
       // Stamped anyway: the file reconciliation succeeded and the files are
@@ -833,6 +981,8 @@ export const resyncProject = inngest.createFunction(
       embedded,
       errors: errors.length,
       truncated: diff.truncated,
+      commitSha: syncedCommitSha,
+      briefingRegenerated,
     };
   },
 );
@@ -860,7 +1010,6 @@ export const resyncProject = inngest.createFunction(
  *      tarball streams. Whatever misses the cap is picked up the next night,
  *      because lastSyncedAt was not stamped.
  */
-const STALE_RESYNC_AFTER_DAYS = 30;
 const STALE_RESYNC_BATCH = 20;
 
 export const staleProjectResync = inngest.createFunction(
@@ -906,10 +1055,14 @@ export const staleProjectResync = inngest.createFunction(
     }
 
     let triggered = 0;
+    const dayKey = new Date().toISOString().slice(0, 10);
     for (const projectId of candidates) {
       await step.sendEvent(`resync ${projectId}`, {
         name: "project/resync",
-        data: { projectId },
+        data: {
+          projectId,
+          idempotencyKey: `stale:${projectId}:${dayKey}`,
+        },
       });
       triggered++;
     }

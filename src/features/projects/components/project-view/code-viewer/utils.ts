@@ -153,6 +153,7 @@ const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
   fish: "fish",
   ps1: "powershell",
   sql: "sql",
+  sol: "solidity",
   graphql: "graphql",
   gql: "graphql",
   dockerfile: "dockerfile",

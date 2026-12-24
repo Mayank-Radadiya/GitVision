@@ -1,14 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
+import { cleanup, fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import RepoBriefingSection from "@/src/features/projects/components/project-view/overview/repo-briefing";
 import type { RepoBriefing } from "@/db/schema";
 
-/**
- * Server-rendered markup, no testing-library: the card has no interactivity,
- * so a static render proves what the user would see without pulling jsdom and a
- * component wrapper into the bundle.
- */
 const render = (props: {
   briefing: RepoBriefing | null;
   embeddingStatus: string | null;
@@ -19,7 +15,11 @@ const BRIEFING: RepoBriefing = {
   description: "RAG chat over GitHub repositories.",
   techStack: ["Next.js", "Drizzle ORM"],
   keyComponents: [
-    { name: "Ingestion pipeline", role: "Indexes repository files.", paths: ["src/lib/inngest/functions.ts"] },
+    {
+      name: "Ingestion pipeline",
+      role: "Indexes repository files.",
+      paths: ["src/lib/inngest/functions.ts"],
+    },
   ],
   architecture: "Files are embedded, then retrieved on each question.",
 };
@@ -53,16 +53,12 @@ describe("RepoBriefingSection", () => {
   it("explains a missing briefing when indexing itself failed", () => {
     const html = render({ briefing: null, embeddingStatus: "failed" });
 
-    // A failed index has its own wording, and it must not collapse into the
-    // plain "no briefing" state — the two need different things from the reader.
     expect(html).toContain("Repository briefing unavailable");
     expect(html).toContain("Indexing did not complete");
     expect(html).not.toContain("No repository briefing yet");
   });
 
   it("treats an unrecognised status as a genuine absence rather than a wait", () => {
-    // embedding_status is a bare varchar, so a new value from a future
-    // migration must not be misread as "still working".
     const html = render({ briefing: null, embeddingStatus: "queued" });
 
     expect(html).toContain("No repository briefing yet");
@@ -76,7 +72,95 @@ describe("RepoBriefingSection", () => {
     });
 
     expect(html).toContain(BRIEFING.summary);
-    expect(html).not.toContain("Tech Stack");
-    expect(html).not.toContain("Key Components");
+    expect(html).not.toContain("Technology stack");
+    expect(html).not.toContain("Main contracts &amp; modules");
+  });
+
+  it("renders clickable file:line citations for entry points, modules, and key files", () => {
+    const onOpenFile = vi.fn();
+    rtlRender(
+      <RepoBriefingSection
+        briefing={{
+          ...BRIEFING,
+          purpose: "Serves AI-grounded Q&A for GitHub repositories.",
+          entryPoints: [
+            {
+              label: "project.getDetails",
+              path: "src/router/project.ts",
+              line: 77,
+              endLine: 82,
+            },
+          ],
+          citations: [{ path: "db/schema.ts", line: 158 }],
+        }}
+        embeddingStatus="completed"
+        onOpenFile={onOpenFile}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Open src/router/project.ts, lines 77 to 82 in Files",
+      }),
+    );
+    expect(onOpenFile).toHaveBeenCalledWith("src/router/project.ts", 77, 82);
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Open db/schema.ts, line 158 in Files",
+      }),
+    );
+    expect(onOpenFile).toHaveBeenCalledWith("db/schema.ts", 158, undefined);
+    cleanup();
+  });
+
+  it("renders error state with retry callback when briefing loading fails", () => {
+    const onRetry = vi.fn();
+    rtlRender(
+      <RepoBriefingSection
+        briefing={null}
+        embeddingStatus="completed"
+        hasFailed
+        onRetry={onRetry}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Repository brief couldn’t be loaded.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+    cleanup();
+  });
+
+  it("handles a briefing missing summary without throwing and treats an empty briefing as absent", () => {
+    const missingSummary = {
+      purpose: "Tracks vault positions.",
+      description: "",
+      techStack: [],
+      keyComponents: [],
+      architecture: "",
+    } as unknown as RepoBriefing;
+    rtlRender(
+      <RepoBriefingSection
+        briefing={missingSummary}
+        embeddingStatus="completed"
+      />,
+    );
+    expect(screen.getByText("Tracks vault positions.")).toBeVisible();
+    cleanup();
+
+    const emptyHtml = render({
+      briefing: {
+        summary: "   ",
+        description: "",
+        techStack: [],
+        keyComponents: [],
+        architecture: "",
+      },
+      embeddingStatus: "completed",
+    });
+    expect(emptyHtml).toContain("No repository briefing yet");
+    expect(emptyHtml).not.toContain("AI generated");
   });
 });

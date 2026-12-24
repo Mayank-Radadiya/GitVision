@@ -40,9 +40,22 @@ export class GitHubAPIError extends GitHubError {
 
 /** Thrown when the GitHub API rate limit is exceeded */
 export class GitHubRateLimitError extends GitHubError {
-  constructor(message: string = "GitHub API rate limit exceeded") {
-    super(message, "GITHUB_RATE_LIMIT", 429);
+  public readonly resetAt: Date | null;
+  public readonly retryAfterSeconds: number | null;
+
+  constructor(
+    message: string = "GitHub API rate limit exceeded",
+    options?: { resetAt?: Date | null; retryAfterSeconds?: number | null },
+  ) {
+    super(message, "GITHUB_RATE_LIMIT", 429, {
+      ...(options?.resetAt ? { resetAt: options.resetAt.toISOString() } : {}),
+      ...(options?.retryAfterSeconds != null
+        ? { retryAfterSeconds: options.retryAfterSeconds }
+        : {}),
+    });
     this.name = "GitHubRateLimitError";
+    this.resetAt = options?.resetAt ?? null;
+    this.retryAfterSeconds = options?.retryAfterSeconds ?? null;
   }
 }
 

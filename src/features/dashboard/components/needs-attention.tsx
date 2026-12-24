@@ -31,9 +31,8 @@ import {
 import {
   DEFAULT_CLAIM_AMOUNT,
   LOW_CREDITS_THRESHOLD,
-  NEVER_SYNCED_GRACE_MS,
-  STALE_RESYNC_AFTER_MS,
 } from "@/features/dashboard/constants/dashboard.constants";
+import { resolveProjectSyncStatus } from "@/src/lib/project-status";
 
 interface AttentionEntry {
   id: string;
@@ -117,32 +116,52 @@ function NeedsAttention() {
         continue;
       }
 
-      if (p.lastSyncedAt) {
-        const syncedMs = new Date(p.lastSyncedAt).getTime();
-        if (!Number.isNaN(syncedMs) && now - syncedMs > STALE_RESYNC_AFTER_MS) {
-          items.push({
-            id: `stale-${p.id}`,
-            kind: "outdated",
-            title: `${p.projectName} is outdated`,
-            detail: `Last synced ${formatDistanceToNow(new Date(syncedMs), { addSuffix: true })}.`,
-            href: `/dashboard/user-project/${p.id}`,
-            actionLabel: "Re-sync",
-            projectId: p.id,
-          });
-        }
-      } else {
-        const createdMs = new Date(p.createdAt).getTime();
-        if (!Number.isNaN(createdMs) && now - createdMs > NEVER_SYNCED_GRACE_MS) {
-          items.push({
-            id: `never-synced-${p.id}`,
-            kind: "outdated",
-            title: `${p.projectName} has never synced`,
-            detail: "Re-sync to pull the latest commits and files from GitHub.",
-            href: `/dashboard/user-project/${p.id}`,
-            actionLabel: "Re-sync",
-            projectId: p.id,
-          });
-        }
+      const resolved = resolveProjectSyncStatus({
+        syncStatus: p.syncStatus,
+        lastSyncedAt: p.lastSyncedAt,
+        createdAt: p.createdAt,
+        lastSyncError: p.lastSyncError,
+        now: new Date(now),
+      });
+
+      if (resolved.status === "queued" || resolved.status === "syncing") {
+        continue;
+      }
+
+      if (resolved.status === "failed") {
+        items.push({
+          id: `sync-failed-${p.id}`,
+          kind: "failed",
+          title: `${p.projectName} sync failed`,
+          detail:
+            resolved.detail ||
+            "Re-sync to pull the latest commits and files from GitHub.",
+          href: `/dashboard/user-project/${p.id}`,
+          actionLabel: "Retry",
+          projectId: p.id,
+        });
+        continue;
+      }
+
+      if (resolved.status === "stale") {
+        const neverSynced = resolved.lastSyncedAt === null;
+        items.push({
+          id: neverSynced ? `never-synced-${p.id}` : `stale-${p.id}`,
+          kind: "outdated",
+          title: neverSynced
+            ? `${p.projectName} has never synced`
+            : `${p.projectName} is outdated`,
+          detail: neverSynced
+            ? "Re-sync to pull the latest commits and files from GitHub."
+            : resolved.detail
+              ? resolved.detail.endsWith(".")
+                ? resolved.detail
+                : `${resolved.detail}.`
+              : "Snapshot may be out of date.",
+          href: `/dashboard/user-project/${p.id}`,
+          actionLabel: "Re-sync",
+          projectId: p.id,
+        });
       }
     }
 

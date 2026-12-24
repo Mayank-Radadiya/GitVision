@@ -29,7 +29,8 @@ describe("daily activity chart", () => {
       expect(point.x).toBeGreaterThanOrEqual(0);
       expect(point.x).toBeLessThanOrEqual(640);
     }
-    expect(container.querySelector("linearGradient")).not.toBeNull();
+    // Flat theme-token fill only — no decorative SVG gradients.
+    expect(container.querySelector("linearGradient")).toBeNull();
     expect(
       container.querySelector('path[stroke-dasharray="3 3"]'),
     ).not.toBeNull();

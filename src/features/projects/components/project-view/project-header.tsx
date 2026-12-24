@@ -8,8 +8,6 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
-  Code2,
-  FolderGit2,
   MessageSquare,
   MoreHorizontal,
   Trash2,
@@ -28,14 +26,12 @@ import {
   DropdownMenuTrigger,
   DropdownMenuSeparator,
 } from "@/shared/components/ui/dropdown-menu";
-import { IndexingStatusBadge } from "./indexing-status-badge";
+import { ProjectStatusBadge } from "./project-status-badge";
 import EditableProjectName from "./editable-project-name";
-import { describeSyncFreshness } from "./overview/repo-vitals";
-import { useNow } from "./overview/use-now";
 import { OPEN_COMMAND_EVENT } from "./workspace-navigation";
 import { useProjectActions } from "./project-actions";
 import { cn } from "@/shared/lib/utils";
-import { formatRelativeShort } from "@/shared/lib/format";
+import { safeExternalUrl } from "@/shared/lib/url";
 
 export function ProjectOptionsDropdown() {
   const actions = useProjectActions();
@@ -46,7 +42,7 @@ export function ProjectOptionsDropdown() {
           variant="ghost"
           size="icon"
           aria-label="Project actions menu"
-          className="text-muted-foreground hover:text-foreground size-8 rounded-lg transition-colors active:scale-[0.97] sm:size-9"
+          className="text-muted-foreground hover:text-foreground size-8 rounded-[var(--gv-radius-md)] transition-colors duration-150 motion-reduce:transition-none"
         >
           <MoreHorizontal className="size-4" />
         </Button>
@@ -83,13 +79,12 @@ interface ProjectHeaderProps {
   githubUrl?: string;
   isLoading: boolean;
   projectId: string;
-  onOpenCodeViewer: () => void;
+  onOpenCodeViewer?: () => void;
   onOpenDetails: () => void;
-  embeddingStatus?: string | null;
-  totalFiles?: number | null;
-  indexedFileCount?: number | null;
-  totalFileCount?: number | null;
+  syncStatus?: string | null;
   lastSyncedAt?: Date | string | null;
+  createdAt?: Date | string | null;
+  lastSyncError?: string | null;
 }
 
 function ProjectHeader({
@@ -98,15 +93,12 @@ function ProjectHeader({
   githubUrl,
   isLoading,
   projectId,
-  onOpenCodeViewer,
   onOpenDetails,
-  embeddingStatus,
-  totalFiles,
-  indexedFileCount,
-  totalFileCount,
+  syncStatus,
   lastSyncedAt,
+  createdAt,
+  lastSyncError,
 }: ProjectHeaderProps) {
-  const now = useNow();
   const actions = useProjectActions();
   const [copiedSlug, setCopiedSlug] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -117,15 +109,12 @@ function ProjectHeader({
     };
   }, []);
 
-  const repoSlug = githubUrl
-    ? githubUrl
-        .replace(/^https?:\/\/github\.com\//, "")
-        .replace(/\.git$/, "")
+  const repoHref = safeExternalUrl(githubUrl, { stripGitSuffix: true });
+  const repoSlug = repoHref
+    ? repoHref
+        .replace(/^https?:\/\/(www\.)?github\.com\//, "")
         .replace(/\/$/, "")
     : null;
-  const repoHref = githubUrl ? githubUrl.replace(/\.git$/, "") : null;
-  const freshness =
-    lastSyncedAt && now ? describeSyncFreshness(lastSyncedAt, now) : null;
 
   const copySlug = () => {
     if (!repoSlug) return;
@@ -141,16 +130,16 @@ function ProjectHeader({
   };
 
   return (
-    <header className="project-header-surface border-border border-b">
-      <div className="mx-auto max-w-[1280px] px-4 pt-3 pb-3.5 sm:px-6 lg:px-8">
-        <div className="mb-2.5 flex h-8 items-center justify-between gap-3 pl-12 md:pl-0">
+    <header className="project-header-surface border-border bg-card shrink-0 border-b">
+      <div className="mx-auto max-w-[1280px] px-4 py-2.5 sm:px-6 lg:px-8">
+        <div className="mb-2 flex items-center justify-between gap-3 pl-12 md:pl-0">
           <nav
             aria-label="Breadcrumb"
             className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs"
           >
             <Link
               href="/dashboard"
-              className="hover:text-foreground transition-colors"
+              className="hover:text-foreground rounded-[var(--gv-radius-sm)] transition-colors duration-150 motion-reduce:transition-none"
             >
               Projects
             </Link>
@@ -170,38 +159,29 @@ function ProjectHeader({
             size="sm"
             aria-label="Open command palette"
             onClick={() => window.dispatchEvent(new Event(OPEN_COMMAND_EVENT))}
-            className="border-border bg-card/80 text-muted-foreground hover:text-foreground h-8 shrink-0 gap-2 rounded-lg border px-2.5 text-xs transition-all duration-150 hover:border-[var(--ws-border-strong)] hover:bg-[var(--ws-surface-inset)] active:scale-[0.98]"
+            className="border-border bg-background text-muted-foreground hover:text-foreground h-7 shrink-0 gap-1.5 rounded-[var(--gv-radius-md)] border px-2 text-xs transition-colors duration-150 hover:border-[var(--ws-border-strong)] motion-reduce:transition-none"
           >
-            <Search className="size-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">Search commands</span>
-            <kbd className="border-border hidden rounded border bg-[var(--ws-surface-inset)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ws-subtle)] sm:inline">
-              ⌘ / Ctrl K
+            <Search className="size-3" aria-hidden="true" />
+            <span className="hidden sm:inline">Commands</span>
+            <kbd className="border-border hidden rounded-[var(--gv-radius-sm)] border bg-[var(--ws-surface-inset)] px-1 font-mono text-[10px] text-[var(--ws-subtle)] sm:inline">
+              ⌘K
             </kbd>
           </Button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex min-w-0 flex-[1_1_300px] items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-[1_1_260px]">
             {isLoading ? (
-              <>
-                <Skeleton className="size-10 shrink-0 rounded-xl" />
-                <div className="min-w-0 flex-1 space-y-2">
-                  <Skeleton className="h-6 w-44" />
-                  <Skeleton className="h-4 w-64 max-w-full" />
-                </div>
-              </>
+              <div className="space-y-1.5">
+                <Skeleton className="h-6 w-44" />
+                <Skeleton className="h-4 w-64 max-w-full" />
+              </div>
             ) : (
               <>
-                <div
-                  className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-[var(--ws-accent-border)] bg-[var(--ws-accent-soft)] text-[var(--ws-accent-text)] shadow-[inset_0_1px_0_0_var(--ws-top-highlight)]"
-                  aria-hidden="true"
-                >
-                  <FolderGit2 className="size-[18px]" />
-                </div>
-                <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <h1
                     className={cn(
-                      "min-w-0",
+                      "min-w-0 text-lg font-semibold tracking-tight sm:text-xl",
                       overview && "project-overview-title",
                     )}
                   >
@@ -210,91 +190,85 @@ function ProjectHeader({
                       name={projectName || "Project"}
                     />
                   </h1>
-                  <div className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs">
-                    {repoHref && repoSlug && (
-                      <span className="inline-flex max-w-full min-w-0 items-center gap-1">
-                        <a
-                          href={repoHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="hover:text-foreground inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-sm font-mono text-[12px] transition-colors"
-                        >
-                          <Github
-                            className="size-3.5 shrink-0"
-                            aria-hidden="true"
-                          />
-                          <span className="truncate">{repoSlug}</span>
-                          <ExternalLink
-                            className="size-3 shrink-0 opacity-70"
-                            aria-hidden="true"
-                          />
-                        </a>
-                        <button
-                          type="button"
-                          onClick={copySlug}
-                          aria-label={`Copy repository slug ${repoSlug}`}
-                          title={copiedSlug ? "Copied" : "Copy owner/repo"}
-                          className="text-muted-foreground hover:text-foreground inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-all duration-150 hover:bg-[var(--ws-surface-inset)] active:scale-95"
-                        >
-                          {copiedSlug ? (
-                            <Check
-                              className="text-gv-moss size-3"
-                              aria-hidden="true"
-                            />
-                          ) : (
-                            <Copy className="size-3" aria-hidden="true" />
-                          )}
-                        </button>
-                      </span>
-                    )}
-
-                    {lastSyncedAt && (
-                      <span
-                        title={new Date(lastSyncedAt).toLocaleString()}
-                        className={cn(
-                          "inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums",
-                          freshness?.className,
-                        )}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="bg-border hidden size-1 rounded-full sm:inline-block"
-                        />
-                        {overview && now
-                          ? `Files synced ${freshness?.freshness === "fresh" ? "just now" : formatRelativeShort(lastSyncedAt, now)}`
-                          : (freshness?.label ?? "Files synced")}
-                      </span>
-                    )}
-
-                    <IndexingStatusBadge
-                      staticQueue={overview}
-                      embeddingStatus={embeddingStatus}
-                      indexedFileCount={indexedFileCount}
-                      totalFileCount={totalFileCount}
-                      totalFiles={totalFiles}
-                    />
-                  </div>
+                  <ProjectStatusBadge
+                    variant="inline"
+                    syncStatus={syncStatus}
+                    lastSyncedAt={lastSyncedAt}
+                    createdAt={createdAt}
+                    lastSyncError={lastSyncError}
+                  />
                 </div>
+                {repoHref && repoSlug && (
+                  <div className="text-muted-foreground mt-1 flex items-center gap-1 text-xs">
+                    <a
+                      href={repoHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="hover:text-foreground focus-visible:ring-ring inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-[var(--gv-radius-sm)] font-mono text-xs transition-colors duration-150 focus-visible:ring-2 focus-visible:outline-none motion-reduce:transition-none"
+                    >
+                      <Github
+                        className="size-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{repoSlug}</span>
+                      <ExternalLink
+                        className="size-3 shrink-0 opacity-70"
+                        aria-hidden="true"
+                      />
+                    </a>
+                    <button
+                      type="button"
+                      onClick={copySlug}
+                      aria-label={`Copy repository slug ${repoSlug}`}
+                      title={copiedSlug ? "Copied" : "Copy owner/repo"}
+                      className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--gv-radius-sm)] transition-colors duration-150 hover:bg-[var(--ws-surface-inset)] focus-visible:ring-2 focus-visible:outline-none motion-reduce:transition-none"
+                    >
+                      {copiedSlug ? (
+                        <Check
+                          className="text-gv-moss size-3"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Copy className="size-3" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>
 
           <div
             className={cn(
-              "flex flex-wrap items-center gap-1 sm:gap-2",
+              "flex flex-wrap items-center gap-1.5",
               overview && "project-overview-actions",
             )}
           >
             <Button
               variant="outline"
-              disabled={isLoading}
-              onClick={onOpenCodeViewer}
-              className="border-border bg-card h-9 rounded-lg px-2.5 text-[13px] transition-all duration-150 hover:border-[var(--ws-border-strong)] hover:bg-[var(--ws-surface-inset)] active:scale-[0.98] sm:px-3 sm:text-sm"
+              size="sm"
+              disabled={isLoading || actions.syncing || actions.deleting}
+              aria-label="Sync repository files"
+              aria-busy={actions.syncing ? true : undefined}
+              title={
+                actions.syncing
+                  ? "Queueing file sync"
+                  : "Sync repository files"
+              }
+              onClick={actions.syncProject}
+              className="border-border bg-background h-8 rounded-[var(--gv-radius-md)] px-2.5 text-xs font-medium transition-colors duration-150 hover:border-[var(--ws-border-strong)] hover:bg-[var(--ws-surface-inset)] motion-reduce:transition-none sm:px-3"
             >
-              <Code2 className="size-4" aria-hidden="true" />
-              Browse code
+              <RefreshCw
+                className={cn(
+                  "size-3.5",
+                  actions.syncing && "animate-spin motion-reduce:animate-none",
+                )}
+                aria-hidden="true"
+              />
+              <span>{actions.syncing ? "Syncing…" : "Sync"}</span>
             </Button>
             <Button
+              size="sm"
               disabled={
                 isLoading ||
                 !actions.canAsk ||
@@ -307,44 +281,22 @@ function ProjectHeader({
                   ? "Start a project chat"
                   : "AI chat becomes available when the repository index is ready"
               }
-              className="h-9 rounded-lg px-2.5 text-[13px] font-medium shadow-[inset_0_1px_0_rgb(255_255_255_/_0.18),0_1px_2px_rgb(0_0_0_/_0.2)] transition-all duration-150 active:scale-[0.98] sm:px-3.5 sm:text-sm"
+              className="h-8 rounded-[var(--gv-radius-md)] px-2.5 text-xs font-medium transition-colors duration-150 motion-reduce:transition-none sm:px-3"
             >
               {actions.asking ? (
                 <Loader2
-                  className="size-4 animate-spin motion-reduce:animate-none"
+                  className="size-3.5 animate-spin motion-reduce:animate-none"
                   aria-hidden="true"
                 />
               ) : (
-                <MessageSquare className="size-4" aria-hidden="true" />
+                <MessageSquare className="size-3.5" aria-hidden="true" />
               )}
               {actions.asking ? "Opening…" : "Ask AI"}
             </Button>
             <span
-              className="bg-border mx-0.5 hidden h-5 w-px sm:inline-block"
+              className="bg-border mx-0.5 hidden h-4 w-px sm:inline-block"
               aria-hidden="true"
             />
-            <Button
-              variant="ghost"
-              size="icon"
-              disabled={isLoading || actions.syncing || actions.deleting}
-              aria-label="Sync repository files"
-              aria-busy={overview && actions.syncing ? true : undefined}
-              title={
-                overview && actions.syncing
-                  ? "Queueing file sync"
-                  : "Sync repository files"
-              }
-              onClick={actions.syncProject}
-              className="text-muted-foreground hover:text-foreground size-8 rounded-lg transition-all duration-150 active:scale-95 sm:size-9"
-            >
-              <RefreshCw
-                className={cn(
-                  "size-4",
-                  actions.syncing && "animate-spin motion-reduce:animate-none",
-                )}
-                aria-hidden="true"
-              />
-            </Button>
             <Button
               variant="ghost"
               size="icon"
@@ -352,7 +304,7 @@ function ProjectHeader({
               aria-label="Open project details"
               title="Open project details (Shift+D)"
               onClick={onOpenDetails}
-              className="text-muted-foreground hover:text-foreground size-8 rounded-lg transition-all duration-150 active:scale-95 sm:size-9"
+              className="text-muted-foreground hover:text-foreground size-8 rounded-[var(--gv-radius-md)] transition-colors duration-150 motion-reduce:transition-none"
             >
               <PanelRight className="size-4" aria-hidden="true" />
             </Button>

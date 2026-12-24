@@ -14,6 +14,8 @@ export const GITHUB_CONFIG = {
   BASE_RETRY_DELAY: 2000,
   /** Upper cap on backoff delay (ms) */
   MAX_RETRY_DELAY: 10000,
+  /** Upper cap on honoring Retry-After / x-ratelimit-reset waits before throwing */
+  MAX_RATE_LIMIT_WAIT_MS: 15000,
   /** Batch size for bulk DB inserts (commits, issues, files) */
   COMMIT_BATCH_SIZE: 10,
   /**

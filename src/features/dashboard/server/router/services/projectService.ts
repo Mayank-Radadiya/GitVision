@@ -12,7 +12,7 @@ import {
   type LanguageEntry,
   type RepoBriefing,
 } from "@/db/schema";
-import { eq, desc, and, or, lt, gt, count, sum, sql, gte } from "drizzle-orm";
+import { eq, desc, and, or, lt, gt, ne, notInArray, count, sum, sql, gte } from "drizzle-orm";
 import { assertProjectOwnership } from "@/src/lib/guards";
 import {
   fileIndexState,
@@ -34,7 +34,16 @@ import {
   type Charge,
   PROJECT_CREATION_COST,
   COMMIT_SUMMARY_COST,
+  RISK_ANALYSIS_COST,
 } from "@/src/lib/credits";
+import {
+  analyzeRepoRisks,
+  NoFilesToAnalyzeError,
+} from "@/src/features/rag/services/rag/risk-analyzer";
+import {
+  normalizeSyncStatus,
+  type SyncStatus,
+} from "@/src/lib/project-status";
 import {
   createNewProject as createGitHubProject,
   getAiSummaryOfCommit,
@@ -152,6 +161,11 @@ export interface IndexedProjectFiles {
     estimatedTokens: number | null;
     totalBranches: number;
     lastSyncedAt: Date | null;
+    syncStatus: SyncStatus;
+    lastSyncError: string | null;
+    lastSyncedCommitSha: string | null;
+    briefingCommitSha: string | null;
+    riskReportCommitSha: string | null;
     githubUrl: string;
     projectName: string;
     embeddingError: string | null;
@@ -630,26 +644,13 @@ export function createProjectService() {
      * the completion signal; it only moves when the run actually finishes.
      */
     async resyncProject(projectId: string, userId: string) {
-      await assertProjectOwnership(projectId, userId);
-
-      const project = await db
-        .select({ embeddingStatus: projectTables.embeddingStatus })
-        .from(projectTables)
-        .where(eq(projectTables.id, projectId))
-        .limit(1);
-
-      if (!project || project.length === 0) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Project not found",
-        });
-      }
+      const existing = await assertProjectOwnership(projectId, userId);
 
       // A full embedding run owns the project's files. Queuing a re-sync now
       // would burn a tarball download and then have the Inngest function drop
       // the result on the floor when it found the project busy, so say so
       // here instead of letting the user wait for a no-op.
-      if (isIndexingInFlight(project[0].embeddingStatus)) {
+      if (isIndexingInFlight(existing.embeddingStatus)) {
         throw new TRPCError({
           code: "CONFLICT",
           message:
@@ -657,9 +658,91 @@ export function createProjectService() {
         });
       }
 
-      await inngest.send({ name: "project/resync", data: { projectId } });
+      // Atomic conditional claim so concurrent clicks/tabs do not enqueue
+      // duplicate background resyncs for the same project.
+      const [claimed] = await db
+        .update(projectTables)
+        .set({
+          syncStatus: "queued",
+          lastSyncError: null,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(projectTables.id, projectId),
+            eq(projectTables.ownerId, userId),
+            ne(projectTables.embeddingStatus, "processing"),
+            notInArray(projectTables.syncStatus, ["queued", "syncing"]),
+          ),
+        )
+        .returning({ id: projectTables.id });
 
-      return { success: true };
+      if (!claimed) {
+        const [latest] = await db
+          .select({
+            syncStatus: projectTables.syncStatus,
+            embeddingStatus: projectTables.embeddingStatus,
+          })
+          .from(projectTables)
+          .where(
+            and(
+              eq(projectTables.id, projectId),
+              eq(projectTables.ownerId, userId),
+            ),
+          )
+          .limit(1);
+
+        if (!latest) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+        }
+
+        if (isIndexingInFlight(latest.embeddingStatus)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "An embedding run is already in progress. Try re-syncing once it finishes.",
+          });
+        }
+
+        return {
+          success: true,
+          alreadyQueued: true,
+          syncStatus: normalizeSyncStatus(latest.syncStatus),
+        };
+      }
+
+      const idempotencyKey = `manual:${projectId}:${Math.floor(Date.now() / 60_000)}`;
+      try {
+        await inngest.send({
+          name: "project/resync",
+          data: { projectId, idempotencyKey },
+        });
+      } catch (error) {
+        await db
+          .update(projectTables)
+          .set({
+            syncStatus: normalizeSyncStatus(existing.syncStatus),
+            lastSyncError:
+              error instanceof Error
+                ? error.message.slice(0, 1000)
+                : "Failed to queue background sync",
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(projectTables.id, projectId),
+              eq(projectTables.ownerId, userId),
+              eq(projectTables.syncStatus, "queued"),
+            ),
+          );
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Failed to queue background sync. Please try again.",
+          cause: error,
+        });
+      }
+
+      return { success: true, alreadyQueued: false, syncStatus: "queued" as SyncStatus };
     },
 
     // ── Commit Queries ────────────────────────────────────────────────────────
@@ -750,38 +833,14 @@ export function createProjectService() {
 
       if (!files || files.length === 0) return { files: [], totalFiles: 0 };
 
-      const langMap: Record<string, string> = {
-        ts: "typescript",
-        tsx: "tsx",
-        js: "javascript",
-        jsx: "jsx",
-        json: "json",
-        md: "markdown",
-        css: "css",
-        scss: "scss",
-        html: "html",
-        xml: "xml",
-        py: "python",
-        go: "go",
-        rs: "rust",
-        java: "java",
-        rb: "ruby",
-        sh: "bash",
-        sql: "sql",
-        yaml: "yaml",
-        yml: "yaml",
-        toml: "toml",
-      };
-
       const fileList = files.map((file) => {
         const filePath = file.fileName.startsWith("/")
           ? file.fileName
           : `/${file.fileName}`;
-        const ext = filePath.split(".").pop()?.toLowerCase() || "";
         return {
           id: file.id,
           path: filePath,
-          language: langMap[ext] || "text",
+          language: resolveViewerLanguage(filePath),
         };
       });
 
@@ -867,6 +926,11 @@ export function createProjectService() {
           estimatedTokens: project.estimatedTokens,
           totalBranches: project.totalBranches,
           lastSyncedAt: project.lastSyncedAt,
+          syncStatus: normalizeSyncStatus(project.syncStatus),
+          lastSyncError: project.lastSyncError ?? null,
+          lastSyncedCommitSha: project.lastSyncedCommitSha ?? null,
+          briefingCommitSha: project.briefingCommitSha ?? null,
+          riskReportCommitSha: project.riskReportCommitSha ?? null,
           githubUrl: project.githubUrl,
           projectName: project.projectName,
           embeddingError: project.embeddingError,
@@ -1061,6 +1125,11 @@ export function createProjectService() {
           languages: projectTables.languages, // ← Tech Stack JSONB
           briefing: projectTables.briefing,
           embeddingStatus: projectTables.embeddingStatus,
+          syncStatus: projectTables.syncStatus,
+          lastSyncError: projectTables.lastSyncError,
+          lastSyncedCommitSha: projectTables.lastSyncedCommitSha,
+          briefingCommitSha: projectTables.briefingCommitSha,
+          riskReportCommitSha: projectTables.riskReportCommitSha,
           indexedFileCount: projectTables.indexedFileCount,
           totalFileCount: projectTables.totalFileCount,
           estimatedTokens: projectTables.estimatedTokens,
@@ -1233,6 +1302,9 @@ export function createProjectService() {
             totalFiles: projectTables.totalFiles,
             languages: projectTables.languages,
             embeddingStatus: projectTables.embeddingStatus,
+            syncStatus: projectTables.syncStatus,
+            lastSyncError: projectTables.lastSyncError,
+            lastSyncedCommitSha: projectTables.lastSyncedCommitSha,
             embeddingProgress: projectTables.embeddingProgress,
             indexedFileCount: projectTables.indexedFileCount,
             totalFileCount: projectTables.totalFileCount,
@@ -1834,6 +1906,97 @@ export function createProjectService() {
         // every user for a failure.
         await charge.refund();
         throw error;
+      }
+    },
+
+    /**
+     * Runs an on-demand AI potential-risks review for a project, cached by
+     * `lastSyncedCommitSha`. Charges `RISK_ANALYSIS_COST` atomically and
+     * refunds automatically if analysis fails.
+     */
+    async analyzeProjectRisks(
+      projectId: string,
+      userId: string,
+      force = false,
+    ) {
+      const project = await assertProjectOwnership(projectId, userId);
+
+      // Return cached report without charging when the code snapshot matches.
+      if (
+        !force &&
+        project.riskReport &&
+        project.lastSyncedCommitSha &&
+        project.riskReportCommitSha === project.lastSyncedCommitSha
+      ) {
+        return {
+          report: project.riskReport,
+          cached: true,
+          creditCost: 0,
+          riskAnalysisCost: RISK_ANALYSIS_COST,
+        };
+      }
+
+      // Do not charge credits when no files are synced yet.
+      if (project.totalFiles === 0) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message:
+            "No synced source files are available to analyze. Sync the repository first.",
+        });
+      }
+
+      const charge = await openCharge(
+        userId,
+        RISK_ANALYSIS_COST,
+        "risk_analysis",
+      );
+      if (charge === null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: `Insufficient AI credits. You need ${RISK_ANALYSIS_COST} credit to run risk analysis.`,
+        });
+      }
+
+      try {
+        const report = await analyzeRepoRisks(
+          projectId,
+          project.lastSyncedCommitSha ?? null,
+        );
+        await db
+          .update(projectTables)
+          .set({
+            riskReport: report,
+            riskReportCommitSha: project.lastSyncedCommitSha ?? null,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(projectTables.id, projectId),
+              eq(projectTables.ownerId, userId),
+            ),
+          );
+
+        charge.settle();
+        return {
+          report,
+          cached: false,
+          creditCost: RISK_ANALYSIS_COST,
+          riskAnalysisCost: RISK_ANALYSIS_COST,
+        };
+      } catch (error) {
+        await charge.refund();
+        if (error instanceof NoFilesToAnalyzeError) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: error.message,
+          });
+        }
+        if (error instanceof TRPCError) throw error;
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Failed to analyze potential risks. Your credit has been refunded.",
+          cause: error,
+        });
       }
     },
 

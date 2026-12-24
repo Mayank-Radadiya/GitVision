@@ -67,6 +67,8 @@ export type ProjectWindow = 7 | 30 | 90;
 export interface WorkspaceLocation {
   section: ProjectTab;
   days: ProjectWindow;
+  file?: string | null;
+  line?: string | null;
 }
 
 export function readWorkspaceLocation(params: {
@@ -94,6 +96,14 @@ export function workspaceUrl(
   if (next.days !== undefined) {
     if (next.days === 30) search.delete("days");
     else search.set("days", String(next.days));
+  }
+  if (next.file !== undefined) {
+    if (!next.file) search.delete("file");
+    else search.set("file", next.file);
+  }
+  if (next.line !== undefined) {
+    if (!next.line) search.delete("line");
+    else search.set("line", next.line);
   }
   const query = search.toString();
   return query ? `${pathname}?${query}` : pathname;

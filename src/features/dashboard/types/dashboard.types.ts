@@ -34,6 +34,9 @@ export interface DashboardProject {
   totalFiles: number;
   languages: LanguageEntry[] | null;
   embeddingStatus: string;
+  syncStatus?: string;
+  lastSyncError?: string | null;
+  lastSyncedCommitSha?: string | null;
   embeddingProgress: number;
   indexedFileCount: number;
   totalFileCount: number;

@@ -72,7 +72,7 @@ function ViewerTabStrip({ tabs, activePath, onSelect, onClose }: ViewerTabStripP
     <div
       role="tablist"
       aria-label="Recently viewed files"
-      className="border-border/60 bg-card flex items-center gap-1 overflow-x-auto border-b px-2 py-1.5"
+      className="border-border/60 bg-card flex shrink-0 items-center gap-1 overflow-x-auto border-b px-2 py-1.5"
     >
       <AnimatePresence initial={false}>
         {tabs.map((tab, index) => {

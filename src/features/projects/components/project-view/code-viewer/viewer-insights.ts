@@ -72,6 +72,8 @@ const LANGUAGE_LABELS: Record<string, string> = {
   scala: "Scala",
   shell: "Shell",
   bash: "Shell",
+  solidity: "Solidity",
+  sol: "Solidity",
   sql: "SQL",
   html: "HTML",
   css: "CSS",

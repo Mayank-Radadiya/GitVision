@@ -23,24 +23,17 @@ import { expect, test, type Page } from "@playwright/test";
  *
  * ## How completion is detected
  *
- * Not from the project page, and this is the load-bearing decision of the
- * whole spec. `IndexingStatusBadge` (`src/features/projects/components/
- * project-view/indexing-status-badge.tsx:26`) branches on exactly one value —
- * `"partial"`. Everything else falls through to the same green "AI Synced"
- * badge at line 53, which means a project sitting at `pending`, mid-
- * `processing`, or dead in `failed` renders *indistinguishably* from one that
- * indexed perfectly. A spec that waited for "AI Synced" would pass on the very
- * first poll, on a project that never indexed at all.
- *
- * So completion is read from `/chat`, which is the only surface in the app
- * that actually distinguishes the states: `Indexing <name>` + a percentage
- * while processing (`chat-landing.tsx:358-394`), the indexing error plus a
- * Retry button on failure (`:405-425`), and `Ready for codebase chat` once the
- * index is usable (`:397-402`). Those three are mutually exclusive, so
- * "Ready" cannot be confused with "hasn't started" or "gave up". It is
- * re-read by re-selecting the project, because nothing on that page polls on
- * its own — the `setInterval` at `chat-landing.tsx:192` only runs after a
- * *manual* Generate click, which is not the flow under test.
+ * Completion is read from `/chat` rather than `IndexingStatusBadge` because
+ * `/chat` exposes explicit indexing progress percentage and retry UI:
+ * `Indexing <name>` + a percentage while processing
+ * (`chat-landing.tsx:358-394`), the indexing error plus a Retry button on
+ * failure (`:405-425`), and `Ready for codebase chat` once the index is usable
+ * (`:397-402`). (`IndexingStatusBadge` now also distinguishes `pending`,
+ * `processing`, `partial`, `failed`, and `completed`, whereas `/chat` remains
+ * the surface that surfaces live percentage progress and retry.) It is re-read
+ * by re-selecting the project, because nothing on that page polls on its own —
+ * the `setInterval` at `chat-landing.tsx:192` only runs after a *manual*
+ * Generate click, which is not the flow under test.
  *
  * ## The file count
  *
@@ -190,6 +183,6 @@ test.describe("ingestion", () => {
     // Same accessible name as the menu item that opened this dialog; the role
     // is what separates them.
     await page.getByRole("button", { name: "Delete Project" }).click();
-    await expect(page.getByText("Project deleted successfully")).toBeVisible();
+    await expect(page.getByText("Project deleted")).toBeVisible();
   });
 });

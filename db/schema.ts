@@ -140,6 +140,24 @@ export const projectTables = pgTable(
      * pass on their first eligible night and then fall on the 30-day cadence.
      */
     lastSyncedAt: timestamp("last_synced_at"),
+    /**
+     * Unified background sync status (`queued | syncing | ready | stale | failed`).
+     * Legal values are declared in `src/lib/project-status.ts` and enforced by
+     * migration `0018_project_sync_status_and_risk_report.sql`.
+     */
+    syncStatus: varchar("sync_status", { length: 20 })
+      .notNull()
+      .default("ready"),
+    /** Last error message from a failed background sync, null once healthy. */
+    lastSyncError: text("last_sync_error"),
+    /** Commit SHA of the snapshot that files were last synced from. */
+    lastSyncedCommitSha: varchar("last_synced_commit_sha", { length: 64 }),
+    /** Commit SHA that the cached `briefing` JSONB was generated for. */
+    briefingCommitSha: varchar("briefing_commit_sha", { length: 64 }),
+    /** On-demand AI potential-risks report, labeled as AI suggestions. */
+    riskReport: jsonb("risk_report").$type<RepoRiskReport>(),
+    /** Commit SHA that the cached `riskReport` JSONB was generated for. */
+    riskReportCommitSha: varchar("risk_report_commit_sha", { length: 64 }),
     estimatedTokens: integer("estimated_tokens"), // Total token count across all embeddings — used for project size gate (null = unknown, treat as large)
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -404,16 +422,35 @@ export interface LanguageEntry {
  * generator: `db/schema.ts` must not import from `src/features/**`, and the
  * column is read by the Overview card, which only needs the fields it renders.
  */
+export interface RepoBriefingCitation {
+  /** Short human label for the referenced symbol/section, when known. */
+  label?: string;
+  /** Repo-relative file path. */
+  path: string;
+  /** 1-based starting line number, when known. */
+  line?: number | null;
+  /** Optional 1-based ending line number. */
+  endLine?: number | null;
+  /** Optional short explanation of why this location matters. */
+  note?: string;
+}
+
 export interface RepoBriefing {
   /** One-paragraph plain-language answer to "what is this project?". */
   summary: string;
   /** Lighter restatement of the pitch, shown as the card's description. */
   description: string;
+  /** Explicit statement of purpose derived from code/docs. */
+  purpose?: string;
   /** Framework/language names detected from manifests and file extensions. */
   techStack: string[];
   keyComponents: RepoBriefingComponent[];
   /** How the pieces fit together, in prose. */
   architecture: string;
+  /** Key entry points with file and line references when evidenced. */
+  entryPoints?: RepoBriefingCitation[];
+  /** Supporting file and line citations for claims in the briefing. */
+  citations?: RepoBriefingCitation[];
 }
 
 export interface RepoBriefingComponent {
@@ -422,6 +459,33 @@ export interface RepoBriefingComponent {
   role: string;
   /** Repo-relative paths that evidence the component, when known. */
   paths: string[];
+  /** Structured file:line citations evidencing this component. */
+  citations?: RepoBriefingCitation[];
+}
+
+export type RepoRiskSeverity = "high" | "medium" | "low";
+
+export interface RepoRiskItem {
+  title: string;
+  severity: RepoRiskSeverity;
+  description: string;
+  /** Repo-relative file path. */
+  file: string;
+  /** 1-based starting line number (null if file-level). */
+  line: number | null;
+  /** Optional 1-based ending line number. */
+  endLine?: number | null;
+  /** Suggested remediation or next step. */
+  recommendation?: string;
+}
+
+export interface RepoRiskReport {
+  summary: string;
+  commitSha: string | null;
+  generatedAt: string;
+  /** Always true so UI surfaces clearly label these as AI suggestions. */
+  aiGenerated: true;
+  risks: RepoRiskItem[];
 }
 
 export const issuesTable = pgTable(
@@ -534,6 +598,7 @@ export type CreditReason =
   | "project_creation"
   | "commit_summary"
   | "chat_turn"
+  | "risk_analysis"
   | "claim"
   | "daily_grant";
 

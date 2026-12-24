@@ -91,6 +91,7 @@ const PRELOADED_LANGS = [
   "html",
   "python",
   "bash",
+  "solidity",
   "text",
 ] as const;
 

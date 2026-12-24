@@ -19,6 +19,7 @@ import {
   Code2,
   CornerDownLeft,
   FileCode2,
+  FolderGit2,
   ListTree,
   Loader2,
   MessageSquare,
@@ -34,8 +35,10 @@ import {
   TabsTrigger,
 } from "@/shared/components/ui/tabs";
 import { cn } from "@/shared/lib/utils";
+import { safeMarkdownHref } from "@/shared/lib/url";
 import { trpc } from "@/src/lib/trpc/client";
 import { CHAT_TURN_COST } from "@/src/lib/credits-constants";
+import { describeAskContext } from "./ask-context";
 import { extractOutline, type SymbolKind } from "./outline";
 import type { LineRange } from "./code-surface";
 
@@ -64,10 +67,12 @@ interface AskOutlinePanelProps {
 
 const ASK_MARKDOWN_COMPONENTS: Components = {
   a: ({ href, children, ...props }) => {
-    const isExternal = typeof href === "string" && /^https?:\/\//i.test(href);
+    const safeHref = safeMarkdownHref(href);
+    if (!safeHref) return <span>{children}</span>;
+    const isExternal = /^https?:\/\//i.test(safeHref);
     return (
       <a
-        href={href}
+        href={safeHref}
         target={isExternal ? "_blank" : undefined}
         rel={isExternal ? "noopener noreferrer" : undefined}
         className="text-[var(--gv-wire)] underline decoration-[var(--gv-wire)]/40 underline-offset-2 transition-colors hover:decoration-[var(--gv-wire)]"
@@ -276,9 +281,13 @@ function AskOutlinePanel({
   // Keep conversation scrolled to latest message.
   useEffect(() => {
     if (activeTab !== "ask") return;
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     scrollRef.current?.scrollTo({
       top: scrollRef.current.scrollHeight,
-      behavior: "smooth",
+      behavior: prefersReducedMotion ? "auto" : "smooth",
     });
   }, [activeTab, messages.length, status]);
 
@@ -290,15 +299,11 @@ function AskOutlinePanel({
     [activeFileContent, activeFileLanguage, activeTab, isOpen],
   );
 
-  const rangeLabel = selectedRange
-    ? selectedRange.start === selectedRange.end
-      ? `L${selectedRange.start}`
-      : `L${selectedRange.start}–L${selectedRange.end}`
-    : null;
-
-  const activeFileName = activeFilePath
-    ? activeFilePath.split("/").pop() ?? activeFilePath
-    : null;
+  const askContext = useMemo(
+    () => describeAskContext(activeFilePath, selectedRange),
+    [activeFilePath, selectedRange],
+  );
+  const activeFileName = askContext.fileName;
 
   const canAsk = askDisabledReason === null && !outOfCredits && !isBusy;
 
@@ -342,26 +347,44 @@ function AskOutlinePanel({
           value="ask"
           className="flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
         >
-          {/* Context chip */}
-          {activeFilePath && (
-            <div className="border-border flex shrink-0 items-center gap-1.5 border-b px-3 py-1.5 text-[11px]">
-              <FileCode2 className="text-muted-foreground h-3 w-3 shrink-0" aria-hidden="true" />
-              <span className="text-foreground min-w-0 flex-1 truncate font-mono">
-                {activeFileName}
-                {rangeLabel ? `:${rangeLabel}` : ""}
-              </span>
-              {selectedRange && (
-                <button
-                  type="button"
-                  onClick={onClearRange}
-                  aria-label="Clear selected line range"
-                  className="text-muted-foreground hover:text-foreground cursor-pointer rounded p-0.5"
-                >
-                  <X className="h-3 w-3" aria-hidden="true" />
-                </button>
+          {/* Explicit context chip (always visible: repo, file, or line selection) */}
+          <div
+            role="region"
+            aria-label={`Ask context: ${askContext.label}`}
+            className="border-border flex shrink-0 items-center gap-1.5 border-b px-3 py-1.5 text-[11px]"
+          >
+            {activeFilePath ? (
+              <FileCode2
+                className="text-muted-foreground h-3 w-3 shrink-0"
+                aria-hidden="true"
+              />
+            ) : (
+              <FolderGit2
+                className="text-muted-foreground h-3 w-3 shrink-0"
+                aria-hidden="true"
+              />
+            )}
+            <span className="text-muted-foreground shrink-0">Context:</span>
+            <span
+              title={activeFilePath ?? "Entire repository"}
+              className={cn(
+                "text-foreground min-w-0 flex-1 truncate font-medium",
+                activeFilePath && "font-mono",
               )}
-            </div>
-          )}
+            >
+              {askContext.label}
+            </span>
+            {selectedRange && (
+              <button
+                type="button"
+                onClick={onClearRange}
+                aria-label="Clear selected line range"
+                className="text-muted-foreground hover:text-foreground cursor-pointer rounded p-0.5 transition-colors duration-150 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
 
           {/* Out of credits banner */}
           {outOfCredits && (
@@ -399,62 +422,30 @@ function AskOutlinePanel({
               <div className="space-y-3 pt-2">
                 <p className="text-muted-foreground text-xs leading-relaxed">
                   Ask about{" "}
-                  <span className="text-foreground font-mono">
-                    {activeFileName || "this repository"}
+                  <span
+                    className={cn(
+                      "text-foreground font-medium",
+                      activeFilePath && "font-mono",
+                    )}
+                  >
+                    {askContext.label}
                   </span>
-                  {rangeLabel ? ` (${rangeLabel})` : ""}. Answers cite exact
-                  file paths and lines you can click to highlight.
+                  . Answers cite exact file paths and lines you can click to
+                  highlight.
                 </p>
 
                 <div className="flex flex-col gap-1.5">
-                  {activeFilePath && (
+                  {askContext.suggestions.map((suggestion) => (
                     <button
+                      key={suggestion.label}
                       type="button"
                       disabled={!canAsk}
-                      onClick={() =>
-                        submitQuestion(
-                          selectedRange
-                            ? `Explain lines ${selectedRange.start}-${selectedRange.end} of ${activeFilePath}.`
-                            : `Explain what ${activeFilePath} does and its key functions.`,
-                        )
-                      }
-                      className="border-border hover:bg-accent/50 text-foreground cursor-pointer rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                      onClick={() => submitQuestion(suggestion.prompt)}
+                      className="border-border hover:bg-accent/50 text-foreground cursor-pointer rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      {selectedRange
-                        ? `Explain selected lines (${rangeLabel})`
-                        : "Explain this file"}
+                      {suggestion.label}
                     </button>
-                  )}
-                  {activeFilePath && (
-                    <button
-                      type="button"
-                      disabled={!canAsk}
-                      onClick={() =>
-                        submitQuestion(
-                          `Identify any edge cases, bugs, or subtle risks in ${activeFilePath}${
-                            selectedRange
-                              ? ` lines ${selectedRange.start}-${selectedRange.end}`
-                              : ""
-                          }.`,
-                        )
-                      }
-                      className="border-border hover:bg-accent/50 text-foreground cursor-pointer rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      Find edge cases or bugs
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={!canAsk}
-                    onClick={() =>
-                      submitQuestion(
-                        `How does ${activeFileName || "this module"} fit into the rest of the repository?`,
-                      )
-                    }
-                    className="border-border hover:bg-accent/50 text-foreground cursor-pointer rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    How does this connect to the repo?
-                  </button>
+                  ))}
                 </div>
               </div>
             ) : (
@@ -513,7 +504,7 @@ function AskOutlinePanel({
 
             {isBusy && (
               <div className="text-muted-foreground flex items-center gap-1.5 text-[11px]">
-                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                <Loader2 className="h-3 w-3 motion-safe:animate-spin" aria-hidden="true" />
                 <span>Thinking…</span>
               </div>
             )}
@@ -536,7 +527,11 @@ function AskOutlinePanel({
             }}
             className="border-border shrink-0 border-t p-2.5"
           >
+            <label htmlFor={`code-viewer-ask-input-${projectId}`} className="sr-only">
+              Ask a question about {askContext.label}
+            </label>
             <textarea
+              id={`code-viewer-ask-input-${projectId}`}
               rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -552,9 +547,7 @@ function AskOutlinePanel({
                   ? "No credits remaining"
                   : askDisabledReason
                     ? "Indexing required to ask"
-                    : rangeLabel
-                      ? `Ask about ${rangeLabel}…`
-                      : "Ask about this file…"
+                    : askContext.placeholder
               }
               className="bg-background border-border text-foreground placeholder:text-muted-foreground w-full resize-none rounded-md border px-2.5 py-2 text-xs outline-none focus:ring-1 focus:ring-ring disabled:opacity-50"
             />

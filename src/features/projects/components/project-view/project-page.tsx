@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, usePathname, useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import toast from "react-hot-toast";
@@ -26,7 +26,8 @@ import {
   ProjectActionsProvider,
   useProjectActionController,
 } from "./project-actions";
-import { SectionHeading, InlineError } from "./workspace-ui";
+import { InlineError } from "./workspace-ui";
+import type { FileNavigationRequest } from "./code-viewer";
 import type { ProjectTab } from "@/features/projects/types/project.types";
 import type { ActivityWindow } from "./overview/activity-panel";
 
@@ -64,6 +65,10 @@ export default function ProjectPage() {
   const params = useParams<{ projectId: string }>();
   const projectId = params.projectId;
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [fileRequest, setFileRequest] = useState<FileNavigationRequest | null>(
+    null,
+  );
+  const fileRequestIdRef = useRef(0);
   const [visited, setVisited] = useState<Set<ProjectTab>>(
     () => new Set([activeTab]),
   );
@@ -137,6 +142,63 @@ export default function ProjectPage() {
   );
   const openDetails = useCallback(() => setDetailsOpen(true), []);
   const openFiles = useCallback(() => openSection("files"), [openSection]);
+  const openFile = useCallback(
+    (filePath: string, line?: number | null, endLine?: number | null) => {
+      const normalized = filePath.trim();
+      if (!normalized) {
+        openFiles();
+        return;
+      }
+      const hasLine =
+        typeof line === "number" && Number.isFinite(line) && line >= 1;
+      const startLine = hasLine ? Math.floor(line) : null;
+      const endLineNorm =
+        startLine !== null &&
+        typeof endLine === "number" &&
+        Number.isFinite(endLine) &&
+        Math.floor(endLine) > startLine
+          ? Math.floor(endLine)
+          : startLine;
+      const lineParam =
+        startLine !== null
+          ? endLineNorm !== null && endLineNorm > startLine
+            ? `${startLine}-${endLineNorm}`
+            : `${startLine}`
+          : null;
+      const url = workspaceUrl(
+        pathname,
+        new URLSearchParams(window.location.search),
+        {
+          section: "files",
+          file: normalized,
+          line: lineParam,
+        },
+      );
+      if (url !== `${window.location.pathname}${window.location.search}`) {
+        window.history.pushState(null, "", url);
+      }
+      fileRequestIdRef.current += 1;
+      setFileRequest({
+        id: fileRequestIdRef.current,
+        path: normalized,
+        line:
+          startLine !== null && endLineNorm !== null
+            ? { start: startLine, end: endLineNorm }
+            : null,
+      });
+      setVisited((previous) =>
+        previous.has("files")
+          ? previous
+          : new Set([...previous, "files"]),
+      );
+      requestAnimationFrame(() => {
+        document
+          .getElementById(tabPanelId("files"))
+          ?.focus({ preventScroll: true });
+      });
+    },
+    [openFiles, pathname],
+  );
 
   useEffect(() => {
     const command = (event: Event) => {
@@ -146,6 +208,7 @@ export default function ProjectPage() {
         openSection(detail);
     };
     const shortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
       if (
         target?.closest(
@@ -190,6 +253,7 @@ export default function ProjectPage() {
     );
 
   const isOverview = activeTab === "overview";
+  const isFiles = activeTab === "files";
   const work = insights?.work;
   const railCounts = {
     ...(work
@@ -205,7 +269,11 @@ export default function ProjectPage() {
         projectName={project?.projectName ?? "this project"}
       >
         <div
-          className={`project-workspace bg-background text-foreground min-h-screen ${isOverview ? "project-overview-theme" : ""}`}
+          className={
+            isFiles
+              ? "project-workspace bg-background text-foreground flex h-[100dvh] min-h-[520px] flex-col overflow-hidden"
+              : "project-workspace bg-background text-foreground min-h-screen"
+          }
           data-project-shortcuts
         >
           <ProjectHeader
@@ -216,20 +284,25 @@ export default function ProjectPage() {
             projectId={projectId}
             onOpenCodeViewer={openFiles}
             onOpenDetails={openDetails}
-            embeddingStatus={project?.embeddingStatus}
-            totalFiles={project?.totalFiles}
-            indexedFileCount={project?.indexedFileCount}
-            totalFileCount={project?.totalFileCount}
+            syncStatus={project?.syncStatus}
             lastSyncedAt={project?.lastSyncedAt}
+            createdAt={project?.createdAt}
+            lastSyncError={project?.lastSyncError}
           />
           <SectionRail
             activeTab={activeTab}
             onTabChange={navigate}
             counts={railCounts}
           />
-          <div className="project-content mx-auto max-w-[1280px] px-4 pt-4 pb-12 sm:px-6 lg:px-8">
+          <div
+            className={
+              isFiles
+                ? "project-content flex min-h-0 w-full flex-1 flex-col"
+                : "project-content mx-auto max-w-[1280px] px-4 pt-4 pb-12 sm:px-6 lg:px-8"
+            }
+          >
             {isError && project && (
-              <div className="mb-5">
+              <div className={isFiles ? "shrink-0 px-4 py-2 sm:px-6" : "mb-5"}>
                 <InlineError
                   message="Couldn’t refresh project details. Showing the last available data."
                   onRetry={() => void refetch()}
@@ -237,30 +310,44 @@ export default function ProjectPage() {
                 />
               </div>
             )}
-            <div className="min-w-0">
-              {PROJECT_SECTIONS.map(({ id }) => (
-                <div
-                  key={id}
-                  id={tabPanelId(id)}
-                  role="tabpanel"
-                  aria-labelledby={tabId(id)}
-                  tabIndex={0}
-                  hidden={activeTab !== id}
-                  className="project-section focus-visible:ring-ring min-w-0 focus-visible:ring-2 focus-visible:outline-none"
-                >
-                  {visited.has(id) &&
-                    (isLoading ? (
-                      <>
-                        {id === "overview" ? (
-                          <OverviewSkeleton />
-                        ) : (
-                          <SectionSkeleton />
-                        )}
-                      </>
-                    ) : (
+            <div
+              className={
+                isFiles ? "flex min-h-0 min-w-0 flex-1 flex-col" : "min-w-0"
+              }
+            >
+              {PROJECT_SECTIONS.map(({ id }) => {
+                const isPanelActive = activeTab === id;
+                const isFilesPanel = id === "files";
+                return (
+                  <div
+                    key={id}
+                    id={tabPanelId(id)}
+                    role="tabpanel"
+                    aria-labelledby={tabId(id)}
+                    tabIndex={0}
+                    hidden={!isPanelActive}
+                    className={
+                      !isPanelActive
+                        ? "hidden"
+                        : isFilesPanel
+                          ? "project-section focus-visible:ring-ring flex min-h-0 min-w-0 flex-1 flex-col focus-visible:ring-2 focus-visible:outline-none"
+                          : "project-section focus-visible:ring-ring min-w-0 focus-visible:ring-2 focus-visible:outline-none"
+                    }
+                  >
+                    {visited.has(id) &&
+                      (isLoading ? (
+                        <div className={isFilesPanel ? "p-4 sm:p-6 lg:p-8" : undefined}>
+                          {id === "overview" ? (
+                            <OverviewSkeleton />
+                          ) : (
+                            <SectionSkeleton />
+                          )}
+                        </div>
+                      ) : (
                       <>
                         {id === "overview" && (
                           <OverviewDashboard
+                            projectId={projectId}
                             insights={insights}
                             isInsightsLoading={insightsLoading}
                             isInsightsFetching={insightsFetching}
@@ -270,6 +357,9 @@ export default function ProjectPage() {
                             isPlaceholderData={insightsPlaceholder}
                             onRetryInsights={() => {
                               void refetchInsights();
+                            }}
+                            onRetryDetails={() => {
+                              void refetch();
                             }}
                             githubUrl={project?.githubUrl}
                             onAskAI={actions.askAI}
@@ -291,10 +381,18 @@ export default function ProjectPage() {
                             star={project?.star}
                             forks={project?.forks}
                             totalBranches={project?.totalBranches}
+                            syncStatus={project?.syncStatus}
                             lastSyncedAt={project?.lastSyncedAt}
+                            createdAt={project?.createdAt}
+                            lastSyncError={project?.lastSyncError}
+                            lastSyncedCommitSha={project?.lastSyncedCommitSha}
+                            briefingCommitSha={project?.briefingCommitSha}
+                            riskReport={project?.riskReport ?? null}
+                            riskReportCommitSha={project?.riskReportCommitSha}
                             languages={project?.languages ?? []}
                             briefing={project?.briefing ?? null}
                             onNavigate={openSection}
+                            onOpenFile={openFile}
                           />
                         )}
                         {id === "commits" && (
@@ -313,13 +411,12 @@ export default function ProjectPage() {
                           />
                         )}
                         {id === "files" && (
-                          <div className="space-y-5">
-                            <SectionHeading
-                              title="Repository files"
-                              description="Read the source and explore the files available to AI."
-                            />
-                            <CodeViewer projectId={projectId} />
-                          </div>
+                          <CodeViewer
+                            projectId={projectId}
+                            createdAt={project?.createdAt}
+                            isActive={isFiles}
+                            fileRequest={fileRequest}
+                          />
                         )}
                         {id === "team" && (
                           <TeamTab
@@ -334,8 +431,9 @@ export default function ProjectPage() {
                         )}
                       </>
                     ))}
-                </div>
-              ))}
+                  </div>
+                );
+              })}
             </div>
           </div>
           {project && detailsOpen && (

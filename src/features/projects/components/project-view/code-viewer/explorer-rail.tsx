@@ -19,6 +19,7 @@ import {
 import { Input } from "@/shared/components/ui/input";
 import { cn } from "@/shared/lib/utils";
 import FileTree from "./file-tree";
+import { indexDotTone, indexStateLabel } from "./index-dot";
 import type { TreeNode } from "./utils";
 
 export type ViewerIndexFilter = "all" | "searchable" | "not-indexed";
@@ -123,6 +124,8 @@ function ExplorerRail({
         <button
           type="button"
           onClick={onOpenPalette}
+          aria-label="Quick open file (Cmd+P or Ctrl+P)"
+          title="Quick open (⌘P / Ctrl+P)"
           className={cn(
             "text-muted-foreground hover:text-foreground hover:bg-accent/50 ms-auto flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[11px] whitespace-nowrap transition-colors duration-150 outline-none",
             "focus-visible:ring-ring/70 focus-visible:ring-1 focus-visible:ring-inset",
@@ -228,17 +231,45 @@ function ExplorerRail({
         )}
       </div>
 
-      {/* ─── Footer count ─────────────────────────────────────────────── */}
-      {visibleCount > 0 && (
+      {/* ─── Footer: index dot legend + visible count ────────────────── */}
+      <div className="border-border/60 text-muted-foreground shrink-0 space-y-1 border-t px-2.5 py-1.5 text-[10px]">
         <div
-          aria-label={`${visibleCount} of ${totalCount} files shown`}
-          className="border-border/60 text-muted-foreground/75 shrink-0 border-t px-3 py-1.5 font-mono text-[10px] tabular-nums"
+          aria-label="Index status legend"
+          className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5"
         >
-          {visibleCount === totalCount
-            ? `${totalCount} shown`
-            : `${visibleCount}/${totalCount} shown`}
+          <span className="inline-flex items-center gap-1">
+            <span
+              className={cn("size-1.5 shrink-0 rounded-full", indexDotTone("indexed"))}
+              aria-hidden="true"
+            />
+            Indexed
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span
+              className={cn("size-1.5 shrink-0 rounded-full", indexDotTone("skipped"))}
+              aria-hidden="true"
+            />
+            Skipped
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span
+              className={cn("size-1.5 shrink-0 rounded-full", indexDotTone("not-indexed"))}
+              aria-hidden="true"
+            />
+            {indexStateLabel("not-indexed", indexStatus) ?? "Not indexed"}
+          </span>
         </div>
-      )}
+        {visibleCount > 0 && (
+          <div
+            aria-label={`${visibleCount} of ${totalCount} files shown`}
+            className="text-muted-foreground/75 font-mono tabular-nums"
+          >
+            {visibleCount === totalCount
+              ? `${totalCount} shown`
+              : `${visibleCount}/${totalCount} shown`}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

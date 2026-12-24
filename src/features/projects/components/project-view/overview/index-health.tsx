@@ -34,7 +34,10 @@ export interface IndexHealthCopy {
 
 const TONE_CLASS: Record<HealthTone, { text: string; dot: string }> = {
   ready: { text: "text-gv-moss", dot: "bg-gv-moss" },
-  working: { text: "text-gv-wire", dot: "bg-gv-wire" },
+  working: {
+    text: "text-[var(--ws-accent-text)]",
+    dot: "bg-[var(--ws-accent-text)]",
+  },
   warning: { text: "text-gv-amber", dot: "bg-gv-amber" },
   critical: { text: "text-gv-ember", dot: "bg-gv-ember" },
   idle: { text: "text-muted-foreground", dot: "bg-muted-foreground" },
@@ -291,7 +294,7 @@ function IndexHealth({
           that the index is unusable but not why. */}
       {(status === "failed" || status === "partial") && embeddingError && (
         <p
-          className={`rounded-md border px-2.5 py-2 text-xs leading-relaxed break-words ${status === "failed" ? "text-gv-ember bg-gv-ember/5 border-gv-ember/20" : "text-muted-foreground border-border bg-muted/30"}`}
+          className={`rounded-md border px-2.5 py-2 text-xs leading-relaxed break-words ${status === "failed" ? "text-gv-ember bg-[var(--ws-bad-bg)] border-[var(--ws-bad-border)]" : "text-muted-foreground border-border bg-[var(--ws-surface-inset)]"}`}
         >
           {embeddingError}
         </p>

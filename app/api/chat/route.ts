@@ -725,10 +725,15 @@ export async function POST(req: Request) {
                       .map((line, i) => `${start + i}: ${line}`)
                       .join("\n")
                       .slice(0, 12_000);
+                    const safeFileName = focusedFile.fileName.replace(
+                      /[\r\n\u0000-\u001f]+/g,
+                      " ",
+                    );
                     const rangeLabel = lineRange
-                      ? `${focusedFile.fileName}:${start}-${end}`
-                      : focusedFile.fileName;
-                    systemPrompt += `\n\nFOCUSED CODE (${rangeLabel}):\nWhen citing code, prefer exact \`path:line\` format (for example \`${focusedFile.fileName}:${start}\`).\n${fenceContext(slice)}`;
+                      ? `${safeFileName}:${start}-${end}`
+                      : safeFileName;
+                    const focusedBlock = `FOCUSED CODE (${rangeLabel}):\n${slice}`;
+                    systemPrompt += `\n\nWhen citing focused code, prefer exact \`path:line\` format.\n${fenceContext(focusedBlock)}${UNTRUSTED_DATA_DELIMITER}`;
                     if (!relatedFiles.includes(focusedFile.fileName)) {
                       relatedFiles = [focusedFile.fileName, ...relatedFiles];
                     }

@@ -81,6 +81,18 @@ const JAVA_PATTERNS: ReadonlyArray<{ kind: SymbolKind; regex: RegExp }> = [
   },
 ];
 
+const SOLIDITY_PATTERNS: ReadonlyArray<{ kind: SymbolKind; regex: RegExp }> = [
+  { kind: "class", regex: /^\s*(?:abstract\s+)?contract\s+([A-Za-z_]\w*)\b/ },
+  { kind: "interface", regex: /^\s*interface\s+([A-Za-z_]\w*)\b/ },
+  { kind: "class", regex: /^\s*library\s+([A-Za-z_]\w*)\b/ },
+  { kind: "function", regex: /^\s*function\s+([A-Za-z_]\w*)\s*\(/ },
+  { kind: "method", regex: /^\s*modifier\s+([A-Za-z_]\w*)\b/ },
+  { kind: "type", regex: /^\s*struct\s+([A-Za-z_]\w*)\b/ },
+  { kind: "enum", regex: /^\s*enum\s+([A-Za-z_]\w*)\b/ },
+  { kind: "type", regex: /^\s*(?:event|error)\s+([A-Za-z_]\w*)\s*\(/ },
+  { kind: "method", regex: /^\s*(constructor)\s*\(/ },
+];
+
 function patternsForLanguage(language: string) {
   switch (language.toLowerCase()) {
     case "typescript":
@@ -97,6 +109,8 @@ function patternsForLanguage(language: string) {
     case "java":
     case "kotlin":
       return JAVA_PATTERNS;
+    case "solidity":
+      return SOLIDITY_PATTERNS;
     default:
       return [];
   }

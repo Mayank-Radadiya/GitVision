@@ -11,6 +11,7 @@ import {
   projectRenameSchema,
   projectCommitsSchema,
   generateAiSummarySchema,
+  analyzeRisksSchema,
 } from "@/src/lib/validation/schemas";
 import { enforceLimits } from "@/src/lib/rate-limit";
 import { createProjectService } from "./services/projectService";
@@ -207,6 +208,23 @@ export const projectRouter = createTRPCRouter({
         input.projectId,
         input.commitId,
         ctx.userId,
+      );
+    }),
+
+  analyzeRisks: protectedProcedure
+    .input(analyzeRisksSchema)
+    .mutation(async ({ input, ctx }) => {
+      const rl = await enforceLimits("riskAnalysis", ctx.userId, ctx.req);
+      if (!rl.allowed) {
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message: "Risk analysis limit reached. Please try again later.",
+        });
+      }
+      return projectService.analyzeProjectRisks(
+        input.projectId,
+        ctx.userId,
+        input.force,
       );
     }),
 

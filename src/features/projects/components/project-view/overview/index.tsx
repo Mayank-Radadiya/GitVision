@@ -1,19 +1,25 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useState } from "react";
 import { AlertCircle } from "lucide-react";
+import toast from "react-hot-toast";
 import { Button } from "@/shared/components/ui/button";
 import { formatCount } from "@/shared/lib/format";
-import type { LanguageEntry, RepoBriefing } from "@/db/schema";
+import { trpc } from "@/src/lib/trpc/client";
+import type {
+  LanguageEntry,
+  RepoBriefing,
+  RepoRiskReport,
+} from "@/db/schema";
 import type { ProjectTab } from "@/features/projects/types/project.types";
 import { AiIntelligenceStrip } from "./ai-intelligence-strip";
 import { ActivityPanel, type ActivityWindow } from "./activity-panel";
-import { MetricStrip, type MetricStripData } from "./metric-strip";
 import { ReadinessPanel } from "./readiness-panel";
 import { type WorkSummary } from "./work-items";
 import { Composition } from "./composition";
 import { TopContributors, type ContributorRowData } from "./top-contributors";
 import { RepoBriefingSection } from "./repo-briefing";
+import { RiskAnalysisSection } from "./risk-analysis-section";
 import { RecentActivity, type RecentCommit } from "./recent-activity";
 
 export interface OverviewInsights {
@@ -39,6 +45,7 @@ export interface OverviewInsights {
 }
 
 export interface OverviewDashboardProps {
+  projectId?: string;
   githubUrl?: string;
   onAskAI?: () => void;
   onAskAIWithPrompt?: (prompt: string) => void;
@@ -47,15 +54,15 @@ export interface OverviewDashboardProps {
   isSyncing?: boolean;
   onOpenDetails?: () => void;
   onRetryInsights?: () => void;
+  onRetryDetails?: () => void;
   isPlaceholderData?: boolean;
   insights: OverviewInsights | undefined;
   isInsightsLoading: boolean;
   isInsightsFetching: boolean;
   /**
    * The insights aggregate failed. It is kept separate from "no insights yet"
-   * because the two degrade very differently: `project.getDetails` succeeded, so
-   * index health, the briefing and the repository vitals are all still true and
-   * still worth showing. Only the insight-derived bands go dark.
+   * because `project.getDetails` succeeded, so index health, the briefing and
+   * repository status are still valid.
    */
   insightsError?: boolean;
   window: ActivityWindow;
@@ -75,14 +82,32 @@ export interface OverviewDashboardProps {
   star?: number | null;
   forks?: number | null;
   totalBranches?: number | null;
+  syncStatus?: string | null;
   lastSyncedAt?: Date | string | null;
+  createdAt?: Date | string | null;
+  lastSyncError?: string | null;
+  lastSyncedCommitSha?: string | null;
+  briefingCommitSha?: string | null;
+  riskReport?: RepoRiskReport | null;
+  riskReportCommitSha?: string | null;
+  creditsRemaining?: number | null;
+  isAnalyzingRisks?: boolean;
+  riskError?: string | null;
+  riskErrorCode?: string | null;
+  onRunRiskAnalysis?: (force: boolean) => void;
   languages: LanguageEntry[];
   briefing: RepoBriefing | null | undefined;
 
   onNavigate?: (tab: ProjectTab) => void;
+  onOpenFile?: (
+    path: string,
+    line?: number | null,
+    endLine?: number | null,
+  ) => void;
 }
 
 function OverviewDashboard({
+  projectId,
   insights,
   isInsightsLoading,
   isInsightsFetching,
@@ -102,10 +127,23 @@ function OverviewDashboard({
   star,
   forks,
   totalBranches,
+  syncStatus,
   lastSyncedAt,
+  createdAt,
+  lastSyncError,
+  lastSyncedCommitSha,
+  briefingCommitSha,
+  riskReport,
+  riskReportCommitSha,
+  creditsRemaining = null,
+  isAnalyzingRisks = false,
+  riskError = null,
+  riskErrorCode = null,
+  onRunRiskAnalysis,
   languages,
   briefing,
   onNavigate,
+  onOpenFile,
   githubUrl,
   onAskAI,
   onAskAIWithPrompt,
@@ -114,8 +152,11 @@ function OverviewDashboard({
   isSyncing,
   onOpenDetails,
   onRetryInsights,
+  onRetryDetails,
   isPlaceholderData,
 }: OverviewDashboardProps) {
+  void projectId;
+
   const work = insights?.work;
   const insightsFailed = insightsError === true && insights === undefined;
   const servedWindow = insights?.days;
@@ -124,24 +165,16 @@ function OverviewDashboard({
       ? servedWindow
       : window;
   const series = insights?.series ?? [];
-  const metricData: MetricStripData = {
-    commitsInWindow: insights?.totals?.commitsInWindow,
-    days: displayedWindow,
-    totalFiles,
-    indexedFiles: indexedFileCount,
-    work,
-  };
-  const hasExtendedBriefing = Boolean(
-    briefing &&
-    (briefing.techStack.length > 0 ||
-      briefing.description ||
-      briefing.architecture ||
-      briefing.keyComponents.length > 0),
-  );
+  const recentCommits = insights?.recentCommits ?? [];
+  const contributors = insights?.contributors ?? [];
+  const commitsEmpty =
+    !isInsightsLoading && !insightsFailed && recentCommits.length === 0;
+  const contributorsEmpty =
+    !isInsightsLoading && !insightsFailed && contributors.length === 0;
   const showLanguages = languages.length > 0;
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="min-w-0 space-y-6">
       {isPlaceholderData && (
         <p role="status" className="sr-only">
           Loading the {window}-day view. Showing the previous {displayedWindow}
@@ -152,13 +185,13 @@ function OverviewDashboard({
       {insightsError && (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-3 rounded-lg border border-[var(--ws-warn-border)] bg-[var(--ws-warn-bg)] px-4 py-3 text-sm"
+          className="flex flex-wrap items-center gap-3 rounded-[var(--gv-radius-md)] border border-[var(--ws-warn-border)] bg-[var(--ws-warn-bg)] px-4 py-2.5 text-sm"
         >
           <AlertCircle
             className="text-gv-amber size-4 shrink-0"
             aria-hidden="true"
           />
-          <p className="text-foreground min-w-0 flex-1 text-xs sm:text-sm">
+          <p className="text-foreground min-w-0 flex-1 text-xs">
             {insights
               ? "Insights could not be refreshed. Showing the last available data."
               : "Activity and work insights are unavailable. Repository details are still available."}
@@ -169,6 +202,7 @@ function OverviewDashboard({
               size="sm"
               onClick={onRetryInsights}
               disabled={isInsightsFetching}
+              className="h-7 rounded-[var(--gv-radius-md)] text-xs"
             >
               {isInsightsFetching ? "Retrying…" : "Try again"}
             </Button>
@@ -176,6 +210,7 @@ function OverviewDashboard({
         </div>
       )}
 
+      {/* Primary block: free-text Ask box + 4 repo-grounded prompts */}
       <AiIntelligenceStrip
         embeddingStatus={embeddingStatus}
         indexedFileCount={indexedFileCount}
@@ -184,11 +219,11 @@ function OverviewDashboard({
         embeddingProgress={embeddingProgress}
         embeddingError={embeddingError}
         lastEmbeddingAttempt={lastEmbeddingAttempt}
-        lastSyncedAt={lastSyncedAt}
         chunks={insights?.index?.chunks}
         tokens={insights?.index?.tokens ?? estimatedTokens}
         languages={languages}
         briefing={briefing}
+        creditsRemaining={creditsRemaining}
         isLoading={isInsightsLoading && !embeddingStatus}
         onAskAI={onAskAI}
         onAskAIWithPrompt={onAskAIWithPrompt}
@@ -198,33 +233,201 @@ function OverviewDashboard({
         onNavigate={onNavigate}
       />
 
-      <MetricStrip
-        data={metricData}
-        isLoading={isInsightsLoading}
-        onNavigate={onNavigate}
-      />
+      {/* 12-column Overview: Main narrative (8 cols) + Single status panel (4 cols) */}
+      <div className="project-overview-layout">
+        <div className="project-overview-main-col min-w-0 space-y-6">
+          <RepoBriefingSection
+            briefing={briefing}
+            embeddingStatus={embeddingStatus}
+            briefingCommitSha={briefingCommitSha}
+            lastSyncedCommitSha={lastSyncedCommitSha}
+            onRetry={onRetryDetails}
+            onOpenFile={onOpenFile}
+          />
 
-      <div className="project-overview-main">
-        <ActivityPanel
-          series={series}
-          prior={insights?.priorSeries}
-          summary={insights?.totals}
-          days={displayedWindow}
-          requestedDays={window}
-          onWindowChange={onWindowChange}
-          onRefresh={onRetryInsights}
-          onOpenCommits={onNavigate ? () => onNavigate("commits") : undefined}
-          isLoading={isInsightsLoading}
-          isFetching={isInsightsFetching}
-          hasFailed={insightsFailed}
-        />
+          <RiskAnalysisSection
+            riskReport={riskReport}
+            riskReportCommitSha={riskReportCommitSha}
+            lastSyncedCommitSha={lastSyncedCommitSha}
+            creditsRemaining={creditsRemaining}
+            totalFiles={totalFiles}
+            isRunning={isAnalyzingRisks}
+            error={riskError}
+            errorCode={riskErrorCode}
+            onRunAnalysis={onRunRiskAnalysis}
+            onSync={onSync}
+            onOpenFile={onOpenFile}
+            className="border-border border-t pt-6"
+          />
 
+          <ActivityPanel
+            series={series}
+            prior={insights?.priorSeries}
+            summary={insights?.totals}
+            days={displayedWindow}
+            requestedDays={window}
+            lastActivityAt={insights?.lastActivityAt}
+            onWindowChange={onWindowChange}
+            onRefresh={onRetryInsights}
+            onOpenCommits={onNavigate ? () => onNavigate("commits") : undefined}
+            isLoading={isInsightsLoading}
+            isFetching={isInsightsFetching}
+            hasFailed={insightsFailed}
+            className="border-border border-t pt-6"
+          />
+
+          {/* Recent commits — collapses to a compact single line when empty */}
+          <section
+            aria-labelledby="recent-activity-heading"
+            className="border-border min-w-0 border-t pt-6"
+          >
+            {commitsEmpty ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <h2
+                  id="recent-activity-heading"
+                  className="text-foreground text-sm font-semibold tracking-tight"
+                >
+                  Recent commits
+                </h2>
+                <span className="text-muted-foreground mr-auto">
+                  No synced commits yet
+                </span>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate("commits")}
+                    className="font-medium text-[var(--ws-accent-text)] hover:underline"
+                  >
+                    View commits
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                  <h2
+                    id="recent-activity-heading"
+                    className="text-base font-semibold tracking-tight"
+                  >
+                    Recent commits
+                  </h2>
+                  {totalCommits != null && totalCommits > 0 && (
+                    <span className="text-muted-foreground text-xs tabular-nums">
+                      {formatCount(totalCommits)} all time
+                    </span>
+                  )}
+                </div>
+                <RecentActivity
+                  commits={recentCommits}
+                  githubUrl={githubUrl}
+                  isLoading={isInsightsLoading && !insights?.recentCommits}
+                  hasFailed={insightsFailed}
+                  onViewAll={
+                    onNavigate ? () => onNavigate("commits") : undefined
+                  }
+                />
+              </>
+            )}
+          </section>
+
+          {/* Contributors + Languages — collapse cleanly when empty */}
+          <div className="project-overview-secondary border-border border-t pt-6">
+            <section
+              aria-labelledby="contributors-heading"
+              className="min-w-0"
+            >
+              {contributorsEmpty ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <h2
+                    id="contributors-heading"
+                    className="text-foreground text-sm font-semibold tracking-tight"
+                  >
+                    Contributors{" "}
+                    <span className="text-muted-foreground font-mono text-xs font-normal">
+                      {displayedWindow}d
+                    </span>
+                  </h2>
+                  <span className="text-muted-foreground mr-auto">
+                    No activity in {displayedWindow}d
+                    {totalContributors != null && totalContributors > 0
+                      ? ` · ${formatCount(totalContributors)} all time`
+                      : ""}
+                  </span>
+                  {onNavigate && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate("team")}
+                      className="font-medium text-[var(--ws-accent-text)] hover:underline"
+                    >
+                      View contributors
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <h2
+                    id="contributors-heading"
+                    className="mb-3 text-base font-semibold tracking-tight"
+                  >
+                    Contributors{" "}
+                    <span className="text-muted-foreground ml-1 font-mono text-xs font-normal">
+                      {displayedWindow}d
+                    </span>
+                  </h2>
+                  <TopContributors
+                    totalCommitsInWindow={insights?.totals?.commitsInWindow}
+                    totalContributors={totalContributors}
+                    contributors={contributors}
+                    windowLabel={`the last ${displayedWindow} days`}
+                    isLoading={isInsightsLoading && !insights?.contributors}
+                    hasFailed={insightsFailed}
+                    onOpenTeam={
+                      onNavigate ? () => onNavigate("team") : undefined
+                    }
+                  />
+                </>
+              )}
+            </section>
+
+            {showLanguages && (
+              <section
+                aria-labelledby="composition-heading"
+                className="min-w-0"
+              >
+                <h2
+                  id="composition-heading"
+                  className="mb-3 text-base font-semibold tracking-tight"
+                >
+                  Languages
+                </h2>
+                <Composition
+                  languages={languages}
+                  fileCounts={insights?.fileLanguages ?? []}
+                />
+              </section>
+            )}
+          </div>
+        </div>
+
+        {/* Single calm side panel answering "Is it up to date? What's in it?" */}
         <ReadinessPanel
           work={work}
           isWorkLoading={isInsightsLoading && !work}
           workFailed={insightsFailed}
           onNavigate={onNavigate}
           onOpenDetails={onOpenDetails}
+          embeddingStatus={embeddingStatus}
+          indexedFileCount={indexedFileCount}
+          totalFileCount={totalFileCount}
+          totalFiles={totalFiles}
+          embeddingProgress={embeddingProgress}
+          embeddingError={embeddingError}
+          chunks={insights?.index?.chunks}
+          tokens={insights?.index?.tokens ?? estimatedTokens}
+          syncStatus={syncStatus}
+          lastSyncedAt={lastSyncedAt}
+          createdAt={createdAt}
+          lastSyncError={lastSyncError}
           star={star}
           forks={forks}
           totalBranches={totalBranches}
@@ -233,88 +436,111 @@ function OverviewDashboard({
           lastActivityAt={insights?.lastActivityAt}
         />
       </div>
-
-      <div className="project-overview-secondary">
-        <section
-          aria-labelledby="recent-activity-heading"
-          className="project-overview-card min-w-0 p-4 sm:p-5"
-        >
-          <h2
-            id="recent-activity-heading"
-            className="text-base font-semibold tracking-tight"
-          >
-            Recent commits
-          </h2>
-          <p className="text-muted-foreground mt-1 mb-3 text-xs">
-            {totalCommits == null
-              ? "Latest changes in the synced history"
-              : `${formatCount(totalCommits)} repository commits reported by GitHub, all time`}
-          </p>
-          <RecentActivity
-            commits={insights?.recentCommits ?? []}
-            githubUrl={githubUrl}
-            isLoading={isInsightsLoading && !insights?.recentCommits}
-            hasFailed={insightsFailed}
-            onViewAll={onNavigate ? () => onNavigate("commits") : undefined}
-          />
-        </section>
-
-        <section
-          aria-labelledby="contributors-heading"
-          className="project-overview-card min-w-0 p-4 sm:p-5"
-        >
-          <h2
-            id="contributors-heading"
-            className="mb-3 text-base font-semibold tracking-tight"
-          >
-            Contributors{" "}
-            <span className="text-muted-foreground ml-1 font-mono text-xs font-normal">
-              {displayedWindow}d
-            </span>
-          </h2>
-          <TopContributors
-            totalCommitsInWindow={insights?.totals?.commitsInWindow}
-            totalContributors={totalContributors}
-            contributors={insights?.contributors ?? []}
-            windowLabel={`the last ${displayedWindow} days`}
-            isLoading={isInsightsLoading && !insights?.contributors}
-            hasFailed={insightsFailed}
-            onOpenTeam={onNavigate ? () => onNavigate("team") : undefined}
-          />
-        </section>
-      </div>
-
-      {(showLanguages || hasExtendedBriefing) && (
-        <div className="project-overview-secondary">
-          {showLanguages && (
-            <section
-              aria-labelledby="composition-heading"
-              className="project-overview-card min-w-0 p-4 sm:p-5"
-            >
-              <h2
-                id="composition-heading"
-                className="mb-3 text-base font-semibold tracking-tight"
-              >
-                Languages
-              </h2>
-              <Composition
-                languages={languages}
-                fileCounts={insights?.fileLanguages ?? []}
-              />
-            </section>
-          )}
-          {hasExtendedBriefing && (
-            <RepoBriefingSection
-              briefing={briefing}
-              embeddingStatus={embeddingStatus}
-              hideSummary={Boolean(briefing?.summary)}
-              className="project-overview-card"
-            />
-          )}
-        </div>
-      )}
     </div>
   );
 }
+function pickFresherRiskReport(
+  local: { report: RepoRiskReport; commitSha: string | null } | null,
+  remote: RepoRiskReport | null | undefined,
+  remoteCommitSha: string | null | undefined,
+): { report: RepoRiskReport | null | undefined; commitSha: string | null | undefined } {
+  if (!local) return { report: remote, commitSha: remoteCommitSha };
+  if (!remote) return { report: local.report, commitSha: local.commitSha };
+  const localTime = Date.parse(local.report.generatedAt ?? "");
+  const remoteTime = Date.parse(remote.generatedAt ?? "");
+  if (
+    Number.isFinite(remoteTime) &&
+    (!Number.isFinite(localTime) || remoteTime > localTime)
+  ) {
+    return { report: remote, commitSha: remoteCommitSha };
+  }
+  return { report: local.report, commitSha: local.commitSha };
+}
+
+function ConnectedOverviewDashboard(props: OverviewDashboardProps) {
+  const { projectId, lastSyncedCommitSha, riskReport, riskReportCommitSha } =
+    props;
+  const utils = trpc.useUtils();
+  const creditsQuery = trpc.project.getCredits.useQuery(undefined, {
+    staleTime: 60 * 1000,
+    enabled: Boolean(projectId),
+  });
+  const [riskError, setRiskError] = useState<{
+    projectId: string | undefined;
+    message: string;
+    code: string | null;
+  } | null>(null);
+  const [latestRiskState, setLatestRiskState] = useState<{
+    projectId: string | undefined;
+    report: RepoRiskReport;
+    commitSha: string | null;
+  } | null>(null);
+
+  const analyzeRisks = trpc.project.analyzeRisks.useMutation({
+    retry: false,
+    onSuccess: (result, variables) => {
+      setRiskError((prev) =>
+        prev?.projectId === variables.projectId ? null : prev,
+      );
+      setLatestRiskState({
+        projectId: variables.projectId,
+        report: result.report,
+        commitSha: result.report.commitSha ?? lastSyncedCommitSha ?? null,
+      });
+      void utils.project.getDetails.invalidate({
+        projectId: variables.projectId,
+      });
+      void utils.project.getCredits.invalidate();
+      toast.success(
+        result.cached
+          ? "Loaded cached risk analysis"
+          : "Risk analysis complete",
+      );
+    },
+    onError: (err, variables) => {
+      setRiskError({
+        projectId: variables.projectId,
+        message: err.message || "Couldn’t run risk analysis right now.",
+        code: err.data?.code ?? null,
+      });
+      void utils.project.getCredits.invalidate();
+    },
+  });
+
+  const scopedRiskState =
+    latestRiskState?.projectId === projectId ? latestRiskState : null;
+  const chosenRisk = pickFresherRiskReport(
+    scopedRiskState,
+    riskReport,
+    riskReportCommitSha,
+  );
+  const scopedRiskError = riskError?.projectId === projectId ? riskError : null;
+  const isAnalyzingForProject =
+    analyzeRisks.isPending && analyzeRisks.variables?.projectId === projectId;
+  const creditsRemaining =
+    typeof creditsQuery.data === "number" ? creditsQuery.data : null;
+
+  return (
+    <OverviewDashboard
+      {...props}
+      riskReport={chosenRisk.report}
+      riskReportCommitSha={chosenRisk.commitSha}
+      creditsRemaining={props.creditsRemaining ?? creditsRemaining}
+      isAnalyzingRisks={props.isAnalyzingRisks ?? isAnalyzingForProject}
+      riskError={props.riskError ?? scopedRiskError?.message ?? null}
+      riskErrorCode={props.riskErrorCode ?? scopedRiskError?.code ?? null}
+      onRunRiskAnalysis={
+        props.onRunRiskAnalysis ??
+        (projectId
+          ? (force) => {
+              setRiskError(null);
+              analyzeRisks.mutate({ projectId, force });
+            }
+          : undefined)
+      }
+    />
+  );
+}
+
 export { OverviewDashboard };
-export default memo(OverviewDashboard);
+export default memo(ConnectedOverviewDashboard);

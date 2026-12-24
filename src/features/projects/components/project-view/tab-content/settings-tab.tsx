@@ -6,6 +6,7 @@ import EditableProjectName from "../editable-project-name";
 import type { WorkspaceProject } from "../workspace-types";
 import { useProjectActions } from "../project-actions";
 import { ProjectPanel, PanelHeading, SectionHeading } from "../workspace-ui";
+import { safeExternalUrl } from "@/shared/lib/url";
 
 export default function SettingsTab({
   project,
@@ -13,6 +14,7 @@ export default function SettingsTab({
   project: WorkspaceProject;
 }) {
   const actions = useProjectActions();
+  const repoHref = safeExternalUrl(project.githubUrl, { stripGitSuffix: true });
   return (
     <div className="max-w-3xl space-y-5">
       <SectionHeading
@@ -40,16 +42,18 @@ export default function SettingsTab({
         />
         <p className="text-sm break-all">{project.githubUrl}</p>
         <div className="mt-5 flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" asChild>
-            <a
-              href={project.githubUrl.replace(/\.git$/, "")}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <ExternalLink className="size-3.5" />
-              Open repository
-            </a>
-          </Button>
+          {repoHref && (
+            <Button variant="outline" size="sm" asChild>
+              <a
+                href={repoHref}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLink className="size-3.5" />
+                Open repository
+              </a>
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -57,7 +61,7 @@ export default function SettingsTab({
             onClick={actions.syncProject}
           >
             {actions.syncing ? (
-              <Loader2 className="size-3.5 animate-spin" />
+              <Loader2 className="size-3.5 motion-safe:animate-spin" />
             ) : (
               <RefreshCw className="size-3.5" />
             )}

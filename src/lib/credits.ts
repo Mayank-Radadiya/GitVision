@@ -61,6 +61,7 @@ export {
   PROJECT_CREATION_COST,
   CHAT_TURN_COST,
   COMMIT_SUMMARY_COST,
+  RISK_ANALYSIS_COST,
   SIGNUP_CREDIT_GRANT,
 } from "./credits-constants";
 

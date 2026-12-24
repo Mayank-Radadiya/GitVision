@@ -244,13 +244,15 @@ describe("describeSyncFreshness", () => {
   const hoursAgo = (hours: number) =>
     describeSyncFreshness(new Date(now.getTime() - hours * 3_600_000), now);
 
-  it("warns only once a sync is genuinely old", () => {
-    // Amber here means the index may be out of date. Used too eagerly it trains
-    // the reader to ignore it, and a project synced nine hours ago is normal.
+  it("warns only once a sync is genuinely old (30-day unified threshold)", () => {
+    // Amber here means the index may be out of date. Delegates to
+    // `resolveProjectSyncStatus`, which uses the same 30-day window as the
+    // dashboard and the nightly Inngest resync cron.
     expect(hoursAgo(0.5).freshness).toBe("fresh");
     expect(hoursAgo(9).freshness).toBe("recent");
-    expect(hoursAgo(30).freshness).toBe("stale");
-    expect(hoursAgo(30).className).toContain("gv-amber");
+    expect(hoursAgo(30).freshness).toBe("recent");
+    expect(hoursAgo(31 * 24).freshness).toBe("stale");
+    expect(hoursAgo(31 * 24).className).toContain("gv-amber");
   });
 });
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { memo } from "react";
+import dynamic from "next/dynamic";
 import { motion } from "framer-motion";
 import {
   ArrowDownRight,
@@ -11,10 +12,26 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
-import { formatCount, formatDelta } from "@/shared/lib/format";
+import {
+  formatCount,
+  formatDate,
+  formatDelta,
+  formatRelativeShort,
+} from "@/shared/lib/format";
 import { Button } from "@/shared/components/ui/button";
 import { Skeleton } from "@/shared/components/ui/skeleton";
-import { ActivityChart, type ActivityPoint } from "../charts/activity-chart";
+import type { ActivityPoint } from "../charts/activity-chart";
+import { useNow } from "./use-now";
+
+const ActivityChart = dynamic(
+  () => import("../charts/activity-chart").then((mod) => mod.ActivityChart),
+  {
+    ssr: false,
+    loading: () => (
+      <Skeleton className="h-[204px] w-full rounded-[var(--gv-radius-md)]" />
+    ),
+  },
+);
 
 export const ACTIVITY_WINDOWS = [7, 30, 90] as const;
 export type ActivityWindow = (typeof ACTIVITY_WINDOWS)[number];
@@ -58,6 +75,27 @@ export function describeTrend(summary: ActivitySummary): {
   };
 }
 
+const MS_90_DAYS = 90 * 24 * 60 * 60 * 1000;
+
+export function shouldOffer90dWindow(input: {
+  requestedDays: ActivityWindow;
+  lastActivityAt?: Date | string | null;
+  priorCount: number;
+  now: Date | null;
+}): boolean {
+  if (input.requestedDays === 90) return false;
+  // Prior window of 7d or 30d sits wholly inside 90d, so non-zero prior commits
+  // are guaranteed to appear when expanding to 90d.
+  if (input.priorCount > 0 && input.requestedDays <= 30) return true;
+  if (!input.lastActivityAt || !input.now) return false;
+  const lastDate =
+    input.lastActivityAt instanceof Date
+      ? input.lastActivityAt
+      : new Date(input.lastActivityAt);
+  if (Number.isNaN(lastDate.getTime())) return false;
+  return input.now.getTime() - lastDate.getTime() <= MS_90_DAYS;
+}
+
 const TREND_ICON = {
   up: ArrowUpRight,
   down: ArrowDownRight,
@@ -72,12 +110,16 @@ interface ActivityPanelProps {
   summary?: ActivitySummary;
   days: ActivityWindow;
   requestedDays?: ActivityWindow;
+  lastActivityAt?: Date | string | null;
+  /** Optional clock override for deterministic rendering and tests. */
+  now?: Date;
   onWindowChange: (days: ActivityWindow) => void;
   onRefresh?: () => void;
   onOpenCommits?: () => void;
   isLoading?: boolean;
   isFetching?: boolean;
   hasFailed?: boolean;
+  className?: string;
 }
 
 function ActivityPanel({
@@ -86,13 +128,18 @@ function ActivityPanel({
   summary,
   days,
   requestedDays = days,
+  lastActivityAt,
+  now: nowProp,
   onWindowChange,
   onRefresh,
   onOpenCommits,
   isLoading,
   isFetching,
   hasFailed,
+  className,
 }: ActivityPanelProps) {
+  const clockNow = useNow();
+  const effectiveNow = nowProp ?? clockNow;
   const trend = summary ? describeTrend(summary) : null;
   const TrendIcon = trend && TREND_ICON[trend.direction];
   const empty = !series.some((point) => point.commits > 0);
@@ -100,15 +147,25 @@ function ActivityPanel({
     summary?.priorWindowCommits ??
     prior?.reduce((total, point) => total + point.commits, 0) ??
     0;
+  const parsedLastActivity = lastActivityAt
+    ? lastActivityAt instanceof Date
+      ? lastActivityAt
+      : new Date(lastActivityAt)
+    : null;
+  const hasValidLastActivity = Boolean(
+    parsedLastActivity && !Number.isNaN(parsedLastActivity.getTime()),
+  );
+  const offer90d = shouldOffer90dWindow({
+    requestedDays,
+    lastActivityAt: parsedLastActivity,
+    priorCount,
+    now: effectiveNow,
+  });
 
   return (
     <section
       aria-label="Commit activity"
-      className={cn(
-        "project-overview-card",
-        "project-overview-chart",
-        "min-w-0 p-4 sm:p-5",
-      )}
+      className={cn("project-overview-chart min-w-0", className)}
     >
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -132,7 +189,7 @@ function ActivityPanel({
               disabled={isFetching}
               aria-label="Refresh project insights"
               title="Refresh project insights"
-              className="text-muted-foreground size-8 rounded-lg"
+              className="text-muted-foreground size-8 rounded-[var(--gv-radius-md)]"
             >
               <RefreshCw
                 className={cn(
@@ -149,58 +206,56 @@ function ActivityPanel({
       <div
         aria-busy={Boolean(isFetching || isLoading)}
         className={cn(
-          "mt-4 transition-opacity duration-200",
+          "mt-3 transition-opacity duration-150 motion-reduce:transition-none",
           isFetching && !isLoading && "opacity-80",
         )}
       >
         {isLoading ? (
-          <Skeleton className="h-[204px] w-full rounded-lg" />
+          <Skeleton className="h-[204px] w-full rounded-[var(--gv-radius-md)]" />
         ) : hasFailed || (!summary && series.length === 0) ? (
-          <p className="text-muted-foreground rounded-lg bg-[var(--ws-surface-inset)] px-4 py-5 text-xs">
+          <p className="text-muted-foreground rounded-[var(--gv-radius-md)] bg-[var(--ws-surface-inset)] px-3.5 py-4 text-xs">
             Commit activity couldn’t be loaded.
           </p>
         ) : empty ? (
-          <div className="flex flex-wrap items-start gap-3 rounded-lg bg-[var(--ws-surface-inset)] p-3.5 sm:p-4">
-            <span
-              className="bg-card border-border text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-md border"
+          <div className="flex flex-wrap items-center gap-3 rounded-[var(--gv-radius-md)] bg-[var(--ws-surface-inset)] px-3.5 py-3">
+            <CalendarClock
+              className="text-muted-foreground size-4 shrink-0"
               aria-hidden="true"
-            >
-              <CalendarClock className="size-4" />
-            </span>
+            />
             <div className="min-w-0 flex-1">
-              <p className="text-foreground text-sm font-medium">
-                No commits recorded in the last {days} days
+              <p className="text-foreground text-xs font-medium">
+                No recent activity
               </p>
-              {priorCount > 0 && (
-                <p className="text-muted-foreground mt-1 text-xs">
-                  {formatCount(priorCount)}{" "}
-                  {priorCount === 1 ? "commit" : "commits"} landed in the
-                  previous {days} days.
-                </p>
+              <p className="text-muted-foreground mt-0.5 text-xs">
+                {hasValidLastActivity
+                  ? `Last commit ${formatDate(parsedLastActivity!)}${effectiveNow ? ` (${formatRelativeShort(parsedLastActivity!, effectiveNow)})` : ""}.`
+                  : `No commits recorded in the last ${days} days.`}
+                {priorCount > 0 &&
+                  ` ${formatCount(priorCount)} ${priorCount === 1 ? "commit" : "commits"} landed in the previous ${days} days.`}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {offer90d && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onWindowChange(90)}
+                  className="h-7 rounded-[var(--gv-radius-md)] text-xs"
+                >
+                  Switch to 90d
+                </Button>
               )}
-              <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                {requestedDays !== 90 && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => onWindowChange(90)}
-                    className="h-8 rounded-md text-xs"
-                  >
-                    Switch to 90d
-                  </Button>
-                )}
-                {onOpenCommits && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={onOpenCommits}
-                    className="h-8 gap-1 rounded-md text-xs"
-                  >
-                    View commits
-                    <ArrowRight className="size-3" aria-hidden="true" />
-                  </Button>
-                )}
-              </div>
+              {onOpenCommits && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={onOpenCommits}
+                  className="h-7 gap-1 rounded-[var(--gv-radius-md)] text-xs"
+                >
+                  View commits
+                  <ArrowRight className="size-3" aria-hidden="true" />
+                </Button>
+              )}
             </div>
           </div>
         ) : (
@@ -264,7 +319,7 @@ export function ActivityWindowControl({
     <div
       role="group"
       aria-label="Activity window"
-      className="border-border flex rounded-lg border bg-[var(--ws-surface-inset)] p-0.5"
+      className="border-border flex rounded-[var(--gv-radius-md)] border bg-[var(--ws-surface-inset)] p-0.5"
     >
       {ACTIVITY_WINDOWS.map((value) => {
         const active = days === value;
@@ -276,7 +331,7 @@ export function ActivityWindowControl({
             aria-pressed={active}
             onClick={() => onChange(value)}
             className={cn(
-              "relative rounded-md px-2.5 py-1 font-mono text-xs font-medium tabular-nums transition-colors duration-150 disabled:opacity-50",
+              "relative rounded-[var(--gv-radius-sm)] px-2.5 py-1 font-mono text-xs font-medium tabular-nums transition-colors duration-150 disabled:opacity-50 motion-reduce:transition-none",
               active
                 ? "text-foreground"
                 : "text-muted-foreground hover:text-foreground",
@@ -285,8 +340,8 @@ export function ActivityWindowControl({
             {active && (
               <motion.span
                 layoutId="activity-window-pill"
-                className="border-border bg-card absolute inset-0 rounded-md border shadow-xs"
-                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                className="border-border bg-card absolute inset-0 rounded-[var(--gv-radius-sm)] border"
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
               />
             )}
             <span className="relative z-10">{value}d</span>

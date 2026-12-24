@@ -5,19 +5,18 @@
  *
  * Shows:
  * - Active file language, lines, size
- * - Branch count & last synced time
+ * - Branch count (labeled)
  * - Raw stored-file count (`N files`) — MUST remain the single element in the
  *   tree matching `/^\d+ files?$/` for `e2e/ingestion.spec.ts`.
+ *
+ * Sync status / timestamp lives once in `<ProjectStatusBadge />` inside the
+ * page header so status labels never conflict or repeat.
  */
 
-import { memo, useEffect, useState } from "react";
-import { GitBranch, Clock } from "lucide-react";
+import { memo } from "react";
+import { GitBranch } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
-import {
-  formatBytes,
-  formatCount,
-  formatRelativeShort,
-} from "@/shared/lib/format";
+import { formatBytes, formatCount } from "@/shared/lib/format";
 import {
   clampProgress,
   type ViewerStripPresentation,
@@ -32,7 +31,6 @@ interface InstrumentStripProps {
   fileLines?: number | null;
   fileBytes?: number | null;
   totalBranches?: number | null;
-  lastSyncedAt?: Date | string | null;
   progress?: number | null;
   status?: string | null;
   onShowRightPanel: () => void;
@@ -46,17 +44,15 @@ function InstrumentStrip({
   fileLines,
   fileBytes,
   totalBranches,
-  lastSyncedAt,
   progress = null,
   status = null,
   onShowRightPanel,
   className,
 }: InstrumentStripProps) {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
+  const branchCount =
+    typeof totalBranches === "number" && Number.isFinite(totalBranches)
+      ? totalBranches
+      : null;
   const shownProgress = clampProgress(progress);
   const showProgressBar =
     shownProgress !== null &&
@@ -89,21 +85,10 @@ function InstrumentStrip({
       )}
 
       {/* Repository-level metadata */}
-      <span className="hidden shrink-0 items-center gap-1 font-mono tabular-nums md:inline-flex">
-        <GitBranch className="h-3 w-3" aria-hidden="true" />
-        {formatCount(totalBranches ?? 0)}
-      </span>
-      {lastSyncedAt && (
-        <span
-          className="hidden shrink-0 items-center gap-1 font-mono tabular-nums lg:inline-flex"
-          title={
-            mounted
-              ? `Last synced ${new Date(lastSyncedAt).toLocaleString()}`
-              : "Last synced"
-          }
-        >
-          <Clock className="h-3 w-3" aria-hidden="true" />
-          {mounted ? formatRelativeShort(new Date(lastSyncedAt)) : "Synced"}
+      {branchCount !== null && (
+        <span className="hidden shrink-0 items-center gap-1 font-mono tabular-nums md:inline-flex">
+          <GitBranch className="h-3 w-3" aria-hidden="true" />
+          {formatCount(branchCount)} {branchCount === 1 ? "branch" : "branches"}
         </span>
       )}
 

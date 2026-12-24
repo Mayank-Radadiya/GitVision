@@ -60,7 +60,8 @@ export type MeteredScope =
   | "embeddingsRead"
   | "summary"
   | "issuesSync"
-  | "projectResync";
+  | "projectResync"
+  | "riskAnalysis";
 
 export type LimitScope = "user" | "ip" | "daily";
 
@@ -118,6 +119,11 @@ export const LIMITS: Record<
   projectResync: {
     user: { limit: 5, windowSeconds: 3600 },
     ip: { limit: 20, windowSeconds: 3600 },
+  },
+  // 10/hour per user, 60/hour per address for on-demand AI risk reviews.
+  riskAnalysis: {
+    user: { limit: 10, windowSeconds: 3600 },
+    ip: { limit: 60, windowSeconds: 3600 },
   },
 };
 

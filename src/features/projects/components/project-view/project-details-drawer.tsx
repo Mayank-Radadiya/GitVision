@@ -5,7 +5,8 @@ import { useRef } from "react";
 import { X, ExternalLink, Copy, RefreshCw } from "lucide-react";
 import toast from "react-hot-toast";
 import { Button } from "@/shared/components/ui/button";
-import { IndexingStatusBadge } from "./indexing-status-badge";
+import { safeExternalUrl } from "@/shared/lib/url";
+import { ProjectStatusBadge } from "./project-status-badge";
 import EditableProjectName from "./editable-project-name";
 import { useProjectActions } from "./project-actions";
 import type { WorkspaceProject } from "./workspace-types";
@@ -91,12 +92,14 @@ export default function ProjectDetailsDrawer({
                 projectId={project.id}
                 name={project.projectName}
               />
-              <IndexingStatusBadge
-                embeddingStatus={project.embeddingStatus}
-                indexedFileCount={project.indexedFileCount}
-                totalFileCount={project.totalFileCount}
-                totalFiles={project.totalFiles}
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <ProjectStatusBadge
+                  syncStatus={project.syncStatus}
+                  lastSyncedAt={project.lastSyncedAt}
+                  createdAt={project.createdAt}
+                  lastSyncError={project.lastSyncError}
+                />
+              </div>
             </div>
             <dl className="divide-border divide-y">
               {properties.map(([label, value]) => (
@@ -142,16 +145,18 @@ export default function ProjectDetailsDrawer({
             )}
           </div>
           <div className="border-border flex gap-2 border-t p-6">
-            <Button variant="outline" className="flex-1" asChild>
-              <a
-                href={project.githubUrl.replace(/\.git$/, "")}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <ExternalLink />
-                Open GitHub
-              </a>
-            </Button>
+            {safeExternalUrl(project.githubUrl, { stripGitSuffix: true }) && (
+              <Button variant="outline" className="flex-1" asChild>
+                <a
+                  href={safeExternalUrl(project.githubUrl, { stripGitSuffix: true })!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <ExternalLink />
+                  Open GitHub
+                </a>
+              </Button>
+            )}
             <Button
               variant="outline"
               aria-label="Copy repository URL"

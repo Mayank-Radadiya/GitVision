@@ -80,7 +80,7 @@ export function formatViewerStrip(
       : undefined;
 
   return {
-    storedCaption: `${summary.stored} files`,
+    storedCaption: `${summary.stored} ${summary.stored === 1 ? "file" : "files"}`,
     secondaryCaption,
     searchableCaption: `${formatCount(summary.indexed)} searchable`,
     skippedCaption: `${formatCount(summary.skipped)} skipped`,

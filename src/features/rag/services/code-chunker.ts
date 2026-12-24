@@ -76,6 +76,7 @@ export function detectLanguage(filePath: string): string | null {
     vue: "vue",
     svelte: "svelte",
     prisma: "prisma",
+    sol: "solidity",
   };
   return ext ? languageMap[ext] || ext : null;
 }
@@ -204,6 +205,43 @@ function extractImportBlock(code: string, language: string | null): string {
       if (trimmed.startsWith("use ") || trimmed.startsWith("extern crate ")) {
         importLines.push(line);
       } else if (importLines.length > 0 && trimmed !== "") {
+        break;
+      }
+    }
+  } else if (language === "solidity") {
+    let inMultilineImport = false;
+    let inHeaderBlockComment = false;
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (inHeaderBlockComment) {
+        if (trimmed.includes("*/")) inHeaderBlockComment = false;
+        continue;
+      }
+      if (importLines.length === 0) {
+        if (trimmed.startsWith("/*")) {
+          if (!trimmed.includes("*/")) inHeaderBlockComment = true;
+          continue;
+        }
+        if (
+          trimmed === "" ||
+          trimmed.startsWith("//") ||
+          trimmed.startsWith("*") ||
+          trimmed.startsWith("pragma ")
+        ) {
+          continue;
+        }
+      }
+      if (inMultilineImport) {
+        importLines.push(line);
+        if (trimmed.endsWith(";")) inMultilineImport = false;
+        continue;
+      }
+      if (trimmed.startsWith("import ")) {
+        importLines.push(line);
+        if (!trimmed.endsWith(";")) inMultilineImport = true;
+      } else if (trimmed === "" && importLines.length > 0) {
+        importLines.push(line);
+      } else if (importLines.length > 0) {
         break;
       }
     }
@@ -782,6 +820,140 @@ function findRustBoundaries(code: string): Boundary[] {
 }
 
 // ---------------------------------------------------------------------------
+// Solidity boundary detection
+// ---------------------------------------------------------------------------
+
+function findSolidityBoundaries(code: string): Boundary[] {
+  const boundaries: Boundary[] = [];
+  const lines = code.split("\n");
+
+  const topLevelPatterns: Array<{
+    regex: RegExp;
+    type: CodeChunk["type"];
+    nameGroup: number;
+  }> = [
+    {
+      regex: /^\s*(?:abstract\s+)?contract\s+(\w+)\b/,
+      type: "class",
+      nameGroup: 1,
+    },
+    { regex: /^\s*interface\s+(\w+)\b/, type: "interface", nameGroup: 1 },
+    { regex: /^\s*library\s+(\w+)\b/, type: "class", nameGroup: 1 },
+    { regex: /^\s*struct\s+(\w+)\b/, type: "type", nameGroup: 1 },
+    { regex: /^\s*enum\s+(\w+)\b/, type: "type", nameGroup: 1 },
+    { regex: /^\s*function\s+(\w+)\s*\(/, type: "function", nameGroup: 1 },
+  ];
+
+  let currentStart: number | null = null;
+  let currentType: CodeChunk["type"] = "other";
+  let currentName: string | undefined;
+  let braceDepth = 0;
+  let sawBrace = false;
+  let inBlockComment = false;
+  let inString: '"' | "'" | null = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (currentStart === null) {
+      if (inBlockComment) {
+        if (trimmed.includes("*/")) inBlockComment = false;
+        continue;
+      }
+      if (trimmed.startsWith("/*")) {
+        if (!trimmed.includes("*/")) inBlockComment = true;
+        continue;
+      }
+      if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*")) {
+        continue;
+      }
+      for (const p of topLevelPatterns) {
+        const match = line.match(p.regex);
+        if (match) {
+          currentStart = i;
+          currentType = p.type;
+          currentName = match[p.nameGroup];
+          braceDepth = 0;
+          sawBrace = false;
+          break;
+        }
+      }
+    }
+
+    if (currentStart !== null) {
+      let inLineComment = false;
+      for (let j = 0; j < line.length; j++) {
+        const ch = line[j];
+        const next = line[j + 1];
+
+        if (inLineComment) break;
+
+        if (inBlockComment) {
+          if (ch === "*" && next === "/") {
+            inBlockComment = false;
+            j++;
+          }
+          continue;
+        }
+
+        if (inString) {
+          if (ch === "\\") {
+            j++;
+            continue;
+          }
+          if (ch === inString) {
+            inString = null;
+          }
+          continue;
+        }
+
+        if (ch === "/" && next === "/") {
+          inLineComment = true;
+          continue;
+        }
+        if (ch === "/" && next === "*") {
+          inBlockComment = true;
+          j++;
+          continue;
+        }
+        if (ch === '"' || ch === "'") {
+          inString = ch;
+          continue;
+        }
+
+        if (ch === "{") {
+          braceDepth++;
+          sawBrace = true;
+        } else if (ch === "}") {
+          braceDepth = Math.max(0, braceDepth - 1);
+        }
+      }
+      if (sawBrace && braceDepth === 0) {
+        boundaries.push({
+          start: currentStart,
+          end: i,
+          type: currentType,
+          scopeLabel: currentName,
+        });
+        currentStart = null;
+      }
+    }
+  }
+
+  if (currentStart !== null) {
+    boundaries.push({
+      start: currentStart,
+      end: lines.length - 1,
+      type: currentType,
+      scopeLabel: currentName,
+    });
+  }
+
+  return boundaries;
+}
+
+// ---------------------------------------------------------------------------
 // Simple sliding-window fallback
 // ---------------------------------------------------------------------------
 
@@ -948,6 +1120,7 @@ export function chunkCode(
     python: findPythonBoundaries,
     go: findGoBoundaries,
     rust: findRustBoundaries,
+    solidity: findSolidityBoundaries,
   };
 
   const boundaries =

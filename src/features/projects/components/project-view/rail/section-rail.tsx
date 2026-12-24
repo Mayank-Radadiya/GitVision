@@ -55,7 +55,7 @@ function SectionRail({
   return (
     <nav
       aria-label="Project sections"
-      className="project-navigation border-border bg-background/90 sticky top-0 z-20 border-b backdrop-blur-md"
+      className="project-navigation border-border bg-background sticky top-0 z-20 shrink-0 border-b"
     >
       <div className="mx-auto max-w-[1280px] px-4 sm:px-6 lg:px-8">
         <div

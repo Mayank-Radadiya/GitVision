@@ -19,12 +19,12 @@ export const SORT_OPTIONS: ProjectSortOption[] = [
 
 // ─── Thresholds ──────────────────────────────────────────────────────────────
 
-/** Matches `STALE_RESYNC_AFTER_DAYS` in `src/lib/inngest/functions.ts`. */
-export const STALE_RESYNC_AFTER_DAYS = 30;
-export const STALE_RESYNC_AFTER_MS = STALE_RESYNC_AFTER_DAYS * 24 * 60 * 60 * 1000;
-
-/** A never-synced repo is only flagged after its initial 24h window. */
-export const NEVER_SYNCED_GRACE_MS = 24 * 60 * 60 * 1000;
+/** Re-exported from `src/lib/project-status.ts` so UI and cron share one value. */
+export {
+  STALE_RESYNC_AFTER_DAYS,
+  STALE_RESYNC_AFTER_MS,
+  NEVER_SYNCED_GRACE_MS,
+} from "@/src/lib/project-status";
 
 /** Credits threshold for warning/attention state (matches sidebar). */
 export const LOW_CREDITS_THRESHOLD = 20;

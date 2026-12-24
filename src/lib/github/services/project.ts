@@ -134,6 +134,7 @@ export async function createNewProject(
         // is what moves it to `processing`.
         embeddingStatus: INITIAL_INDEXING_STATUS,
         embeddingProgress: 0,
+        syncStatus: "queued",
         createdAt: new Date(),
         updatedAt: new Date(),
       })

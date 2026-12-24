@@ -121,6 +121,60 @@ export function formatDateTime(value: Date | string): string {
   return date ? dateTime.format(date) : "—";
 }
 
+const RELATIVE_UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["year", 31_536_000],
+  ["month", 2_592_000],
+  ["week", 604_800],
+  ["day", 86_400],
+  ["hour", 3_600],
+  ["minute", 60],
+];
+
+const relativeLong = new Intl.RelativeTimeFormat("en-US", {
+  numeric: "auto",
+  style: "long",
+});
+
+const relativeLongAlways = new Intl.RelativeTimeFormat("en-US", {
+  numeric: "always",
+  style: "long",
+});
+
+const relativeNarrow = new Intl.RelativeTimeFormat("en-US", {
+  numeric: "auto",
+  style: "narrow",
+});
+
+const relativeNarrowAlways = new Intl.RelativeTimeFormat("en-US", {
+  numeric: "always",
+  style: "narrow",
+});
+
+function formatWithRelative(
+  value: Date | string,
+  now: Date,
+  formatter: Intl.RelativeTimeFormat,
+  yearFormatter: Intl.RelativeTimeFormat,
+): string {
+  const date = toDate(value);
+  if (!date) return "—";
+  const seconds = Math.trunc((date.getTime() - now.getTime()) / 1000);
+  for (const [unit, size] of RELATIVE_UNITS) {
+    if (Math.abs(seconds) >= size) {
+      // Truncate toward zero so 1.7y (622d) reads "1y ago", never "2y ago".
+      let amount = Math.trunc(seconds / size);
+      // 360d–364d divides to 12 × 30d months; clamp to 11 until a full year passes.
+      if (unit === "month" && Math.abs(amount) > 11) {
+        amount = Math.sign(amount) * 11;
+      }
+      // Use numeric year phrasing ("1y ago" / "1 year ago") instead of "last yr."
+      // so intervals like 622 days next to an explicit date read unambiguously.
+      return (unit === "year" ? yearFormatter : formatter).format(amount, unit);
+    }
+  }
+  return formatter.format(seconds, "second");
+}
+
 /**
  * `3 days ago`, `just now` — `date-fns` does this properly and is already a
  * dependency; this only exists so callers have one import for the whole family.
@@ -129,27 +183,7 @@ export function formatRelative(
   value: Date | string,
   now: Date = new Date(),
 ): string {
-  const date = toDate(value);
-  if (!date) return "—";
-  const seconds = Math.round((date.getTime() - now.getTime()) / 1000);
-  const units: [Intl.RelativeTimeFormatUnit, number][] = [
-    ["year", 31_536_000],
-    ["month", 2_592_000],
-    ["week", 604_800],
-    ["day", 86_400],
-    ["hour", 3_600],
-    ["minute", 60],
-  ];
-  const relative = new Intl.RelativeTimeFormat("en-US", {
-    numeric: "auto",
-    style: "long",
-  });
-  for (const [unit, size] of units) {
-    if (Math.abs(seconds) >= size) {
-      return relative.format(Math.round(seconds / size), unit);
-    }
-  }
-  return relative.format(seconds, "second");
+  return formatWithRelative(value, now, relativeLong, relativeLongAlways);
 }
 
 /** `4h ago` — the dense variant, for table cells and timelines. */
@@ -157,27 +191,7 @@ export function formatRelativeShort(
   value: Date | string,
   now: Date = new Date(),
 ): string {
-  const date = toDate(value);
-  if (!date) return "—";
-  const seconds = Math.round((date.getTime() - now.getTime()) / 1000);
-  const units: [Intl.RelativeTimeFormatUnit, number][] = [
-    ["year", 31_536_000],
-    ["month", 2_592_000],
-    ["week", 604_800],
-    ["day", 86_400],
-    ["hour", 3_600],
-    ["minute", 60],
-  ];
-  const relative = new Intl.RelativeTimeFormat("en-US", {
-    numeric: "auto",
-    style: "narrow",
-  });
-  for (const [unit, size] of units) {
-    if (Math.abs(seconds) >= size) {
-      return relative.format(Math.round(seconds / size), unit);
-    }
-  }
-  return relative.format(seconds, "second");
+  return formatWithRelative(value, now, relativeNarrow, relativeNarrowAlways);
 }
 
 /** `+18%` / `−12%` — signed on purpose: an unsigned "12%" hides which way. */

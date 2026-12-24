@@ -37,6 +37,24 @@ export function indexDotTone(state: FileIndexState | DirectoryIndexState): strin
   }
 }
 
+export function indexStateLabel(
+  state: FileIndexState | DirectoryIndexState,
+  status?: string,
+): "Indexed" | "Skipped" | "Pending" | "Failed" | "Not indexed" | null {
+  switch (state) {
+    case "indexed":
+      return "Indexed";
+    case "skipped":
+      return "Skipped";
+    case "not-indexed":
+      if (status === "processing" || status === "pending") return "Pending";
+      if (status === "failed") return "Failed";
+      return "Not indexed";
+    default:
+      return null;
+  }
+}
+
 function IndexDot({
   state,
   chunks = 0,

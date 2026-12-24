@@ -26,9 +26,16 @@ export function DashboardShell({ children }: DashboardShellProps) {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
-      // Inside /code-viewer/[projectId], Cmd/Ctrl+B toggles the file explorer
-      // rail instead of collapsing the outer dashboard sidebar.
-      if (/^\/code-viewer\/[^/]+/.test(window.location.pathname)) return;
+      // Inside /code-viewer/[projectId] or the project Files workspace tab,
+      // Cmd/Ctrl+B toggles the file explorer rail instead of collapsing the
+      // outer dashboard sidebar.
+      if (
+        /^\/code-viewer\/[^/]+/.test(window.location.pathname) ||
+        (/^\/dashboard\/user-project\/[^/]+/.test(window.location.pathname) &&
+          new URLSearchParams(window.location.search).get("section") === "files")
+      ) {
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
         setIsCollapsed((prev) => !prev);

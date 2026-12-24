@@ -52,6 +52,8 @@ export interface ResyncResult {
   totalSeen: number;
   /** Unchanged files that were neither written nor embedded. */
   unchanged: number;
+  /** Commit SHA extracted from the GitHub tarball prefix, when available. */
+  commitSha?: string | null;
 }
 
 /**
@@ -101,6 +103,7 @@ export async function resyncRepositoryFiles(
     unsafePathCount,
     firstUnsafePath,
     skippedCount,
+    commitSha,
   } = outcome;
 
   // ── Phase 2: write. Nothing above this line touched the database. ──
@@ -199,6 +202,7 @@ export async function resyncRepositoryFiles(
     truncated,
     totalSeen,
     unchanged: totalSeen - changedPaths.length,
+    commitSha,
   };
 
   logger.info("Re-sync diff complete", {
@@ -228,6 +232,7 @@ interface DiffState {
   unsafePathCount: number;
   firstUnsafePath: string | null;
   skippedCount: number;
+  commitSha: string | null;
 }
 
 /**
@@ -251,9 +256,15 @@ function diffTarball(
       unsafePathCount: 0,
       firstUnsafePath: null,
       skippedCount: 0,
+      commitSha: null,
     };
 
     extract.on("entry", (header, entryStream, next) => {
+      if (!state.commitSha) {
+        const rootSegment = header.name.split("/")[0] ?? "";
+        const shaMatch = /-([0-9a-f]{7,40})$/i.exec(rootSegment);
+        if (shaMatch) state.commitSha = shaMatch[1].toLowerCase();
+      }
       // Same traversal defence as the initial import (T-016): a `..` surviving
       // into `fileName` is attacker-controlled text from a hostile repository
       // that ends up persisted, rendered in the file tree, and cited back to

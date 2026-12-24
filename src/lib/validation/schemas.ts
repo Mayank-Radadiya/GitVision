@@ -95,6 +95,14 @@ export const generateAiSummarySchema = z.object({
 });
 
 /**
+ * On-demand repository potential-risks analysis input
+ */
+export const analyzeRisksSchema = z.object({
+  projectId: validators.uuid,
+  force: z.boolean().optional().default(false),
+});
+
+/**
  * Ceilings for a single chat request.
  *
  * The body is entirely client-controlled, so without these a caller could post

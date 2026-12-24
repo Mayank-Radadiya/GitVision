@@ -11,8 +11,13 @@ import { db } from "@/db";
 import { issuesTable, issueCommentsTable } from "@/db/schema";
 import type { GraphQLIssuesData, IssueOrPrNode } from "../types";
 import { GITHUB_CONFIG, DEFAULTS, ISSUES_AND_PRS_QUERY } from "../constants";
-import { GitHubError, GitHubValidationError, GitHubAPIError } from "../errors";
-import { getOctokit } from "../client";
+import {
+  GitHubError,
+  GitHubValidationError,
+  GitHubAPIError,
+  GitHubRateLimitError,
+} from "../errors";
+import { getOctokit, withGitHubRetry } from "../client";
 import { parseGitHubUrl } from "../utils";
 import { logger } from "@/src/lib/logger";
 
@@ -163,28 +168,36 @@ export const syncIssuesAndComments = async (
       pages < GITHUB_CONFIG.MAX_ISSUE_PAGES
     ) {
       pages++;
+      const fetchIssues = hasMoreIssues;
+      const fetchPrs = hasMorePrs;
 
       const octokit = getOctokit();
-      const gqlResponse: GraphQLIssuesData =
-        await octokit.graphql<GraphQLIssuesData>(ISSUES_AND_PRS_QUERY, {
-          owner,
-          repo,
-          issueCount: pageSize,
-          prCount: pageSize,
-          commentCount: GITHUB_CONFIG.COMMENTS_PER_ISSUE,
-          issueCursor,
-          prCursor,
-        });
+      const gqlResponse: GraphQLIssuesData = await withGitHubRetry(
+        () =>
+          octokit.graphql<GraphQLIssuesData>(ISSUES_AND_PRS_QUERY, {
+            owner,
+            repo,
+            issueCount: fetchIssues ? pageSize : 0,
+            prCount: fetchPrs ? pageSize : 0,
+            commentCount: GITHUB_CONFIG.COMMENTS_PER_ISSUE,
+            issueCursor: fetchIssues ? issueCursor : null,
+            prCursor: fetchPrs ? prCursor : null,
+          }),
+        `syncIssues:${owner}/${repo}:page-${pages}`,
+      );
 
       const { issues, pullRequests } = gqlResponse.repository;
 
-      issueNodes.push(...issues.nodes);
-      prNodes.push(...(pullRequests.nodes as IssueOrPrNode[]));
-
-      hasMoreIssues = issues.pageInfo.hasNextPage;
-      hasMorePrs = pullRequests.pageInfo.hasNextPage;
-      issueCursor = issues.pageInfo.endCursor;
-      prCursor = pullRequests.pageInfo.endCursor;
+      if (fetchIssues) {
+        issueNodes.push(...issues.nodes);
+        hasMoreIssues = issues.pageInfo.hasNextPage;
+        issueCursor = issues.pageInfo.endCursor;
+      }
+      if (fetchPrs) {
+        prNodes.push(...(pullRequests.nodes as IssueOrPrNode[]));
+        hasMorePrs = pullRequests.pageInfo.hasNextPage;
+        prCursor = pullRequests.pageInfo.endCursor;
+      }
 
       logger.info( `Fetched issues/PRs page ${pages}`, {
         owner,
@@ -246,7 +259,8 @@ export const syncIssuesAndComments = async (
   } catch (error) {
     if (
       error instanceof GitHubValidationError ||
-      error instanceof GitHubAPIError
+      error instanceof GitHubAPIError ||
+      error instanceof GitHubRateLimitError
     ) {
       throw error;
     }

@@ -74,14 +74,24 @@ vi.mock("@/db", () => ({
   },
 }));
 
-const { handlers } = vi.hoisted(() => ({
+const { generateRepoBriefingMock } = vi.hoisted(() => ({
+  generateRepoBriefingMock: vi.fn(async () => null as Record<string, unknown> | null),
+}));
+
+vi.mock("@/src/features/rag/services/rag/briefing-generator", () => ({
+  generateRepoBriefing: generateRepoBriefingMock,
+}));
+
+const { handlers, configs } = vi.hoisted(() => ({
   handlers: new Map<string, (args: any) => Promise<unknown>>(),
+  configs: new Map<string, { id: string; onFailure?: (args: any) => Promise<unknown>; concurrency?: unknown; idempotency?: string }>(),
 }));
 
 vi.mock("@/src/lib/inngest/client", () => ({
   inngest: {
     createFunction: (config: any, handler: (args: any) => Promise<unknown>) => {
       handlers.set(config.id, handler);
+      configs.set(config.id, config);
       return { id: config.id };
     },
   },
@@ -187,6 +197,8 @@ beforeEach(() => {
   };
   vi.mocked(processFileForRag).mockClear();
   vi.mocked(fetchRepoTarballStream).mockReset();
+  generateRepoBriefingMock.mockReset();
+  generateRepoBriefingMock.mockResolvedValue(null);
 });
 
 // ── the hash diff ──────────────────────────────────────────────────────────
@@ -259,6 +271,8 @@ describe("resyncRepositoryFiles", () => {
     expect(out.added).toBe(1);
     expect(out.modified).toBe(0);
     expect(out.changedFileIds).toEqual(["f9"]);
+    // `9f2a1c` is only 6 hex chars (< 7), so no bogus short SHA is recorded.
+    expect((out as { commitSha?: string | null }).commitSha).toBeNull();
     expect(inserts[0]!.onConflict).toBe(true);
   });
 
@@ -339,8 +353,10 @@ describe("resyncProject", () => {
     const out = (await runResyncProject()) as never as { changed: number };
 
     expect(out.changed).toBe(0);
-    expect(updates).toHaveLength(1);
-    expect(updates[0]!.lastSyncedAt).toBeInstanceOf(Date);
+    expect(updates).toHaveLength(2);
+    expect(updates[0]!.syncStatus).toBe("syncing");
+    expect(updates[1]!.syncStatus).toBe("ready");
+    expect(updates[1]!.lastSyncedAt).toBeInstanceOf(Date);
     expect(processFileForRag).not.toHaveBeenCalled();
   });
 
@@ -378,8 +394,11 @@ describe("resyncProject", () => {
     // No MAX_EMBEDDING_FILES cap: the delta is the exact changed set, so
     // there is nothing to select and nothing to truncate.
     expect(limits).toEqual([1, 1]);
-    expect(updates[0]!.lastSyncedAt).toBeInstanceOf(Date);
-    expect(updates[0]!.totalFiles).toBe(14);
+    expect(updates[0]!.syncStatus).toBe("syncing");
+    const finalUpdate = updates.at(-1)!;
+    expect(finalUpdate.syncStatus).toBe("ready");
+    expect(finalUpdate.lastSyncedAt).toBeInstanceOf(Date);
+    expect(finalUpdate.totalFiles).toBe(14);
   });
 
   it("defers without stamping when a full embedding run already owns the project", async () => {
@@ -398,9 +417,13 @@ describe("resyncProject", () => {
     const out = (await runResyncProject()) as never as { reason?: string };
 
     expect(out.reason).toBe("embeddings-processing");
-    // No stamp: the files were reconciled but not embedded, so the project is
-    // still owed a pass and tomorrow's cron must pick it up.
-    expect(updates).toEqual([]);
+    // No lastSyncedAt stamp: the files were reconciled but not embedded, so the
+    // project is still owed a pass. `syncStatus` returns to ready so it isn't
+    // stuck showing "Syncing".
+    expect(updates).toHaveLength(2);
+    expect(updates[0]!.syncStatus).toBe("syncing");
+    expect(updates[1]!.syncStatus).toBe("ready");
+    expect(updates[1]!.lastSyncedAt).toBeUndefined();
     expect(processFileForRag).not.toHaveBeenCalled();
   });
 
@@ -435,11 +458,14 @@ describe("resyncProject", () => {
 
     expect(out.errors).toBe(0);
     expect(out.embedded).toBe(2);
-    expect(updates).toHaveLength(1);
-    expect(updates[0]!.embeddingStatus).toBe("completed");
-    expect(updates[0]!.embeddingError).toBeNull();
-    expect(updates[0]!.indexedFileCount).toBe(1);
-    expect(updates[0]!.totalFiles).toBe(2);
+    expect(updates).toHaveLength(2);
+    expect(updates[0]!.syncStatus).toBe("syncing");
+    const finalUpdate = updates.at(-1)!;
+    expect(finalUpdate.syncStatus).toBe("ready");
+    expect(finalUpdate.embeddingStatus).toBe("completed");
+    expect(finalUpdate.embeddingError).toBeNull();
+    expect(finalUpdate.indexedFileCount).toBe(1);
+    expect(finalUpdate.totalFiles).toBe(2);
   });
 
   it("marks project partial when a non-empty file has no embeddings after re-sync", async () => {
@@ -466,9 +492,12 @@ describe("resyncProject", () => {
 
     await runResyncProject();
 
-    expect(updates).toHaveLength(1);
-    expect(updates[0]!.embeddingStatus).toBe("partial");
-    expect(updates[0]!.embeddingError).toBe("Indexed 1 of 2 files after re-sync.");
+    expect(updates).toHaveLength(2);
+    expect(updates[0]!.syncStatus).toBe("syncing");
+    const finalUpdate = updates.at(-1)!;
+    expect(finalUpdate.syncStatus).toBe("ready");
+    expect(finalUpdate.embeddingStatus).toBe("partial");
+    expect(finalUpdate.embeddingError).toBe("Indexed 1 of 2 files after re-sync.");
   });
 
   it("marks project partial when the tarball diff was truncated even if missingFilesRow is 0", async () => {
@@ -495,9 +524,12 @@ describe("resyncProject", () => {
 
     await runResyncProject();
 
-    expect(updates).toHaveLength(1);
-    expect(updates[0]!.embeddingStatus).toBe("partial");
-    expect(updates[0]!.embeddingError).toBe("Indexed 1 of 5 files after re-sync.");
+    expect(updates).toHaveLength(2);
+    expect(updates[0]!.syncStatus).toBe("syncing");
+    const finalUpdate = updates.at(-1)!;
+    expect(finalUpdate.syncStatus).toBe("ready");
+    expect(finalUpdate.embeddingStatus).toBe("partial");
+    expect(finalUpdate.embeddingError).toBe("Indexed 1 of 5 files after re-sync.");
   });
 
   it("resets embeddingStatus to pending when only blank files remain after deletion", async () => {
@@ -520,10 +552,117 @@ describe("resyncProject", () => {
 
     await runResyncProject();
 
+    expect(updates).toHaveLength(2);
+    expect(updates[0]!.syncStatus).toBe("syncing");
+    const finalUpdate = updates.at(-1)!;
+    expect(finalUpdate.syncStatus).toBe("ready");
+    expect(finalUpdate.embeddingStatus).toBe("pending");
+    expect(finalUpdate.embeddingProgress).toBe(0);
+    expect(finalUpdate.embeddingError).toBeNull();
+    // Must not regenerate a briefing when Finalize moved embeddingStatus to "pending".
+    expect(generateRepoBriefingMock).not.toHaveBeenCalled();
+  });
+
+  it("configures per-project concurrency and idempotency and persists failed status onFailure", async () => {
+    void resyncProject;
+    const config = configs.get("resync-project")!;
+    expect(config.concurrency).toEqual([
+      { limit: 1, key: "event.data.projectId" },
+    ]);
+    expect(config.idempotency).toBe("event.data.idempotencyKey");
+
+    await config.onFailure!({
+      event: { data: { event: { data: { projectId: "project-1" } } } },
+      error: { message: "GitHub API rate limit exceeded" },
+    });
+
     expect(updates).toHaveLength(1);
-    expect(updates[0]!.embeddingStatus).toBe("pending");
-    expect(updates[0]!.embeddingProgress).toBe(0);
-    expect(updates[0]!.embeddingError).toBeNull();
+    expect(updates[0]!.syncStatus).toBe("failed");
+    expect(updates[0]!.lastSyncError).toContain("rate limit");
+  });
+
+  it("skips briefing regeneration when commit SHA matches briefingCommitSha", async () => {
+    results = [
+      [
+        {
+          githubUrl: "https://github.com/acme/widget",
+          briefingCommitSha: "abc1234",
+          lastSyncedCommitSha: "abc1234",
+        },
+      ],
+      [{ embeddingStatus: "completed" }],
+      [{ id: "f1", fileName: "a.ts", code: "export const a = 1;" }],
+      [{ total: 10 }],
+      [{ total: 1 }],
+      [{ total: 0 }],
+    ];
+    fileResults = [
+      { fileId: "f1", filePath: "a.ts", chunksProcessed: 1, embeddingsGenerated: 1, skipped: false },
+    ];
+    resyncResult = {
+      changedFileIds: ["f1"],
+      added: 0,
+      modified: 1,
+      removed: 0,
+      truncated: false,
+      totalSeen: 1,
+      unchanged: 0,
+      commitSha: "abc1234",
+    };
+
+    const out = (await runResyncProject()) as { briefingRegenerated: boolean };
+    expect(out.briefingRegenerated).toBe(false);
+    expect(generateRepoBriefingMock).not.toHaveBeenCalled();
+  });
+
+  it("regenerates briefing and stores briefingCommitSha when commit SHA changes", async () => {
+    const newBriefing = {
+      summary: "Updated contract summary.",
+      description: "Updated contract.",
+      techStack: ["Solidity"],
+      keyComponents: [],
+      architecture: "Updated.",
+    };
+    generateRepoBriefingMock.mockResolvedValueOnce(newBriefing);
+
+    results = [
+      [
+        {
+          githubUrl: "https://github.com/acme/widget",
+          briefingCommitSha: "old1111",
+          lastSyncedCommitSha: "old1111",
+        },
+      ],
+      [{ embeddingStatus: "completed" }],
+      [{ id: "f1", fileName: "Vault.sol", code: "contract Vault {}" }],
+      [{ total: 10 }],
+      [{ total: 1 }],
+      [{ total: 0 }],
+    ];
+    fileResults = [
+      { fileId: "f1", filePath: "Vault.sol", chunksProcessed: 1, embeddingsGenerated: 1, skipped: false },
+    ];
+    resyncResult = {
+      changedFileIds: ["f1"],
+      added: 0,
+      modified: 1,
+      removed: 0,
+      truncated: false,
+      totalSeen: 1,
+      unchanged: 0,
+      commitSha: "new2222",
+    };
+
+    const out = (await runResyncProject()) as {
+      briefingRegenerated: boolean;
+      commitSha: string;
+    };
+    expect(out.commitSha).toBe("new2222");
+    expect(out.briefingRegenerated).toBe(true);
+    expect(generateRepoBriefingMock).toHaveBeenCalledTimes(1);
+    const briefingUpdate = updates.at(-1)!;
+    expect(briefingUpdate.briefing).toEqual(newBriefing);
+    expect(briefingUpdate.briefingCommitSha).toBe("new2222");
   });
 });
 
