@@ -31,6 +31,43 @@
   background: var(--card);
 }
 
+.project-overview-snapshot {
+  border: 1px solid var(--border);
+  border-radius: var(--gv-radius-lg);
+  background: var(--card);
+  overflow: hidden;
+}
+
+.project-overview-snapshot-head {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.project-overview-snapshot-foot {
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+}
+
+.project-overview-snapshot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--border);
+}
+
+.project-overview-snapshot-cell {
+  min-width: 0;
+  padding: 16px;
+  background: var(--card);
+}
+
+.project-overview-snapshot-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 78px;
+}
+
 .project-overview-prompts {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -61,6 +98,10 @@
 }
 
 @media (min-width: 640px) {
+  .project-overview-snapshot-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
   .project-overview-prompts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -95,6 +136,12 @@
 
   .project-overview-secondary > :only-child {
     grid-column: 1 / -1;
+  }
+}
+
+@media (min-width: 1280px) {
+  .project-overview-snapshot-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 }
 
