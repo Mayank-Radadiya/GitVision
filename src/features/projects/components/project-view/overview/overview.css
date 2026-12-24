@@ -25,76 +25,172 @@
   color: var(--ws-accent-text);
 }
 
-.project-overview-hero {
-  border: 1px solid var(--border);
-  border-radius: var(--gv-radius-md);
-  background: var(--card);
-}
-
-.project-overview-snapshot {
+/* Shared dashboard surfaces */
+.project-overview-panel {
+  min-width: 0;
+  padding: 18px;
   border: 1px solid var(--border);
   border-radius: var(--gv-radius-lg);
   background: var(--card);
-  overflow: hidden;
+}
+
+.project-overview-panel-icon {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--gv-radius-md);
+  background: var(--ws-surface-inset);
+  color: var(--muted-foreground);
+}
+
+.project-overview-hero {
+  border: 1px solid var(--border);
+  border-radius: var(--gv-radius-lg);
+  background: var(--card);
+}
+
+.project-overview-ai {
+  position: relative;
+  border-color: var(--ws-accent-border);
+  background: var(--card);
+}
+
+.project-overview-ai::before {
+  content: "";
+  position: absolute;
+  inset-block: 18px;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 0 var(--gv-radius-sm) var(--gv-radius-sm) 0;
+  background: var(--accent);
+}
+
+.project-overview-ai-icon {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--ws-accent-border);
+  border-radius: var(--gv-radius-md);
+  background: var(--ws-accent-soft);
+  color: var(--ws-accent-text);
+}
+
+/* Repository snapshot: standalone stat tiles */
+.project-overview-snapshot {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
 }
 
 .project-overview-snapshot-head {
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--border);
+  padding-inline: 2px;
 }
 
-.project-overview-snapshot-foot {
-  padding: 10px 16px;
-  border-top: 1px solid var(--border);
+.project-overview-status-pill {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--ws-surface-inset);
+  font-size: 11px;
+  line-height: 1.25;
 }
 
 .project-overview-snapshot-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
-  background: var(--border);
+  gap: 12px;
 }
 
 .project-overview-snapshot-cell {
   min-width: 0;
   padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--gv-radius-lg);
   background: var(--card);
+  transition:
+    border-color var(--ws-dur-fast) var(--ws-ease-out),
+    background-color var(--ws-dur-fast) var(--ws-ease-out);
+}
+
+.project-overview-snapshot-cell:hover {
+  border-color: var(--border-strong);
+}
+
+.project-overview-stat-icon {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--gv-radius-md);
+  background: var(--ws-surface-inset);
+  color: var(--ws-accent-text);
 }
 
 .project-overview-snapshot-skeleton {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  min-height: 78px;
+  gap: 12px;
+  min-height: 96px;
 }
 
+/* Ask command center prompts */
 .project-overview-prompts {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
+  gap: 8px;
 }
 
 .project-overview-prompts > button {
-  min-height: 32px;
+  min-height: 36px;
 }
 
+/* Bento dashboard grid */
 .project-overview-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 24px;
+  gap: 20px;
   align-items: start;
 }
 
-.project-overview-side {
-  border-top: 1px solid var(--border);
-  padding-top: 24px;
+.project-overview-main-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
 }
 
-.project-overview-secondary {
+.project-overview-bento {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 24px;
-  align-items: start;
+  gap: 16px;
+  align-items: stretch;
+}
+
+.project-overview-bento > div > .project-overview-panel {
+  height: 100%;
+}
+
+.project-overview-bento-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.project-overview-bento > .project-overview-bento-meta > .project-overview-panel {
+  height: auto;
+}
+
+/* Sticky status card */
+.project-overview-side {
+  min-width: 0;
+}
+
+.project-overview-coverage,
+.project-overview-facts {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--gv-radius-md);
+  background: var(--ws-surface-inset);
 }
 
 @media (min-width: 640px) {
@@ -110,7 +206,7 @@
 @media (min-width: 1024px) {
   .project-overview-layout {
     grid-template-columns: repeat(12, minmax(0, 1fr));
-    gap: 32px;
+    gap: 24px;
   }
 
   .project-overview-layout > .project-overview-main-col {
@@ -119,19 +215,10 @@
 
   .project-overview-layout > .project-overview-side {
     grid-column: span 4;
-    border-top: 0;
-    border-inline-start: 1px solid var(--border);
-    padding-top: 0;
-    padding-inline-start: 24px;
   }
 
-  .project-overview-secondary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 24px;
-  }
-
-  .project-overview-secondary > :only-child {
-    grid-column: 1 / -1;
+  .project-overview-prompts {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
@@ -146,6 +233,26 @@
 @media (min-width: 1280px) {
   .project-overview-snapshot-grid {
     grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .project-overview-bento {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+
+  .project-overview-bento-brief,
+  .project-overview-bento-commits {
+    grid-column: span 7;
+  }
+
+  .project-overview-bento-risk,
+  .project-overview-bento-meta {
+    grid-column: span 5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-overview-snapshot-cell {
+    transition: none;
   }
 }
 

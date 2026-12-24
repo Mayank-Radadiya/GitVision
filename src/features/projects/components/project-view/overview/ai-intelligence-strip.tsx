@@ -230,13 +230,13 @@ function AiIntelligenceStrip({
     return (
       <section
         aria-label="Loading Ask AI"
-        className="project-overview-hero space-y-3 p-3.5 sm:p-4"
+        className="project-overview-hero project-overview-ai space-y-4 p-4 sm:p-5"
       >
         <div className="flex items-center justify-between gap-3">
           <Skeleton className="h-5 w-44" />
-          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-5 w-24 rounded-full" />
         </div>
-        <Skeleton className="h-10 w-full rounded-[var(--gv-radius-md)]" />
+        <Skeleton className="h-11 w-full rounded-[var(--gv-radius-md)]" />
         <div className="project-overview-prompts">
           {Array.from({ length: 4 }, (_, i) => (
             <Skeleton
@@ -285,22 +285,21 @@ function AiIntelligenceStrip({
   return (
     <section
       aria-labelledby="ask-repo-heading"
-      className="project-overview-hero min-w-0 space-y-3 p-3.5 sm:p-4"
+      className="project-overview-hero project-overview-ai min-w-0 space-y-4 p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Sparkles
-            className="size-4 shrink-0 text-[var(--ws-accent-text)]"
-            aria-hidden="true"
-          />
+        <div className="flex items-center gap-2.5">
+          <span className="project-overview-ai-icon inline-flex shrink-0 items-center justify-center">
+            <Sparkles className="size-4" aria-hidden="true" />
+          </span>
           <h2
             id="ask-repo-heading"
-            className="text-foreground text-base font-semibold tracking-tight"
+            className="text-foreground text-base font-semibold tracking-tight sm:text-[17px]"
           >
             Ask this repository
           </h2>
         </div>
-        <span className="text-muted-foreground font-mono text-[11px] tabular-nums">
+        <span className="border-border bg-[var(--ws-surface-inset)] text-muted-foreground rounded-full border px-2.5 py-1 font-mono text-[11px] tabular-nums">
           {outOfCredits
             ? "0 credits remaining"
             : creditsRemaining !== null
@@ -326,13 +325,13 @@ function AiIntelligenceStrip({
                 ? "No AI credits remaining"
                 : "Ask how a contract, module, or flow works…"
           }
-          className="border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:border-[var(--ws-accent-border)] focus-visible:ring-ring h-10 min-w-0 flex-1 rounded-[var(--gv-radius-md)] border px-3 text-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
+          className="border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:border-[var(--ws-accent-border)] focus-visible:ring-ring h-11 min-w-0 flex-1 rounded-[var(--gv-radius-md)] border px-3.5 text-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
         />
         <Button
           type="submit"
           size="sm"
           disabled={composerDisabled || question.trim().length === 0}
-          className="h-10 shrink-0 rounded-[var(--gv-radius-md)] px-3.5 text-xs font-medium transition-colors duration-150 motion-reduce:transition-none"
+          className="h-11 shrink-0 rounded-[var(--gv-radius-md)] px-4 text-xs font-medium transition-colors duration-150 motion-reduce:transition-none"
         >
           {isAskingAI ? (
             <Loader2
@@ -413,7 +412,7 @@ function AiIntelligenceStrip({
             disabled={composerDisabled}
             onClick={() => submitPrompt(prompt)}
             title={canAsk ? prompt : undefined}
-            className="group border-border bg-background text-foreground focus-visible:ring-ring flex min-w-0 items-center gap-2 rounded-[var(--gv-radius-md)] border px-2.5 py-2 text-left text-xs font-medium transition-colors duration-150 hover:border-[var(--ws-accent-border)] hover:text-[var(--ws-accent-text)] focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
+            className="group border-border bg-[var(--ws-surface-inset)] text-foreground focus-visible:ring-ring flex min-h-9 min-w-0 items-center gap-2 rounded-[var(--gv-radius-md)] border px-3 py-2 text-left text-xs font-medium transition-colors duration-150 hover:border-[var(--ws-accent-border)] hover:text-[var(--ws-accent-text)] focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
           >
             <Icon
               className="size-3.5 shrink-0 text-[var(--ws-accent-text)]"

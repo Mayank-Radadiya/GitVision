@@ -106,15 +106,14 @@ function RiskAnalysisSection({
   return (
     <section
       aria-labelledby="potential-risks-heading"
-      className={cn("min-w-0", className)}
+      className={cn("project-overview-panel min-w-0", className)}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <ShieldAlert
-              className="text-muted-foreground size-4 shrink-0"
-              aria-hidden="true"
-            />
+            <span className="project-overview-panel-icon inline-flex shrink-0 items-center justify-center" aria-hidden="true">
+              <ShieldAlert className="size-4" />
+            </span>
             <h2
               id="potential-risks-heading"
               className="text-foreground text-base font-semibold tracking-tight"
@@ -133,7 +132,7 @@ function RiskAnalysisSection({
 
         <div className="flex flex-wrap items-center gap-2">
           {creditsRemaining !== null && (
-            <span className="text-muted-foreground font-mono text-[11px] tabular-nums">
+            <span className="border-border bg-[var(--ws-surface-inset)] text-muted-foreground rounded-full border px-2.5 py-1 font-mono text-[11px] tabular-nums">
               {creditLabel(creditsRemaining)} left
             </span>
           )}

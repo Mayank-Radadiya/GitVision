@@ -1,7 +1,13 @@
 "use client";
 
 import { memo, useState } from "react";
-import { AlertCircle } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  Code2,
+  GitCommitHorizontal,
+  Users,
+} from "lucide-react";
 import toast from "react-hot-toast";
 import { Button } from "@/shared/components/ui/button";
 import { formatCount } from "@/shared/lib/format";
@@ -228,55 +234,59 @@ function OverviewDashboard({
         onOpenDetails={onOpenDetails}
       />
 
-      {/* 12-column Overview: Main narrative (8 cols) + Single status panel (4 cols) */}
+      {/* Full-width AI command center */}
+      <AiIntelligenceStrip
+        embeddingStatus={embeddingStatus}
+        indexedFileCount={indexedFileCount}
+        totalFileCount={totalFileCount}
+        totalFiles={totalFiles}
+        embeddingProgress={embeddingProgress}
+        embeddingError={embeddingError}
+        lastEmbeddingAttempt={lastEmbeddingAttempt}
+        chunks={insights?.index?.chunks}
+        tokens={insights?.index?.tokens ?? estimatedTokens}
+        languages={languages}
+        briefing={briefing}
+        creditsRemaining={creditsRemaining}
+        isLoading={isInsightsLoading && !embeddingStatus}
+        onAskAI={onAskAI}
+        onAskAIWithPrompt={onAskAIWithPrompt}
+        isAskingAI={isAskingAI}
+        onSync={onSync}
+        isSyncing={isSyncing}
+        onNavigate={onNavigate}
+      />
+
+      {/* 12-column bento: main intelligence cards (8 cols) + status card (4 cols) */}
       <div className="project-overview-layout">
-        <div className="project-overview-main-col min-w-0 space-y-5">
-          {/* Compact free-text Ask box + 4 repo-grounded prompts */}
-          <AiIntelligenceStrip
-            embeddingStatus={embeddingStatus}
-            indexedFileCount={indexedFileCount}
-            totalFileCount={totalFileCount}
-            totalFiles={totalFiles}
-            embeddingProgress={embeddingProgress}
-            embeddingError={embeddingError}
-            lastEmbeddingAttempt={lastEmbeddingAttempt}
-            chunks={insights?.index?.chunks}
-            tokens={insights?.index?.tokens ?? estimatedTokens}
-            languages={languages}
-            briefing={briefing}
-            creditsRemaining={creditsRemaining}
-            isLoading={isInsightsLoading && !embeddingStatus}
-            onAskAI={onAskAI}
-            onAskAIWithPrompt={onAskAIWithPrompt}
-            isAskingAI={isAskingAI}
-            onSync={onSync}
-            isSyncing={isSyncing}
-            onNavigate={onNavigate}
-          />
-
-          <RepoBriefingSection
-            briefing={briefing}
-            embeddingStatus={embeddingStatus}
-            briefingCommitSha={briefingCommitSha}
-            lastSyncedCommitSha={lastSyncedCommitSha}
-            onRetry={onRetryDetails}
-            onOpenFile={onOpenFile}
-          />
-
-          <RiskAnalysisSection
-            riskReport={riskReport}
-            riskReportCommitSha={riskReportCommitSha}
-            lastSyncedCommitSha={lastSyncedCommitSha}
-            creditsRemaining={creditsRemaining}
-            totalFiles={totalFiles}
-            isRunning={isAnalyzingRisks}
-            error={riskError}
-            errorCode={riskErrorCode}
-            onRunAnalysis={onRunRiskAnalysis}
-            onSync={onSync}
-            onOpenFile={onOpenFile}
-            className="border-border border-t pt-5"
-          />
+        <div className="project-overview-main-col min-w-0">
+          <div className="project-overview-bento">
+            <div className="project-overview-bento-brief min-w-0">
+              <RepoBriefingSection
+                briefing={briefing}
+                embeddingStatus={embeddingStatus}
+                briefingCommitSha={briefingCommitSha}
+                lastSyncedCommitSha={lastSyncedCommitSha}
+                onRetry={onRetryDetails}
+                onOpenFile={onOpenFile}
+              />
+            </div>
+            <div className="project-overview-bento-risk min-w-0">
+              <RiskAnalysisSection
+                riskReport={riskReport}
+                riskReportCommitSha={riskReportCommitSha}
+                lastSyncedCommitSha={lastSyncedCommitSha}
+                creditsRemaining={creditsRemaining}
+                totalFiles={totalFiles}
+                isRunning={isAnalyzingRisks}
+                error={riskError}
+                errorCode={riskErrorCode}
+                onRunAnalysis={onRunRiskAnalysis}
+                onSync={onSync}
+                onOpenFile={onOpenFile}
+              />
+            </div>
+          </div>
 
           <ActivityPanel
             series={series}
@@ -291,143 +301,187 @@ function OverviewDashboard({
             isLoading={isInsightsLoading}
             isFetching={isInsightsFetching}
             hasFailed={insightsFailed}
-            className="border-border border-t pt-5"
           />
 
-          {/* Recent commits — collapses to a compact single line when empty */}
-          <section
-            aria-labelledby="recent-activity-heading"
-            className="border-border min-w-0 border-t pt-5"
-          >
-            {commitsEmpty ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <h2
-                  id="recent-activity-heading"
-                  className="text-foreground text-sm font-semibold tracking-tight"
-                >
-                  Recent commits
-                </h2>
-                <span className="text-muted-foreground mr-auto">
-                  No synced commits yet
-                </span>
-                {onNavigate && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate("commits")}
-                    className="font-medium text-[var(--ws-accent-text)] hover:underline"
-                  >
-                    View commits
-                  </button>
-                )}
-              </div>
-            ) : (
-              <>
-                <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-                  <h2
-                    id="recent-activity-heading"
-                    className="text-base font-semibold tracking-tight"
-                  >
-                    Recent commits
-                  </h2>
-                  {totalCommits != null && totalCommits > 0 && (
-                    <span className="text-muted-foreground text-xs tabular-nums">
-                      {formatCount(totalCommits)} all time
-                    </span>
-                  )}
-                </div>
-                <RecentActivity
-                  commits={recentCommits}
-                  githubUrl={githubUrl}
-                  isLoading={isInsightsLoading && !insights?.recentCommits}
-                  hasFailed={insightsFailed}
-                  onViewAll={
-                    onNavigate ? () => onNavigate("commits") : undefined
-                  }
-                />
-              </>
-            )}
-          </section>
-
-          {/* Contributors + Languages — collapse cleanly when empty */}
-          <div className="project-overview-secondary border-border border-t pt-5">
-            <section
-              aria-labelledby="contributors-heading"
-              className="min-w-0"
-            >
-              {contributorsEmpty ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <h2
-                    id="contributors-heading"
-                    className="text-foreground text-sm font-semibold tracking-tight"
-                  >
-                    Contributors{" "}
-                    <span className="text-muted-foreground font-mono text-xs font-normal">
-                      {displayedWindow}d
-                    </span>
-                  </h2>
-                  <span className="text-muted-foreground mr-auto">
-                    No activity in {displayedWindow}d
-                    {totalContributors != null && totalContributors > 0
-                      ? ` · ${formatCount(totalContributors)} all time`
-                      : ""}
-                  </span>
-                  {onNavigate && (
-                    <button
-                      type="button"
-                      onClick={() => onNavigate("team")}
-                      className="font-medium text-[var(--ws-accent-text)] hover:underline"
-                    >
-                      View contributors
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <>
-                  <h2
-                    id="contributors-heading"
-                    className="mb-3 text-base font-semibold tracking-tight"
-                  >
-                    Contributors{" "}
-                    <span className="text-muted-foreground ml-1 font-mono text-xs font-normal">
-                      {displayedWindow}d
-                    </span>
-                  </h2>
-                  <TopContributors
-                    totalCommitsInWindow={insights?.totals?.commitsInWindow}
-                    totalContributors={totalContributors}
-                    contributors={contributors}
-                    windowLabel={`the last ${displayedWindow} days`}
-                    isLoading={isInsightsLoading && !insights?.contributors}
-                    hasFailed={insightsFailed}
-                    onOpenTeam={
-                      onNavigate ? () => onNavigate("team") : undefined
-                    }
-                  />
-                </>
-              )}
-            </section>
-
-            {showLanguages && (
+          <div className="project-overview-bento">
+            <div className="project-overview-bento-commits min-w-0">
               <section
-                aria-labelledby="composition-heading"
-                className="min-w-0"
+                aria-labelledby="recent-activity-heading"
+                className="project-overview-panel min-w-0"
               >
-                <h2
-                  id="composition-heading"
-                  className="mb-3 text-base font-semibold tracking-tight"
-                >
-                  Languages
-                </h2>
-                <Composition
-                  languages={languages}
-                  fileCounts={insights?.fileLanguages ?? []}
-                />
+                {commitsEmpty ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        className="project-overview-panel-icon inline-flex shrink-0 items-center justify-center"
+                        aria-hidden="true"
+                      >
+                        <GitCommitHorizontal className="size-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <h2
+                          id="recent-activity-heading"
+                          className="text-foreground text-base font-semibold tracking-tight"
+                        >
+                          Recent commits
+                        </h2>
+                        <p className="text-muted-foreground mt-1 text-xs">
+                          No synced commits yet
+                        </p>
+                      </div>
+                    </div>
+                    {onNavigate && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate("commits")}
+                        className="text-foreground hover:text-[var(--ws-accent-text)] inline-flex shrink-0 items-center gap-1 text-xs font-medium transition-colors"
+                      >
+                        View commits
+                        <ArrowRight className="size-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className="project-overview-panel-icon inline-flex shrink-0 items-center justify-center"
+                          aria-hidden="true"
+                        >
+                          <GitCommitHorizontal className="size-4" />
+                        </span>
+                        <h2
+                          id="recent-activity-heading"
+                          className="text-foreground text-base font-semibold tracking-tight"
+                        >
+                          Recent commits
+                        </h2>
+                      </div>
+                      {totalCommits != null && totalCommits > 0 && (
+                        <span className="text-muted-foreground text-xs tabular-nums">
+                          {formatCount(totalCommits)} all time
+                        </span>
+                      )}
+                    </div>
+                    <RecentActivity
+                      commits={recentCommits}
+                      githubUrl={githubUrl}
+                      isLoading={isInsightsLoading && !insights?.recentCommits}
+                      hasFailed={insightsFailed}
+                      onViewAll={
+                        onNavigate ? () => onNavigate("commits") : undefined
+                      }
+                    />
+                  </>
+                )}
               </section>
-            )}
+            </div>
+
+            <div className="project-overview-bento-meta min-w-0">
+              <section
+                aria-labelledby="contributors-heading"
+                className="project-overview-panel min-w-0"
+              >
+                {contributorsEmpty ? (
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <span
+                        className="project-overview-panel-icon inline-flex shrink-0 items-center justify-center"
+                        aria-hidden="true"
+                      >
+                        <Users className="size-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <h2
+                          id="contributors-heading"
+                          className="text-foreground text-base font-semibold tracking-tight"
+                        >
+                          Contributors{" "}
+                          <span className="text-muted-foreground font-mono text-xs font-normal">
+                            {displayedWindow}d
+                          </span>
+                        </h2>
+                        <p className="text-muted-foreground mt-1 text-xs">
+                          No activity in {displayedWindow}d
+                          {totalContributors != null && totalContributors > 0
+                            ? ` · ${formatCount(totalContributors)} all time`
+                            : ""}
+                        </p>
+                      </div>
+                    </div>
+                    {onNavigate && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate("team")}
+                        className="text-foreground hover:text-[var(--ws-accent-text)] shrink-0 text-xs font-medium transition-colors"
+                      >
+                        View contributors
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <h2
+                      id="contributors-heading"
+                      className="mb-4 flex items-center gap-2.5 text-base font-semibold tracking-tight"
+                    >
+                      <span
+                        className="project-overview-panel-icon inline-flex shrink-0 items-center justify-center"
+                        aria-hidden="true"
+                      >
+                        <Users className="size-4" />
+                      </span>
+                      <span>
+                        Contributors{" "}
+                        <span className="text-muted-foreground ml-1 font-mono text-xs font-normal">
+                          {displayedWindow}d
+                        </span>
+                      </span>
+                    </h2>
+                    <TopContributors
+                      totalCommitsInWindow={insights?.totals?.commitsInWindow}
+                      totalContributors={totalContributors}
+                      contributors={contributors}
+                      windowLabel={`the last ${displayedWindow} days`}
+                      isLoading={isInsightsLoading && !insights?.contributors}
+                      hasFailed={insightsFailed}
+                      onOpenTeam={
+                        onNavigate ? () => onNavigate("team") : undefined
+                      }
+                    />
+                  </>
+                )}
+              </section>
+
+              {showLanguages && (
+                <section
+                  aria-labelledby="composition-heading"
+                  className="project-overview-panel min-w-0"
+                >
+                  <h2
+                    id="composition-heading"
+                    className="mb-4 flex items-center gap-2.5 text-base font-semibold tracking-tight"
+                  >
+                    <span
+                      className="project-overview-panel-icon inline-flex shrink-0 items-center justify-center"
+                      aria-hidden="true"
+                    >
+                      <Code2 className="size-4" />
+                    </span>
+                    <span>Languages</span>
+                  </h2>
+                  <Composition
+                    languages={languages}
+                    fileCounts={insights?.fileLanguages ?? []}
+                  />
+                </section>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Single calm side panel answering "Is it up to date? What's in it?" */}
+        {/* Sticky card answering "Is it up to date? What's in it?" */}
         <ReadinessPanel
           work={work}
           isWorkLoading={isInsightsLoading && !work}

@@ -7,6 +7,7 @@ import {
   GitBranch,
   GitCommitHorizontal,
   GitFork,
+  LayoutDashboard,
   Star,
   Users,
 } from "lucide-react";
@@ -104,7 +105,7 @@ function RepositorySnapshotComponent({
       })
     : null;
   const statusLabel =
-    freshness?.label ?? (lastSyncedAt ? "Sync time unavailable" : "Never synced");
+    freshness?.label ?? (lastSyncedAt ? "Sync time unavailable" : "Not synced yet");
   const statusClassName = freshness?.className ?? "text-muted-foreground";
 
   return (
@@ -113,21 +114,43 @@ function RepositorySnapshotComponent({
       className="project-overview-snapshot min-w-0"
     >
       <header className="project-overview-snapshot-head flex flex-wrap items-center justify-between gap-3">
-        <h2
-          id="repository-snapshot-heading"
-          className="text-foreground text-base font-semibold tracking-tight"
-        >
-          Repository snapshot
-        </h2>
-        {onOpenDetails && (
-          <button
-            type="button"
-            onClick={onOpenDetails}
-            className="border-border bg-background text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex min-h-8 items-center rounded-[var(--gv-radius-sm)] border px-2.5 text-xs font-medium transition-colors duration-[var(--ws-dur-fast)] focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            className="project-overview-panel-icon"
+            aria-hidden="true"
           >
-            View details
-          </button>
-        )}
+            <LayoutDashboard className="size-4" />
+          </span>
+          <h2
+            id="repository-snapshot-heading"
+            className="text-foreground text-base font-semibold tracking-tight"
+          >
+            Repository snapshot
+          </h2>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <span
+            className={cn(
+              "project-overview-status-pill inline-flex items-center gap-1.5 font-medium",
+              statusClassName,
+            )}
+          >
+            <span
+              className="size-1.5 rounded-full bg-current"
+              aria-hidden="true"
+            />
+            {statusLabel}
+          </span>
+          {onOpenDetails && (
+            <button
+              type="button"
+              onClick={onOpenDetails}
+              className="border-border bg-[var(--ws-surface-inset)] text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex min-h-8 items-center rounded-[var(--gv-radius-sm)] border px-2.5 text-xs font-medium transition-colors duration-[var(--ws-dur-fast)] focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
+            >
+              View details
+            </button>
+          )}
+        </div>
       </header>
 
       {isLoading ? (
@@ -137,8 +160,11 @@ function RepositorySnapshotComponent({
               key={index}
               className="project-overview-snapshot-cell project-overview-snapshot-skeleton"
             >
-              <Skeleton className="h-3 w-16 rounded-[var(--gv-radius-sm)]" />
-              <Skeleton className="mt-2 h-7 w-20 rounded-[var(--gv-radius-sm)]" />
+              <div className="flex items-center justify-between gap-2">
+                <Skeleton className="h-3 w-16 rounded-[var(--gv-radius-sm)]" />
+                <Skeleton className="size-7 rounded-[var(--gv-radius-md)]" />
+              </div>
+              <Skeleton className="h-8 w-20 rounded-[var(--gv-radius-sm)]" />
             </div>
           ))}
         </div>
@@ -146,32 +172,22 @@ function RepositorySnapshotComponent({
         <dl className="project-overview-snapshot-grid">
           {metrics.map(({ key, label, value, icon: Icon }) => (
             <div key={key} className="project-overview-snapshot-cell">
-              <dt className="text-muted-foreground flex items-center gap-1.5 text-xs font-medium">
-                <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                {label}
+              <dt className="text-muted-foreground flex items-center justify-between gap-2 text-xs font-medium">
+                <span>{label}</span>
+                <span
+                  className="project-overview-stat-icon inline-flex shrink-0 items-center justify-center"
+                  aria-hidden="true"
+                >
+                  <Icon className="size-3.5" />
+                </span>
               </dt>
-              <dd className="text-foreground mt-1.5 truncate text-2xl leading-none font-semibold tracking-tight tabular-nums sm:text-[1.75rem]">
+              <dd className="text-foreground mt-3 truncate text-2xl leading-none font-semibold tracking-tight tabular-nums sm:text-[1.75rem]">
                 {value}
               </dd>
             </div>
           ))}
         </dl>
       )}
-
-      <footer className="project-overview-snapshot-foot text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        <span
-          className={cn(
-            "inline-flex items-center gap-1.5 font-medium",
-            statusClassName,
-          )}
-        >
-          <span
-            className="size-1.5 rounded-full bg-current"
-            aria-hidden="true"
-          />
-          {statusLabel}
-        </span>
-      </footer>
     </section>
   );
 }

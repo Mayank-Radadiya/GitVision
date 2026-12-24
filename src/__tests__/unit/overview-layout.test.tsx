@@ -63,6 +63,19 @@ describe("OverviewDashboard snapshot layout", () => {
     expect(screen.getByRole("heading", { name: "Commit activity" })).toBeInTheDocument();
   });
 
+  it("frames dashboard sections as panels with Ask as a full-width command center", () => {
+    const { container } = render(<OverviewDashboard {...baseProps} />);
+
+    const ask = container.querySelector(".project-overview-ai");
+    const layout = container.querySelector(".project-overview-layout");
+    expect(ask).not.toBeNull();
+    expect(layout).not.toBeNull();
+    expect(
+      ask!.compareDocumentPosition(layout!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(container.querySelectorAll(".project-overview-panel").length).toBeGreaterThanOrEqual(6);
+  });
+
   it("preserves zero-credit notices exactly once", () => {
     render(<OverviewDashboard {...baseProps} creditsRemaining={0} />);
 
@@ -82,6 +95,7 @@ describe("Overview design contract", () => {
     );
 
     expect(css).toMatch(/\.project-overview-snapshot-grid/);
+    expect(css).toMatch(/\.project-overview-panel/);
     expect(css).toMatch(/position:\s*sticky/);
     expect(css).toMatch(/min-height:\s*760px/);
     expect(css).not.toMatch(/linear-gradient|radial-gradient|backdrop-filter|backdrop-blur/);

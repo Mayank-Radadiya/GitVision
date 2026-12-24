@@ -4,6 +4,7 @@ import { memo } from "react";
 import {
   ChevronDown,
   Clock3,
+  Gauge,
   GitBranch,
   GitFork,
   PanelRight,
@@ -149,15 +150,23 @@ function ReadinessPanel({
   return (
     <aside
       aria-labelledby="readiness-panel-heading"
-      className="project-overview-side min-w-0 space-y-5"
+      className="project-overview-side project-overview-panel min-w-0 space-y-4"
     >
       <header className="flex items-center justify-between gap-2">
-        <h2
-          id="readiness-panel-heading"
-          className="text-foreground text-sm font-semibold tracking-tight"
-        >
-          Repository status
-        </h2>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            className="project-overview-panel-icon inline-flex shrink-0 items-center justify-center"
+            aria-hidden="true"
+          >
+            <Gauge className="size-4" />
+          </span>
+          <h2
+            id="readiness-panel-heading"
+            className="text-foreground text-base font-semibold tracking-tight"
+          >
+            Repository status
+          </h2>
+        </div>
         {onOpenDetails && (
           <button
             type="button"
@@ -172,14 +181,14 @@ function ReadinessPanel({
       </header>
 
       {/* Index coverage */}
-      <div className="space-y-2">
+      <div className="project-overview-coverage space-y-2.5">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="text-muted-foreground text-xs font-medium">
+          <span className="text-muted-foreground text-[11px] font-medium tracking-[0.04em] uppercase">
             Index coverage
           </span>
           <span
             className={cn(
-              "font-mono text-xs font-medium tabular-nums",
+              "font-mono text-sm font-semibold tracking-tight tabular-nums",
               health.tone === "ready"
                 ? "text-gv-moss"
                 : health.tone === "warning"
@@ -256,7 +265,7 @@ function ReadinessPanel({
       </div>
 
       {/* Sync & history facts */}
-      <dl className="border-border space-y-2 border-t pt-4 text-xs">
+      <dl className="project-overview-facts space-y-2.5 text-xs">
         <div className="flex items-baseline justify-between gap-3">
           <dt className="text-muted-foreground shrink-0">Last sync</dt>
           <dd
@@ -319,8 +328,8 @@ function ReadinessPanel({
       </dl>
 
       {/* Open issues & PRs */}
-      <div className="border-border border-t pt-4">
-        <h3 className="text-muted-foreground mb-1 text-xs font-medium">
+      <div className="project-overview-side-section border-border border-t pt-4">
+        <h3 className="text-muted-foreground mb-1 text-[11px] font-medium tracking-[0.04em] uppercase">
           Open work
         </h3>
         <WorkItems

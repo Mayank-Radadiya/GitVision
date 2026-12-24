@@ -4,6 +4,7 @@ import { memo } from "react";
 import dynamic from "next/dynamic";
 import { motion } from "framer-motion";
 import {
+  Activity,
   ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
@@ -165,16 +166,21 @@ function ActivityPanel({
   return (
     <section
       aria-label="Commit activity"
-      className={cn("project-overview-chart min-w-0", className)}
+      className={cn("project-overview-panel project-overview-chart min-w-0", className)}
     >
       <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-foreground text-base font-semibold tracking-tight">
-            Commit activity
-          </h2>
-          <p className="text-muted-foreground mt-0.5 text-xs">
-            Daily totals in UTC
-          </p>
+        <div className="flex items-start gap-2.5">
+          <span className="project-overview-panel-icon mt-0.5 inline-flex shrink-0 items-center justify-center" aria-hidden="true">
+            <Activity className="size-4" />
+          </span>
+          <div>
+            <h2 className="text-foreground text-base font-semibold tracking-tight">
+              Commit activity
+            </h2>
+            <p className="text-muted-foreground mt-0.5 text-xs">
+              Daily totals in UTC
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-1">
           <ActivityWindowControl

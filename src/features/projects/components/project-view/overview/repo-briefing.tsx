@@ -65,7 +65,7 @@ function RepoBriefingSection({
     return (
       <section
         aria-label="Loading repository briefing"
-        className={cn("min-w-0 space-y-3", className)}
+        className={cn("project-overview-panel min-w-0 space-y-3", className)}
       >
         <div className="flex items-center justify-between gap-2">
           <Skeleton className="h-5 w-40" />
@@ -86,13 +86,12 @@ function RepoBriefingSection({
     return (
       <section
         aria-labelledby="repo-briefing-heading"
-        className={cn("min-w-0", className)}
+        className={cn("project-overview-panel min-w-0", className)}
       >
-        <div className="mb-3 flex items-center gap-2">
-          <BookOpen
-            className="text-muted-foreground size-4 shrink-0"
-            aria-hidden="true"
-          />
+        <div className="mb-3 flex items-center gap-2.5">
+          <span className="project-overview-panel-icon inline-flex shrink-0 items-center justify-center" aria-hidden="true">
+            <BookOpen className="size-4" />
+          </span>
           <h2
             id="repo-briefing-heading"
             className="text-base font-semibold tracking-tight"
@@ -166,13 +165,12 @@ function RepoBriefingSection({
   return (
     <section
       aria-labelledby="repo-briefing-heading"
-      className={cn("min-w-0", className)}
+      className={cn("project-overview-panel min-w-0", className)}
     >
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <BookOpen
-          className="text-muted-foreground size-4 shrink-0"
-          aria-hidden="true"
-        />
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <span className="project-overview-panel-icon inline-flex shrink-0 items-center justify-center" aria-hidden="true">
+          <BookOpen className="size-4" />
+        </span>
         <h2
           id="repo-briefing-heading"
           className="text-base font-semibold tracking-tight"
