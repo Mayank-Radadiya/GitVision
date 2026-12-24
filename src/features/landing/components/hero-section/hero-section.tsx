@@ -4,14 +4,12 @@ import { HeroHeader } from "./hero-header";
 import { HeroSearchForm } from "./hero-search-form";
 import { HeroCtas } from "./hero-ctas";
 import { HeroStats } from "./hero-stats";
-import { HeroProductMockup } from "./hero-product-mockup";
-import { HeroMotionProvider } from "./hero-motion";
 
 export default function HeroSection() {
   return (
     <section
       aria-labelledby="hero-heading"
-      className="gitvision-hero bg-background text-foreground relative isolate overflow-hidden pt-24 pb-6"
+      className="gitvision-hero bg-background text-foreground relative flex min-h-svh flex-col justify-center overflow-hidden pt-20 pb-10 sm:pt-28 sm:pb-16"
     >
       {/* The awaited stats query is streamed behind the existing route loader.
           Reveal its completed HTML when React cannot run the stream handoff. */}
@@ -21,19 +19,16 @@ export default function HeroSection() {
           body:has(.gitvision-hero) [data-route-loading] { display: none !important; }
         `}</style>
       </noscript>
-      <HeroMotionProvider>
-        <HeroBackground />
-        <div className="relative z-10 mx-auto max-w-6xl px-5 sm:px-6">
-          <div className="text-center">
-            <HeroBadge />
-            <HeroHeader />
-            <HeroCtas />
-            <HeroSearchForm />
-          </div>
-          <HeroProductMockup />
-          <HeroStats />
+      <HeroBackground />
+      <div className="relative z-20 mx-auto w-full max-w-6xl px-5 sm:px-6">
+        <div className="text-center">
+          <HeroBadge />
+          <HeroHeader />
+          <HeroCtas />
+          <HeroSearchForm />
         </div>
-      </HeroMotionProvider>
+        <HeroStats />
+      </div>
     </section>
   );
 }

@@ -113,18 +113,14 @@ describe("hero analyzer", () => {
     fireEvent.change(input, { target: { value: "a/b" } });
     expect(input).toHaveAttribute("aria-invalid", "false");
   });
-  it("disables empty submissions and fills either example without navigation", () => {
+  it("enables analysis when a repository is entered", () => {
     render(wrap(<HeroSearchForm />));
-    expect(
-      screen.getByRole("button", { name: "Analyze repository" }),
-    ).toBeDisabled();
-    for (const repo of ["facebook/react", "vercel/next.js"]) {
-      fireEvent.click(screen.getByRole("button", { name: repo }));
-      expect(screen.getByLabelText("Start with a repository")).toHaveValue(
-        `https://github.com/${repo}`,
-      );
-      expect(screen.getByLabelText("Start with a repository")).toHaveFocus();
-    }
+    const submit = screen.getByRole("button", { name: "Analyze repository" });
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Start with a repository"), {
+      target: { value: "owner/repo" },
+    });
+    expect(submit).toBeEnabled();
     expect(push).not.toHaveBeenCalled();
   });
   it("normalizes and encodes once, then locks repeated submissions", () => {

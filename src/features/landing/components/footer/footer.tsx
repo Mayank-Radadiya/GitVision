@@ -9,7 +9,7 @@ function Footer() {
       id="footer"
       className="border-border/40 from-background to-background/95 border-t bg-linear-to-b"
     >
-      <div className="container mx-auto max-w-7xl px-6 py-14">
+      <div className="relative z-20 container mx-auto max-w-7xl px-6 py-14">
         {/* Gradient divider */}
         <div className="via-primary/30 mb-12 h-px w-full bg-linear-to-r from-transparent to-transparent" />
 

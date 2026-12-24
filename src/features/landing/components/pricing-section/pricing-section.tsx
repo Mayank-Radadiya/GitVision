@@ -19,7 +19,7 @@ function PricingSection() {
       <div className="bg-primary/5 absolute top-1/4 -left-1/4 h-100 w-100 rounded-full blur-[120px]" />
       <div className="absolute -right-1/4 bottom-1/4 h-100 w-100 rounded-full bg-blue-500/5 blur-[100px]" />
 
-      <div className="relative container mx-auto max-w-7xl px-4">
+      <div className="relative z-20 container mx-auto max-w-7xl px-4">
         <PricingHeader isInView={isInView} />
         <PricingGrid isInView={isInView} />
       </div>

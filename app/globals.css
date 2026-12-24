@@ -875,36 +875,31 @@ details[open] > .overview-details-body {
 
 /* Landing hero palette and workspace tokens. */
 .gitvision-hero {
-  --hero-seam: #ffffff;
-  --background: #f8f5ff;
-  --foreground: #1d1232;
-  --card: #ffffff;
-  --card-foreground: #1d1232;
-  --muted: #f0e9fa;
-  --muted-foreground: #59476f;
-  --border: #e3d8f0;
-  --hero-border-strong: #cbb7e6;
-  --primary: #6333bf;
-  --primary-foreground: #ffffff;
-  --hero-surface-elevated: #f6f0ff;
-  --hero-surface-inset: #f9f5ff;
-  --hero-surface-glass: #fcfaff;
-  --hero-accent: #6031b6;
-  --hero-accent-soft: #6b3cc2;
-  --hero-accent-muted: rgb(110 55 203 / 0.09);
-  --hero-accent-border: rgb(110 55 203 / 0.28);
-  --hero-cited-wash: rgb(110 55 203 / 0.09);
-  --hero-primary-top: #7944d5;
-  --hero-primary-bg: #6432b9;
-  --hero-primary-hover-bottom: #4f279b;
-  --hero-primary-disabled-bg: #ece3f7;
-  --hero-primary-disabled-ink: #59476f;
+  --hero-background: #f8fafc;
+  --foreground: #0f172a;
+  --muted: #edf2f8;
+  --muted-foreground: #475569;
+  --border: #e2e8f0;
+  --hero-border-strong: #cbd5e1;
+  --hero-surface-elevated: #f1f5f9;
+  --hero-surface-inset: #f8fafc;
+  --hero-surface-glass: #fcfdff;
+  --hero-accent: var(--primary);
+  --hero-accent-soft: #1d4ed8;
+  --hero-accent-muted: color-mix(in srgb, var(--hero-accent) 8%, transparent);
+  --hero-accent-border: color-mix(in srgb, var(--hero-accent) 28%, transparent);
+  --hero-cited-wash: var(--hero-accent-muted);
+  --hero-primary-top: #2968ee;
+  --hero-primary-bg: var(--primary);
+  --hero-primary-hover-bottom: #1d4ed8;
+  --hero-primary-disabled-bg: var(--muted);
+  --hero-primary-disabled-ink: var(--muted-foreground);
   --hero-primary-border: rgb(255 255 255 / 0.18);
   --hero-primary-border-hover: rgb(255 255 255 / 0.28);
-  --hero-primary-inset: rgb(233 214 255 / 0.45);
-  --hero-primary-shadow: rgb(43 22 80 / 0.16);
-  --hero-primary-glow: rgb(99 51 191 / 0.28);
-  --hero-primary-glow-hover: rgb(99 51 191 / 0.36);
+  --hero-primary-inset: rgb(219 234 254 / 0.45);
+  --hero-primary-shadow: rgb(15 23 42 / 0.16);
+  --hero-primary-glow: color-mix(in srgb, var(--primary) 28%, transparent);
+  --hero-primary-glow-hover: color-mix(in srgb, var(--primary) 36%, transparent);
   --hero-add: #116329;
   --hero-add-wash: rgb(17 99 41 / 0.06);
   --hero-remove: #be123c;
@@ -912,50 +907,42 @@ details[open] > .overview-details-body {
   --hero-mod: #8a5300;
   --hero-syntax-plain: #1f2328;
   --hero-syntax-keyword: #0550ae;
-  --hero-syntax-function: #6639ba;
+  --hero-syntax-function: #1d4ed8;
   --hero-syntax-string: #0a3069;
   --hero-syntax-comment: #57606a;
   --hero-syntax-lineno: #57606a;
-  --hero-light-violet: #a272f2;
-  --hero-light-lilac: #bc97f8;
-  --hero-light-ice: #faf3ff;
-  --hero-light-opacity: 0.65;
+  --hero-light-base: #83b2f8;
+  --hero-light-mid: #b7d5ff;
+  --hero-light-ice: #eef6ff;
+  --hero-light-opacity: 0.56;
   --hero-rim: rgb(255 255 255 / 0.92);
-  --hero-shadow: rgb(47 24 79 / 0.28);
-  --hero-bezel-edge: #e5ccff;
-  --hero-dot-active: #7944d5;
+  --hero-shadow: rgb(20 39 82 / 0.22);
+  --hero-bezel-edge: #bfdbfe;
+  --hero-dot-active: var(--hero-accent);
   --ring: var(--hero-accent);
   color-scheme: light;
 }
 .dark .gitvision-hero {
-  --hero-seam: #0f0f12;
-  --background: #090611;
-  --foreground: #f6f1ff;
-  --card: #141020;
-  --card-foreground: #f6f1ff;
-  --muted: #211832;
-  --muted-foreground: #c4b8d8;
-  --border: #342744;
-  --hero-border-strong: #72559b;
-  --hero-surface-elevated: #1d142e;
-  --hero-surface-inset: #100c1a;
-  --hero-surface-glass: #171024;
-  --hero-accent: #d0b5ff;
-  --hero-accent-soft: #c4a4ff;
-  --hero-accent-muted: rgb(193 153 255 / 0.12);
-  --hero-accent-border: rgb(193 153 255 / 0.35);
-  --hero-cited-wash: rgb(193 153 255 / 0.12);
-  --hero-primary-top: #864cdf;
-  --hero-primary-bg: #7339c7;
-  --hero-primary-hover-bottom: #5527a5;
-  --hero-primary-disabled-bg: #291d3b;
-  --hero-primary-disabled-ink: #c4b8d8;
+  --hero-background: #0a101c;
+  --foreground: #f1f5f9;
+  --card: #111722;
+  --muted: #1c2636;
+  --muted-foreground: #a8b6ca;
+  --border: #293548;
+  --hero-border-strong: #3b4c65;
+  --hero-surface-elevated: #161f2e;
+  --hero-surface-inset: #0c121d;
+  --hero-surface-glass: #111a28;
+  --hero-accent: #93c5fd;
+  --hero-accent-soft: #a5ccff;
+  --hero-accent-muted: color-mix(in srgb, var(--hero-accent) 11%, transparent);
+  --hero-accent-border: color-mix(in srgb, var(--hero-accent) 34%, transparent);
   --hero-primary-border: rgb(255 255 255 / 0.14);
   --hero-primary-border-hover: rgb(255 255 255 / 0.24);
-  --hero-primary-inset: rgb(233 214 255 / 0.42);
+  --hero-primary-inset: rgb(219 234 254 / 0.42);
   --hero-primary-shadow: rgb(0 0 0 / 0.28);
-  --hero-primary-glow: rgb(144 69 255 / 0.43);
-  --hero-primary-glow-hover: rgb(144 69 255 / 0.55);
+  --hero-primary-glow: color-mix(in srgb, var(--brand-accent) 43%, transparent);
+  --hero-primary-glow-hover: color-mix(in srgb, var(--brand-accent) 55%, transparent);
   --hero-add: #3fb950;
   --hero-add-wash: rgb(63 185 80 / 0.08);
   --hero-remove: #f87171;
@@ -963,18 +950,17 @@ details[open] > .overview-details-body {
   --hero-mod: #d29922;
   --hero-syntax-plain: #e6edf3;
   --hero-syntax-keyword: #79c0ff;
-  --hero-syntax-function: #d2a8ff;
+  --hero-syntax-function: #a5ccff;
   --hero-syntax-string: #a5d6ff;
   --hero-syntax-comment: #8b949e;
   --hero-syntax-lineno: #8b949e;
-  --hero-light-violet: #6020f5;
-  --hero-light-lilac: #a568ff;
-  --hero-light-ice: #ede1ff;
-  --hero-light-opacity: 0.86;
-  --hero-rim: rgb(237 225 255 / 0.1);
+  --hero-light-base: #1d4ed8;
+  --hero-light-mid: #4378df;
+  --hero-light-ice: #d9e8ff;
+  --hero-light-opacity: 0.66;
+  --hero-rim: rgb(219 234 254 / 0.1);
   --hero-shadow: rgb(0 0 0 / 0.7);
-  --hero-bezel-edge: #c5a2ff;
-  --hero-dot-active: #c4a4ff;
+  --hero-bezel-edge: #93c5fd;
   color-scheme: dark;
 }
 
@@ -983,17 +969,24 @@ details[open] > .overview-details-body {
 }
 
 .hero-backdrop {
-  background: linear-gradient(to bottom, var(--background) 62%, var(--hero-seam));
+  background: var(--hero-background);
+  mask-image: linear-gradient(
+    to bottom,
+    #000 52%,
+    rgb(0 0 0 / 0.72) 70%,
+    rgb(0 0 0 / 0.2) 86%,
+    transparent 98%
+  );
 }
 
 /* Soft vertical shafts converge into a lower, off-center sweep of light. */
 .hero-light-field {
-  height: clamp(46rem, 68vw, 60rem);
+  height: min(100%, 60rem);
   opacity: var(--hero-light-opacity);
   background:
     radial-gradient(ellipse 39% 16% at 26% 80%, var(--hero-light-ice), transparent 100%),
-    radial-gradient(ellipse 53% 25% at 34% 77%, var(--hero-light-lilac), transparent 100%),
-    radial-gradient(ellipse 66% 38% at 43% 79%, var(--hero-light-violet), transparent 100%);
+    radial-gradient(ellipse 53% 25% at 34% 77%, var(--hero-light-mid), transparent 100%),
+    radial-gradient(ellipse 66% 38% at 43% 79%, var(--hero-light-base), transparent 100%);
   mask-image: linear-gradient(to bottom, transparent 18%, #000 65%, transparent 100%);
 }
 
@@ -1002,18 +995,19 @@ details[open] > .overview-details-body {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(ellipse 6% 60% at 11% 82%, var(--hero-light-violet), transparent 100%),
-    radial-gradient(ellipse 8% 58% at 22% 91%, var(--hero-light-lilac), transparent 100%),
-    radial-gradient(ellipse 8% 65% at 35% 94%, var(--hero-light-violet), transparent 100%),
-    radial-gradient(ellipse 10% 51% at 53% 98%, var(--hero-light-lilac), transparent 100%),
-    radial-gradient(ellipse 8% 58% at 71% 90%, var(--hero-light-violet), transparent 100%),
-    radial-gradient(ellipse 14% 48% at 84% 87%, var(--hero-light-lilac), transparent 100%);
+    radial-gradient(ellipse 6% 60% at 11% 82%, var(--hero-light-base), transparent 100%),
+    radial-gradient(ellipse 8% 58% at 22% 91%, var(--hero-light-mid), transparent 100%),
+    radial-gradient(ellipse 8% 65% at 35% 94%, var(--hero-light-base), transparent 100%),
+    radial-gradient(ellipse 10% 51% at 53% 98%, var(--hero-light-mid), transparent 100%),
+    radial-gradient(ellipse 8% 58% at 71% 90%, var(--hero-light-base), transparent 100%),
+    radial-gradient(ellipse 14% 48% at 84% 87%, var(--hero-light-mid), transparent 100%);
   filter: blur(18px);
   opacity: 0.65;
 }
 
 .hero-light-bloom {
-  height: clamp(37rem, 56vw, 51rem);
+  height: min(100%, 51rem);
+  opacity: 0.75;
   mask-image: linear-gradient(transparent 20%, black 48% 76%, transparent);
 }
 
@@ -1066,11 +1060,6 @@ details[open] > .overview-details-body {
   box-shadow:
     inset 0 1px 0 var(--hero-rim),
     0 1px 0 var(--hero-border-strong);
-}
-
-/* Tactile stats rail */
-.gitvision-hero .hero-stats-rail {
-  border-top: 1px solid var(--border);
 }
 
 /* Preview bezel: quiet single hairline highlight along the top edge */

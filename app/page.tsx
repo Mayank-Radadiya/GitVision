@@ -2,6 +2,8 @@ import CtaSection from "@/features/landing/components/cta-section";
 import FeaturesSection from "@/features/landing/components/features-section";
 import Footer from "@/features/landing/components/footer";
 import HeroSection from "@/features/landing/components/hero-section";
+import { HeroMotionProvider } from "@/features/landing/components/hero-section/hero-motion";
+import { LandingCursor } from "@/features/landing/components/landing-cursor";
 import LandingHeader from "@/features/landing/components/landing-header";
 import PricingSection from "@/features/landing/components/pricing-section";
 import { prefetch, trpc, HydrateClient } from "@/src/lib/trpc/server";
@@ -22,10 +24,13 @@ export default async function Home() {
 
   return (
     <HydrateClient>
-      <div className="flex min-h-screen flex-col">
+      <div className="isolate flex min-h-screen flex-col">
         <LandingHeader />
         <main className="flex-1">
-          <HeroSection />
+          <HeroMotionProvider>
+            <HeroSection />
+            <LandingCursor />
+          </HeroMotionProvider>
           <FeaturesSection />
           <PricingSection />
           <CtaSection />

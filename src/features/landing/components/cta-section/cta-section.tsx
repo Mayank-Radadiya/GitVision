@@ -33,7 +33,7 @@ function CtaSection() {
         />
       </div>
 
-      <div className="relative z-10 container mx-auto px-4">
+      <div className="relative z-20 container mx-auto px-4">
         <div className="mx-auto max-w-3xl text-center">
           <CtaContent isInView={isInView} />
           <CtaTrustRow isInView={isInView} />
