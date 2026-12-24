@@ -1,104 +1,89 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-import RepositorySnapshotDefault, {
-  RepositorySnapshot,
-} from "@/features/projects/components/project-view/overview/repository-snapshot";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { it, expect, vi } from "vitest";
+import { RepositorySnapshot } from "@/features/projects/components/project-view/overview/repository-snapshot";
+import { props, snapshot, widget } from "./overview-fixture";
 
-vi.mock("@/features/projects/components/project-view/overview/use-now", () => ({
-  useNow: () => new Date("2026-12-24T12:00:00.000Z"),
-}));
-
-describe("RepositorySnapshot", () => {
-  it("renders six repository metrics and never duplicates the side-panel file phrase", () => {
-    render(
-      <RepositorySnapshot
-        star={4175}
-        forks={8166}
-        totalCommits={1280}
-        totalContributors={2}
-        totalBranches={3}
-        indexedFileCount={1}
-        totalFileCount={1}
-        lastSyncedAt={null}
-      />,
-    );
-
-    const region = screen.getByRole("region", { name: "Repository snapshot" });
-    expect(region).toBeInTheDocument();
-    for (const label of [
-      "Stars",
-      "Forks",
-      "Commits",
-      "Contributors",
-      "Branches",
-      "Indexed files",
-    ]) {
-      expect(within(region).getByText(label)).toBeInTheDocument();
-    }
-    expect(within(region).getByText("4,175")).toBeInTheDocument();
-    expect(within(region).getByText("8,166")).toBeInTheDocument();
-    expect(within(region).getByText("1,280")).toBeInTheDocument();
-    expect(within(region).getByText("2")).toBeInTheDocument();
-    expect(within(region).getByText("3")).toBeInTheDocument();
-    expect(within(region).getByText("1 / 1")).toBeInTheDocument();
-    expect(within(region).queryByText("1 / 1 file indexed")).toBeNull();
-    expect(within(region).getByText("Not synced yet")).toBeInTheDocument();
-  });
-
-  it("renders em dashes for unavailable metrics without NaN or undefined", () => {
-    const { container } = render(
-      <RepositorySnapshot
-        star={null}
-        forks={null}
-        totalCommits={null}
-        totalContributors={null}
-        totalBranches={null}
-        indexedFileCount={null}
-        totalFileCount={null}
-      />,
-    );
-
-    expect(screen.getAllByText("—")).toHaveLength(6);
-    expect(container.textContent).not.toContain("NaN");
-    expect(container.textContent).not.toContain("undefined");
-  });
-
-  it("renders skeleton placeholders instead of metrics while loading", () => {
-    render(<RepositorySnapshot star={4175} isLoading />);
-
-    expect(screen.getByRole("region", { name: "Repository snapshot" })).toBeInTheDocument();
-    expect(screen.queryByText("4,175")).toBeNull();
-    expect(screen.queryAllByText("—")).toHaveLength(0);
-  });
-
-  it("invokes details action only when provided", () => {
-    const onOpenDetails = vi.fn();
-    const { rerender } = render(
-      <RepositorySnapshot star={1} onOpenDetails={onOpenDetails} />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "View details" }));
-    expect(onOpenDetails).toHaveBeenCalledTimes(1);
-
-    rerender(<RepositorySnapshot star={1} />);
-    expect(screen.queryByRole("button", { name: "View details" })).toBeNull();
-  });
-
-  it("exports a memoized component from both entry points", () => {
-    const memoType = Symbol.for("react.memo");
-    expect((RepositorySnapshot as unknown as { $$typeof?: symbol }).$$typeof).toBe(memoType);
-    expect((RepositorySnapshotDefault as unknown as { $$typeof?: symbol }).$$typeof).toBe(memoType);
-  });
-
-  it("does not render the raw sync error message", () => {
-    render(
-      <RepositorySnapshot
-        lastSyncError="GitHub rate limit exceeded"
-        lastSyncedAt={null}
-      />,
-    );
-
-    const region = screen.getByRole("region", { name: "Repository snapshot" });
-    expect(within(region).queryByText(/GitHub rate limit exceeded/)).toBeNull();
-  });
+it("separates closed work from open work without making a merge claim", () => {
+  render(
+    <RepositorySnapshot
+      {...props}
+      backlog={widget({
+        openIssues: 0,
+        closedIssues: 0,
+        openPullRequests: 0,
+        closedPullRequests: 2,
+      })}
+    />,
+  );
+  expect(
+    screen.getByRole("button", { name: "Pull requests: 0 open, 2 closed" }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Issues: 0 open, 0 closed" }),
+  ).toBeVisible();
+  expect(screen.queryByText(/merged/i)).toBeNull();
+});
+it("omits missing metadata without inventing default branch, authors or placeholders", () => {
+  const { container } = render(
+    <RepositorySnapshot
+      {...props}
+      snapshot={widget({
+        ...snapshot,
+        recordedAuthors: 0,
+        lastCommitAt: null,
+        fileLanguages: [],
+      })}
+    />,
+  );
+  expect(container.textContent).not.toMatch(
+    /—|Recorded authors|Last recorded commit|Default branch|NaN|undefined/,
+  );
+});
+it("keeps backlog visible while snapshot loads", () => {
+  render(
+    <RepositorySnapshot
+      {...props}
+      snapshot={{ ...props.snapshot, data: undefined, fetching: true }}
+    />,
+  );
+  expect(screen.getByText("Pull requests")).toBeVisible();
+  expect(screen.queryByText("Recorded authors")).toBeNull();
+});
+it("links to repository details and file viewer", () => {
+  const onOpenDetails = vi.fn(),
+    onNavigate = vi.fn();
+  render(
+    <RepositorySnapshot
+      {...props}
+      onOpenDetails={onOpenDetails}
+      onNavigate={onNavigate}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(onOpenDetails).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Open code viewer" }));
+  expect(onNavigate).toHaveBeenCalledWith("files");
+});
+it("distinguishes failed counts from empty counts and retries locally", () => {
+  const retry = vi.fn();
+  render(
+    <RepositorySnapshot
+      {...props}
+      backlog={{ retry, failed: true, fetching: false }}
+    />,
+  );
+  expect(screen.queryByText("0 open")).toBeNull();
+  expect(screen.getByText("Recorded authors")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(retry).toHaveBeenCalledOnce();
+});
+it("uses the recorded UTC commit date and omits raw sync errors", () => {
+  render(
+    <RepositorySnapshot
+      {...props}
+      shell={{ ...props.shell, hasError: true }}
+    />,
+  );
+  expect(screen.getByText("Apr 11, 2025")).toBeVisible();
+  expect(screen.queryByText(/GitHub rate limit/)).toBeNull();
 });

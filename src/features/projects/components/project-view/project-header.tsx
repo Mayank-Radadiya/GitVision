@@ -5,6 +5,7 @@ import Link from "next/link";
 import toast from "react-hot-toast";
 import {
   Check,
+  Code2,
   ChevronRight,
   Copy,
   ExternalLink,
@@ -26,6 +27,9 @@ import {
   DropdownMenuTrigger,
   DropdownMenuSeparator,
 } from "@/shared/components/ui/dropdown-menu";
+import { formatRelativeShort } from "@/shared/lib/format";
+import { useNow } from "./overview/use-now";
+import type { OverviewSections } from "@/features/projects/types/overview.types";
 import { ProjectStatusBadge } from "./project-status-badge";
 import EditableProjectName from "./editable-project-name";
 import { OPEN_COMMAND_EVENT } from "./workspace-navigation";
@@ -75,6 +79,11 @@ export function ProjectOptionsDropdown() {
 
 interface ProjectHeaderProps {
   overview?: boolean;
+  readiness?: OverviewSections["coverage"]["state"];
+  asOf?: string;
+  notice?: string;
+  unavailable?: boolean;
+  onRenamed?: (name: string) => void;
   projectName?: string;
   githubUrl?: string;
   isLoading: boolean;
@@ -89,6 +98,12 @@ interface ProjectHeaderProps {
 
 function ProjectHeader({
   overview = false,
+  readiness,
+  asOf,
+  notice,
+  unavailable,
+  onRenamed,
+  onOpenCodeViewer,
   projectName,
   githubUrl,
   isLoading,
@@ -100,6 +115,16 @@ function ProjectHeader({
   lastSyncError,
 }: ProjectHeaderProps) {
   const actions = useProjectActions();
+  const now = useNow();
+  const synced = lastSyncedAt ? new Date(lastSyncedAt) : null;
+  const labels = {
+    ready: "AI ready",
+    syncing: syncStatus === "queued" ? "Sync queued" : "Syncing",
+    indexing: "Indexing",
+    partial: "Partial index",
+    "needs-sync": "Needs sync",
+    error: "Needs attention",
+  };
   const [copiedSlug, setCopiedSlug] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -188,18 +213,34 @@ function ProjectHeader({
                     <EditableProjectName
                       projectId={projectId}
                       name={projectName || "Project"}
+                      onRenamed={onRenamed}
                     />
                   </h1>
-                  <ProjectStatusBadge
-                    variant="inline"
-                    syncStatus={syncStatus}
-                    lastSyncedAt={lastSyncedAt}
-                    createdAt={createdAt}
-                    lastSyncError={lastSyncError}
-                  />
+                  {overview ? (
+                    <span
+                      className="overview-status"
+                      data-state={readiness}
+                      role="status"
+                      aria-live="polite"
+                    >
+                      {unavailable
+                        ? "Index unavailable"
+                        : readiness
+                          ? labels[readiness]
+                          : "Checking index"}
+                    </span>
+                  ) : (
+                    <ProjectStatusBadge
+                      variant="inline"
+                      syncStatus={syncStatus}
+                      lastSyncedAt={lastSyncedAt}
+                      createdAt={createdAt}
+                      lastSyncError={lastSyncError}
+                    />
+                  )}
                 </div>
                 {repoHref && repoSlug && (
-                  <div className="text-muted-foreground mt-1 flex items-center gap-1 text-xs">
+                  <div className="text-muted-foreground mt-1 flex flex-wrap items-center gap-1 text-xs">
                     <a
                       href={repoHref}
                       target="_blank"
@@ -225,13 +266,25 @@ function ProjectHeader({
                     >
                       {copiedSlug ? (
                         <Check
-                          className="text-gv-moss size-3"
+                          className="overview-copy-check size-3 text-[var(--ws-accent-text)]"
                           aria-hidden="true"
                         />
                       ) : (
                         <Copy className="size-3" aria-hidden="true" />
                       )}
                     </button>
+                    {overview && synced && asOf && (
+                      <time
+                        className="overview-freshness"
+                        dateTime={synced.toISOString()}
+                        title={synced.toUTCString()}
+                        tabIndex={0}
+                      >
+                        Files synced{" "}
+                        {formatRelativeShort(synced, now ?? new Date(asOf))}
+                        <span role="tooltip">{synced.toUTCString()}</span>
+                      </time>
+                    )}
                   </div>
                 )}
               </>
@@ -244,29 +297,17 @@ function ProjectHeader({
               overview && "project-overview-actions",
             )}
           >
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={isLoading || actions.syncing || actions.deleting}
-              aria-label="Sync repository files"
-              aria-busy={actions.syncing ? true : undefined}
-              title={
-                actions.syncing
-                  ? "Queueing file sync"
-                  : "Sync repository files"
-              }
-              onClick={actions.syncProject}
-              className="border-border bg-background h-8 rounded-[var(--gv-radius-md)] px-2.5 text-xs font-medium transition-colors duration-150 hover:border-[var(--ws-border-strong)] hover:bg-[var(--ws-surface-inset)] motion-reduce:transition-none sm:px-3"
-            >
-              <RefreshCw
-                className={cn(
-                  "size-3.5",
-                  actions.syncing && "animate-spin motion-reduce:animate-none",
-                )}
-                aria-hidden="true"
-              />
-              <span>{actions.syncing ? "Syncing…" : "Sync"}</span>
-            </Button>
+            {overview && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs"
+                onClick={onOpenCodeViewer}
+              >
+                <Code2 aria-hidden="true" className="size-3.5" />
+                Browse code
+              </Button>
+            )}
             <Button
               size="sm"
               disabled={
@@ -281,7 +322,7 @@ function ProjectHeader({
                   ? "Start a project chat"
                   : "AI chat becomes available when the repository index is ready"
               }
-              className="h-8 rounded-[var(--gv-radius-md)] px-2.5 text-xs font-medium transition-colors duration-150 motion-reduce:transition-none sm:px-3"
+              className="overview-primary h-8 rounded-[var(--gv-radius-md)] px-2.5 text-xs font-medium transition-colors duration-150 motion-reduce:transition-none sm:px-3"
             >
               {actions.asking ? (
                 <Loader2
@@ -292,6 +333,31 @@ function ProjectHeader({
                 <MessageSquare className="size-3.5" aria-hidden="true" />
               )}
               {actions.asking ? "Opening…" : "Ask AI"}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isLoading || actions.syncing || actions.deleting}
+              aria-label="Sync repository files"
+              aria-busy={actions.syncing ? true : undefined}
+              title={
+                actions.syncing
+                  ? "File sync in progress"
+                  : "Sync repository files"
+              }
+              onClick={actions.syncProject}
+              className="border-border bg-background h-8 rounded-[var(--gv-radius-md)] px-2.5 text-xs font-medium hover:bg-[var(--ws-surface-inset)]"
+            >
+              <RefreshCw
+                className={cn(
+                  "size-3.5",
+                  actions.syncing && "animate-spin motion-reduce:animate-none",
+                )}
+                aria-hidden="true"
+              />
+              <span className={overview ? "sr-only" : undefined}>
+                {actions.syncing ? "Syncing…" : "Sync"}
+              </span>
             </Button>
             <span
               className="bg-border mx-0.5 hidden h-4 w-px sm:inline-block"
@@ -312,6 +378,9 @@ function ProjectHeader({
           </div>
         </div>
       </div>
+      <span role="status" className="overview-sync-notice" aria-live="polite">
+        {notice}
+      </span>
     </header>
   );
 }

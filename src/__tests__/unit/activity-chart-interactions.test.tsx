@@ -42,12 +42,20 @@ describe("daily activity chart", () => {
     render(<ActivityChart series={series} />);
     const chart = screen.getByRole("group");
     fireEvent.focus(chart);
-    expect(screen.getByRole("status")).toHaveTextContent("Oct 3: 6 commits");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Oct 3, 2026 UTC: 6 commits",
+    );
     fireEvent.keyDown(chart, { key: "Home" });
-    expect(screen.getByRole("status")).toHaveTextContent("Oct 1: 0 commits");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Oct 1, 2026 UTC: 0 commits",
+    );
     fireEvent.keyDown(chart, { key: "ArrowRight" });
-    expect(screen.getByRole("status")).toHaveTextContent("Oct 2: 12 commits");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Oct 2, 2026 UTC: 12 commits",
+    );
     fireEvent.keyDown(chart, { key: "End" });
-    expect(screen.getByRole("status")).toHaveTextContent("Oct 3: 6 commits");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Oct 3, 2026 UTC: 6 commits",
+    );
   });
 });

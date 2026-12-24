@@ -116,11 +116,11 @@ export function shouldPollEmbeddingStatus(state: PollableQueryState): boolean {
  * Fetches project details by ID.
  * Stale time: 5 minutes — project metadata rarely changes.
  */
-export function useProjectDetails(projectId: string) {
+export function useProjectDetails(projectId: string, enabled = true) {
   return trpc.project.getDetails.useQuery(
     { projectId },
     {
-      enabled: !!projectId,
+      enabled: enabled && !!projectId,
       staleTime: 5 * 60 * 1000,
       refetchInterval: (query) =>
         shouldPollEmbeddingStatus(query.state)
@@ -366,12 +366,16 @@ export function useIssueComments(
  * Invalidates issue/PR queries on success so the UI auto-refreshes.
  */
 export function useSyncIssues(projectId: string) {
+  const client = useQueryClient();
   const utils = trpc.useUtils();
   return trpc.project.syncIssues.useMutation({
     onSuccess: () => {
       utils.project.getIssues.invalidate({ projectId, isPullRequest: false });
       utils.project.getIssues.invalidate({ projectId, isPullRequest: true });
       void utils.project.getInsights.invalidate({ projectId });
+      void client.invalidateQueries({
+        queryKey: ["overview", { input: { projectId } }, "backlog"],
+      });
     },
   });
 }

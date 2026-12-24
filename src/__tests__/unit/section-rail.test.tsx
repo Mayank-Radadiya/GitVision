@@ -1,6 +1,13 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import SectionRail from "@/src/features/projects/components/project-view/rail/section-rail";
+import { shell, props } from "./overview-fixture";
+vi.mock("@/features/projects/hooks/use-overview", () => ({
+  useOverview: () => ({ ...props, busy: false }),
+}));
+vi.mock("@/src/lib/trpc/client", () => ({
+  trpc: { project: { getCredits: { useQuery: () => ({ data: 1 }) } } },
+}));
 import ProjectPage from "@/src/features/projects/components/project-view/project-page";
 
 vi.mock("next/navigation", () => ({
@@ -186,7 +193,9 @@ describe("section rail", () => {
   });
 
   it.each(TAB_NAMES)("renders the %s panel labelled by its tab", (name) => {
-    render(<ProjectPage />);
+    render(
+      <ProjectPage seed={{ shell, days: 30, scope: "user", streams: {} }} />,
+    );
 
     const tab = screen.getByRole("tab", { name: new RegExp(name) });
     fireEvent.click(tab);

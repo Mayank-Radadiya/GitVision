@@ -20,6 +20,13 @@ const chartDate = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
   timeZone: "UTC",
 });
+const fullDate = (day: string) =>
+  new Date(day).toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
 const chartWeekday = new Intl.DateTimeFormat("en-US", {
   weekday: "short",
   timeZone: "UTC",
@@ -298,7 +305,10 @@ function ActivityChart({
 
         {active && activeIndex !== null && (
           <div
-            className="pointer-events-none absolute top-1 left-0 z-10 transition-transform duration-100 ease-out will-change-transform"
+            className={cn(
+              "pointer-events-none absolute left-0 z-10 transition-transform duration-150 ease-out will-change-transform motion-reduce:transition-none",
+              active.commits > geometry.axisMax / 2 ? "bottom-6" : "top-1",
+            )}
             style={{
               transform: `translate3d(${Math.max(
                 Math.min(width / 2, 130),
@@ -310,7 +320,7 @@ function ActivityChart({
               maxWidth: width,
             }}
           >
-            <div className="chart-tooltip-enter border-[var(--ws-border-strong)] bg-popover text-popover-foreground max-w-full rounded-lg border px-2.5 py-1.5 text-[11px] shadow-md">
+            <div className="chart-tooltip-enter bg-popover text-popover-foreground max-w-full rounded-lg border border-[var(--ws-border-strong)] px-2.5 py-1.5 text-[11px] shadow-md">
               <span className="font-mono font-semibold tabular-nums">
                 {formatCount(active.commits)}
               </span>
@@ -320,12 +330,14 @@ function ActivityChart({
               </span>
               <span className="text-muted-foreground">
                 {" · "}
-                {formatDate(active.date)}
+                {fullDate(active.date)} UTC
               </span>
               {activePrior && (
                 <span className="text-muted-foreground font-mono tabular-nums">
-                  {" · prev "}
-                  {activePrior.commits}
+                  <br />
+                  Previous {fullDate(activePrior.date)} UTC ·{" "}
+                  {activePrior.commits}{" "}
+                  {activePrior.commits === 1 ? "commit" : "commits"}
                 </span>
               )}
             </div>
@@ -335,15 +347,22 @@ function ActivityChart({
 
       <span className="sr-only" aria-live="polite" role="status">
         {active
-          ? `${formatDate(active.date)}: ${formatCount(active.commits)} ${
+          ? `${fullDate(active.date)} UTC: ${formatCount(active.commits)} ${
               active.commits === 1 ? "commit" : "commits"
-            }${activePrior ? `, ${formatCount(activePrior.commits)} in the previous period` : ""}`
+            }${activePrior ? `, ${formatCount(activePrior.commits)} on ${fullDate(activePrior.date)} UTC` : ""}`
           : ""}
       </span>
 
-      <div className="text-muted-foreground mt-2 flex justify-between font-mono text-[10px] tabular-nums">
+      <div className="text-muted-foreground relative mt-2 h-4 font-mono text-[10px] tabular-nums">
         {geometry.xTickIndices.map((index) => (
-          <span key={index}>
+          <span
+            key={index}
+            className="absolute whitespace-nowrap"
+            style={{
+              left: xFor(geometry, index, days),
+              transform: index === 0 ? undefined : "translateX(-50%)",
+            }}
+          >
             {days <= 7
               ? formatWeekday(series[index]!.date)
               : formatDate(series[index]!.date)}

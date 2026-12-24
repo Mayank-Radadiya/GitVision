@@ -154,7 +154,8 @@ export function xTickIndicesFor(
 ): number[] {
   const count = xTickCountFor(width, days);
   if (days === 0 || count === 0) return [];
-  if (count <= 2) return Array.from({ length: days }, (_, i) => i);
+  if (days === 1) return [0];
+  if (count <= 2) return [0, days - 1];
 
   const step = (days - 1) / (count - 1);
   const indices: number[] = [];
@@ -174,19 +175,6 @@ function tickLabel(value: number): string {
     return `${Number.isInteger(thousands) ? thousands : thousands.toFixed(1)}k`;
   }
   return String(value);
-}
-
-/**
- * Whether a gridline sits on a number a person would say out loud.
- *
- * `Number.isInteger(value * 10)` accepts "20" and "12.5" and rejects "6.25".
- * The earlier density-only band count produced a step of 6.25 on a 25-max axis,
- * which is a real value and a useless label — the axis stopped reading as
- * counts. An unlabelled line is a better failure than a line labelled with a
- * number nobody would write.
- */
-function isCleanTick(value: number): boolean {
-  return Number.isInteger(value * 10);
 }
 
 /**
@@ -244,25 +232,16 @@ export function buildGeometry({
   const axisMax = axisMaxFor(peak);
 
   const tickCount = tickCountFor(axisMax, plotHeight);
-  const ticks: AxisTick[] = Array.from({ length: tickCount + 1 }, (_, i) => {
-    const value = (axisMax / tickCount) * i;
-    const y = baseline - (value / axisMax) * plotHeight;
-    // The two edges are always labelled. They are the numbers a reader actually
-    // quotes, and axisMax comes off a nice-number ladder so it is clean by
-    // construction — 1.25 for a repo whose busiest day was one commit is a
-    // perfectly good axis top, and suppressing it would leave the scale with no
-    // maximum at all. Interior ticks must additionally sit on a number a person
-    // would say out loud: whole, or one decimal place, or nothing. 14px is about
-    // one line of 10px type plus air; the previous 34px gate was so
-    // conservative that a five-band axis on the default 132px plot could only
-    // ever label its two edges.
-    const isEdge = i === 0 || i === tickCount;
-    const label =
-      isEdge || (isCleanTick(value) && plotHeight / tickCount >= 14)
-        ? tickLabel(value)
-        : null;
-    return { y, value, label };
-  });
+  // Keep the headroom above the peak, but mark only whole commit counts.
+  const step = Math.max(1, Math.ceil(axisMax / tickCount));
+  const ticks: AxisTick[] = Array.from(
+    { length: Math.floor(axisMax / step) + 1 },
+    (_, i) => {
+      const value = i * step;
+      const y = baseline - (value / axisMax) * plotHeight;
+      return { y, value, label: tickLabel(value) };
+    },
+  );
 
   return {
     plot: { left, right, baseline, top },

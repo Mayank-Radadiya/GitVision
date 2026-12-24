@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { props, coverage, widget } from "./overview-fixture";
 import { OverviewDashboard } from "@/features/projects/components/project-view/overview";
 import { ActivityPanel } from "@/features/projects/components/project-view/overview/activity-panel";
 import AskOutlinePanel from "@/features/projects/components/project-view/code-viewer/ask-outline-panel";
@@ -295,30 +296,9 @@ describe("Phase 5 — required repository states", () => {
     });
     unmount();
 
-    render(
-      <OverviewDashboard
-        projectId="p1"
-        insights={{
-          days: 30,
-          series: [],
-          totals: { commitsInWindow: 0, priorWindowCommits: 0, activeDays: 0 },
-          recentCommits: [],
-          contributors: [],
-        }}
-        isInsightsLoading={false}
-        isInsightsFetching={false}
-        window={30}
-        onWindowChange={vi.fn()}
-        embeddingStatus="completed"
-        indexedFileCount={1}
-        totalFileCount={1}
-        totalFiles={1}
-        languages={[]}
-        briefing={null}
-      />,
-    );
+    render(<OverviewDashboard {...props} />);
 
-    expect(screen.getByText("1 / 1 file indexed")).toBeInTheDocument();
+    expect(screen.getByText("1 / 1 eligible file indexed")).toBeInTheDocument();
   });
 
   it("Large repo: preserves raw file count caption, caps partial index honestly, and caps CommandPalette to 100 items", () => {
@@ -354,64 +334,42 @@ describe("Phase 5 — required repository states", () => {
 
     render(
       <OverviewDashboard
-        projectId="p-large"
-        insights={{
-          days: 30,
-          series: [],
-          totals: { commitsInWindow: 0, priorWindowCommits: 0, activeDays: 0 },
-          recentCommits: [],
-          contributors: [],
-        }}
-        isInsightsLoading={false}
-        isInsightsFetching={false}
-        window={30}
-        onWindowChange={vi.fn()}
-        embeddingStatus="partial"
-        indexedFileCount={500}
-        totalFileCount={500}
-        totalFiles={1201}
-        languages={[]}
-        briefing={null}
+        {...props}
+        coverage={widget({
+          ...coverage,
+          state: "partial",
+          indexedFiles: 500,
+          eligibleFiles: 1201,
+          storedFiles: 1201,
+        })}
       />,
     );
 
-    expect(screen.getByText(/500 \/ 1,201 files indexed/)).toBeInTheDocument();
-    expect(screen.getByText(/500 considered/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/500 \/ 1,201 eligible files indexed/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Answers use only/)).toBeInTheDocument();
   });
 
   it("No commits: shows 'No recent activity', omits 'Switch to 90d', collapses Recent commits, and never prints '— (—)'", () => {
     render(
       <OverviewDashboard
-        projectId="p-empty"
-        insights={{
-          days: 30,
-          lastActivityAt: null,
-          series: Array.from({ length: 30 }, (_, i) => ({
-            date: `2026-03-${String((i % 28) + 1).padStart(2, "0")}`,
-            commits: 0,
-          })),
-          totals: { commitsInWindow: 0, priorWindowCommits: 0, activeDays: 0 },
-          recentCommits: [],
-          contributors: [],
+        {...props}
+        activity={{
+          ...props.activity,
+          data: props.activity.data && {
+            ...props.activity.data,
+            lastActivityAt: null,
+          },
         }}
-        isInsightsLoading={false}
-        isInsightsFetching={false}
-        window={30}
-        onWindowChange={vi.fn()}
-        embeddingStatus="completed"
-        indexedFileCount={2}
-        totalFileCount={2}
-        totalFiles={2}
-        totalCommits={0}
-        languages={[]}
-        briefing={null}
-        onNavigate={vi.fn()}
       />,
     );
 
     expect(screen.getByText("No recent activity")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Switch to 90d" })).not.toBeInTheDocument();
-    expect(screen.getByText("No synced commits yet")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Switch to 90d" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Recent commits")).toBeNull();
     expect(screen.queryByText(/— \(—\)/)).not.toBeInTheDocument();
   });
 
@@ -442,70 +400,33 @@ describe("Phase 5 — required repository states", () => {
 
     render(
       <OverviewDashboard
-        projectId="p-fail"
-        insights={{
-          days: 30,
-          series: [],
-          totals: { commitsInWindow: 0, priorWindowCommits: 0, activeDays: 0 },
-          recentCommits: [],
-          contributors: [],
-        }}
-        isInsightsLoading={false}
-        isInsightsFetching={false}
-        window={30}
-        onWindowChange={vi.fn()}
-        embeddingStatus="completed"
-        syncStatus="failed"
-        lastSyncError="GitHub rate limit exceeded"
-        indexedFileCount={1}
-        totalFileCount={1}
-        totalFiles={1}
-        languages={[]}
-        briefing={null}
+        {...props}
+        coverage={widget({ ...coverage, canAskAI: false, state: "error" })}
       />,
     );
 
-    expect(screen.getByText("GitHub rate limit exceeded")).toBeInTheDocument();
+    expect(
+      screen.getByText(/File sync or indexing failed/),
+    ).toBeInTheDocument();
   });
 
-  it("Zero credits: disables Overview Ask, disables Risk Analysis with FORBIDDEN handling, and blocks AskOutlinePanel", () => {
+  it("Zero credits: disables Overview Ask, disables prompts, and blocks AskOutlinePanel", () => {
     h.creditsRemaining = 0;
 
     const { unmount } = render(
-      <OverviewDashboard
-        projectId="p-zero"
-        insights={{
-          days: 30,
-          series: [],
-          totals: { commitsInWindow: 0, priorWindowCommits: 0, activeDays: 0 },
-          recentCommits: [],
-          contributors: [],
-        }}
-        isInsightsLoading={false}
-        isInsightsFetching={false}
-        window={30}
-        onWindowChange={vi.fn()}
-        embeddingStatus="completed"
-        indexedFileCount={2}
-        totalFileCount={2}
-        totalFiles={2}
-        creditsRemaining={0}
-        riskError="Insufficient AI credits."
-        riskErrorCode="FORBIDDEN"
-        onRunRiskAnalysis={vi.fn()}
-        onAskAIWithPrompt={vi.fn()}
-        languages={[]}
-        briefing={null}
-      />,
+      <OverviewDashboard {...props} creditsRemaining={0} />,
     );
 
     expect(screen.getByText("0 credits remaining")).toBeInTheDocument();
     expect(
       screen.getByLabelText("Ask a question about this repository"),
     ).toBeDisabled();
-    expect(screen.getByText("0 credits left")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Run analysis/i })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Summarize key files" }),
+    ).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Retry" }),
+    ).not.toBeInTheDocument();
     unmount();
 
     render(

@@ -125,36 +125,19 @@ describe("buildGeometry", () => {
     for (const gap of gaps) expect(gap).toBeCloseTo(gaps[0]!, 6);
   });
 
-  it("labels only numbers a person would say out loud", () => {
-    // Regression: a 25-max axis cut into four bands printed 0/6.25/12.5/18.75/25.
-    // Every one of those is a real value and none of them reads as a count of
-    // commits. The rule is now "whole, or one decimal place, or nothing".
-    for (const peak of [3, 9, 17, 23, 25, 60, 130, 900]) {
+  it("keeps gridlines at whole commit counts even for small peaks", () => {
+    for (const peak of [1, 2, 3, 6, 9, 11, 17, 23, 25, 47, 60, 130, 900]) {
       const geometry = geometryFor([peak], { width: 640, height: 132 });
+      expect(geometry.ticks[0]?.label).toBe("0");
+      expect(geometry.ticks.length).toBeGreaterThan(1);
       for (const tick of geometry.ticks) {
-        if (tick.label === null) continue;
-        expect(tick.label).not.toMatch(/\.\d\d/);
-        expect(Number(tick.label.replace("k", "")) * 10).toBe(
-          Math.round(Number(tick.label.replace("k", "")) * 10),
-        );
+        expect(Number.isInteger(tick.value)).toBe(true);
+        expect(tick.label).toBe(tick.value === 1000 ? "1k" : String(tick.value));
+        expect(tick.y).toBeCloseTo(yFor(geometry, tick.value));
+        expect(tick.value).toBeLessThanOrEqual(geometry.axisMax);
       }
     }
-  });
-
-  it("always labels the baseline and the axis max, whatever the peak", () => {
-    // The two edges are the numbers a reader actually quotes. They are clean by
-    // construction because axisMax comes off a nice-number ladder, and they must
-    // survive even when no interior band divides the axis evenly.
-    for (const peak of [1, 3, 6, 11, 23, 47, 130, 900]) {
-      const geometry = geometryFor([peak], { width: 640, height: 132 });
-      const labels = geometry.ticks.map((tick) => tick.label);
-      expect(labels[0]).toBe("0");
-      expect(labels[labels.length - 1]).not.toBeNull();
-      // …and every interior label, if any, is a clean number.
-      for (const label of labels.slice(1, -1)) {
-        if (label !== null) expect(label).not.toMatch(/\.\d\d/);
-      }
-    }
+    expect(geometryFor([2]).ticks.map((tick) => tick.value)).toEqual([0, 1, 2]);
   });
 
   it("labels every tick on the default plot height when the steps are whole", () => {
@@ -187,6 +170,11 @@ describe("xTickCountFor", () => {
 });
 
 describe("xTickIndicesFor", () => {
+  it("uses only endpoints when a narrow chart fits two labels", () => {
+    expect(xTickIndicesFor(160, 90)).toEqual([0, 89]);
+    expect(xTickIndicesFor(160, 1)).toEqual([0]);
+  });
+
   it("always includes the first and last day", () => {
     // The two ends are what make a window legible at a glance — "which day is
     // today" — so they are the one pair that cannot be dropped for density.

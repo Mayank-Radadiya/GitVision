@@ -75,7 +75,13 @@ export function readWorkspaceLocation(params: {
   get: (key: string) => string | null;
 }): WorkspaceLocation {
   const section = params.get("section");
-  const days = Number(params.get("days"));
+  const range = params.get("range");
+  const days =
+    range === null
+      ? Number(params.get("days"))
+      : /^(7|30|90)d$/.test(range)
+        ? Number(range.slice(0, -1))
+        : 30;
   return {
     section:
       PROJECT_SECTIONS.find((item) => item.id === section)?.id ?? "overview",
@@ -94,8 +100,8 @@ export function workspaceUrl(
     else search.set("section", next.section);
   }
   if (next.days !== undefined) {
-    if (next.days === 30) search.delete("days");
-    else search.set("days", String(next.days));
+    search.delete("days");
+    search.set("range", `${next.days}d`);
   }
   if (next.file !== undefined) {
     if (!next.file) search.delete("file");

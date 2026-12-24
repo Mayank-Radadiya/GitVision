@@ -11,10 +11,12 @@ import { Input } from "@/shared/components/ui/input";
 export default function EditableProjectName({
   projectId,
   name,
+  onRenamed,
   compact = false,
 }: {
   projectId: string;
   name: string;
+  onRenamed?: (name: string) => void;
   compact?: boolean;
 }) {
   const errorId = useId();
@@ -62,6 +64,7 @@ export default function EditableProjectName({
     setError(null);
     try {
       await rename.mutateAsync(result.data);
+      onRenamed?.(result.data.projectName);
       setEditing(false);
       if (undoName) {
         toast(

@@ -29,6 +29,8 @@ import {
 export function useProjectActionController(
   projectId: string,
   status?: string | null,
+  syncBusy = false,
+  onQueued?: () => void,
 ) {
   const router = useRouter();
   const utils = trpc.useUtils();
@@ -74,9 +76,15 @@ export function useProjectActionController(
     },
   });
   const sync = trpc.project.resync.useMutation({
-    onSuccess: () => {
+    retry: false,
+    onSuccess: (result) => {
+      onQueued?.();
       void utils.project.getDetails.invalidate({ projectId });
-      toast.success("File sync queued. It runs in the background.");
+      toast.success(
+        result.alreadyQueued
+          ? "File sync is already in progress."
+          : "File sync queued. It runs in the background.",
+      );
     },
     onError: (error) => toast.error(error.message || "Couldn’t start sync"),
     onSettled: () => {
@@ -130,10 +138,10 @@ export function useProjectActionController(
   }, [projectId, removeMutate]);
 
   const syncProject = useCallback(() => {
-    if (syncLock.current || deleteLock.current) return;
+    if (syncBusy || syncLock.current || deleteLock.current) return;
     syncLock.current = true;
     syncMutate({ projectId });
-  }, [projectId, syncMutate]);
+  }, [projectId, syncMutate, syncBusy]);
 
   const askAI = useCallback(() => {
     if (!canAsk || chatLock.current || deleteLock.current) return;
@@ -157,7 +165,7 @@ export function useProjectActionController(
     () => ({
       canAsk,
       asking: chat.isPending,
-      syncing: sync.isPending,
+      syncing: sync.isPending || syncBusy,
       deleting: remove.isPending,
       deleteOpen,
       setDeleteOpen,
@@ -179,6 +187,7 @@ export function useProjectActionController(
       requestDelete,
       restoreDeleteFocus,
       sync.isPending,
+      syncBusy,
       syncProject,
     ],
   );

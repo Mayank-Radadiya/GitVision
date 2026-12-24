@@ -9,16 +9,21 @@ import { safeExternalUrl } from "@/shared/lib/url";
 import { ProjectStatusBadge } from "./project-status-badge";
 import EditableProjectName from "./editable-project-name";
 import { useProjectActions } from "./project-actions";
+import type { OverviewSections } from "@/features/projects/types/overview.types";
 import type { WorkspaceProject } from "./workspace-types";
 
 export default function ProjectDetailsDrawer({
   open,
   onOpenChange,
   project,
+  coverage,
+  snapshot,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   project: WorkspaceProject;
+  coverage?: OverviewSections["coverage"];
+  snapshot?: OverviewSections["snapshot"];
 }) {
   const actions = useProjectActions();
   const opener = useRef<HTMLElement | null>(
@@ -41,21 +46,27 @@ export default function ProjectDetailsDrawer({
         .replace(/^https:\/\/github\.com\//, "")
         .replace(/\.git$/, ""),
     ],
-    ["Commits", project.totalCommits.toLocaleString()],
-    ["Contributors", project.totalContributors.toLocaleString()],
-    ["Branches", project.totalBranches.toLocaleString()],
-    ["Stars", project.star.toLocaleString()],
-    ["Forks", project.forks.toLocaleString()],
-    [
-      "Indexed files",
-      `${project.indexedFileCount ?? "—"} / ${project.totalFileCount ?? project.totalFiles ?? "—"}`,
-    ],
+    ["Commits at import", project.totalCommits.toLocaleString()],
+    ...(snapshot?.recordedAuthors
+      ? [["Recorded authors", snapshot.recordedAuthors.toLocaleString()]]
+      : []),
+    ["Branches at import", project.totalBranches.toLocaleString()],
+    ["Stars at import", project.star.toLocaleString()],
+    ["Forks at import", project.forks.toLocaleString()],
+    ...(coverage
+      ? [
+          [
+            "Indexed / eligible files",
+            `${coverage.indexedFiles} / ${coverage.eligibleFiles}`,
+          ],
+        ]
+      : []),
     ["Added", date(project.createdAt)],
     [
-      "Last synced",
+      "Files synced",
       project.lastSyncedAt
         ? date(project.lastSyncedAt)
-        : "No completed re-sync",
+        : "No completed file sync",
     ],
   ];
   return (
@@ -108,7 +119,7 @@ export default function ProjectDetailsDrawer({
                   className="grid grid-cols-2 gap-4 py-3 text-sm"
                 >
                   <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="min-w-0 text-right font-medium break-words">
+                  <dd className="min-w-0 text-right font-medium break-words tabular-nums">
                     {value}
                   </dd>
                 </div>
@@ -148,7 +159,9 @@ export default function ProjectDetailsDrawer({
             {safeExternalUrl(project.githubUrl, { stripGitSuffix: true }) && (
               <Button variant="outline" className="flex-1" asChild>
                 <a
-                  href={safeExternalUrl(project.githubUrl, { stripGitSuffix: true })!}
+                  href={safeExternalUrl(project.githubUrl, {
+                    stripGitSuffix: true,
+                  })!}
                   target="_blank"
                   rel="noopener noreferrer"
                 >

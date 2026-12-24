@@ -19,6 +19,14 @@ describe("project URL navigation", () => {
       readWorkspaceLocation(new URLSearchParams(`section=files&days=${days}`)),
     ).toEqual({ section: "files", days });
   });
+  it("prefers canonical ranges to old bookmarks", () => {
+    expect(
+      readWorkspaceLocation(new URLSearchParams("days=7&range=90d")).days,
+    ).toBe(90);
+    expect(readWorkspaceLocation(new URLSearchParams("range=1d")).days).toBe(
+      30,
+    );
+  });
   it("preserves file, line, and unrelated query parameters", () => {
     const params = new URLSearchParams(
       "file=src%2Fapp.tsx&line=24&days=7&source=chat",
@@ -43,6 +51,6 @@ describe("project URL navigation", () => {
         new URLSearchParams("section=issues&days=7&file=a.ts"),
         { section: "overview", days: 30 },
       ),
-    ).toBe("/project?file=a.ts");
+    ).toBe("/project?file=a.ts&range=30d");
   });
 });

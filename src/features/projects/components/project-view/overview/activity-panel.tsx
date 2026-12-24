@@ -15,7 +15,6 @@ import {
 import { cn } from "@/shared/lib/utils";
 import {
   formatCount,
-  formatDate,
   formatDelta,
   formatRelativeShort,
 } from "@/shared/lib/format";
@@ -41,6 +40,7 @@ export interface ActivitySummary {
   commitsInWindow: number;
   priorWindowCommits: number;
   activeDays: number;
+  deltaPercent?: number | null;
 }
 
 /**
@@ -65,14 +65,14 @@ export function describeTrend(summary: ActivitySummary): {
     return { direction: "new", fraction: null, label: "New activity" };
   }
   const fraction = (commitsInWindow - priorWindowCommits) / priorWindowCommits;
-  const rounded = Math.round(fraction * 100);
+  const rounded = summary.deltaPercent ?? Math.round(fraction * 100);
   if (rounded === 0) {
     return { direction: "flat", fraction: 0, label: "Unchanged" };
   }
   return {
     direction: rounded > 0 ? "up" : "down",
     fraction,
-    label: `${formatDelta(fraction)} vs previous`,
+    label: `${formatDelta(rounded / 100)} vs previous`,
   };
 }
 
@@ -94,7 +94,15 @@ export function shouldOffer90dWindow(input: {
       ? input.lastActivityAt
       : new Date(input.lastActivityAt);
   if (Number.isNaN(lastDate.getTime())) return false;
-  return input.now.getTime() - lastDate.getTime() <= MS_90_DAYS;
+  const today = Date.UTC(
+    input.now.getUTCFullYear(),
+    input.now.getUTCMonth(),
+    input.now.getUTCDate(),
+  );
+  return (
+    lastDate.getTime() <= input.now.getTime() &&
+    lastDate.getTime() >= today - MS_90_DAYS + 86400000
+  );
 }
 
 const TREND_ICON = {
@@ -120,6 +128,7 @@ interface ActivityPanelProps {
   isLoading?: boolean;
   isFetching?: boolean;
   hasFailed?: boolean;
+  incomplete?: boolean;
   className?: string;
 }
 
@@ -137,11 +146,12 @@ function ActivityPanel({
   isLoading,
   isFetching,
   hasFailed,
+  incomplete,
   className,
 }: ActivityPanelProps) {
   const clockNow = useNow();
   const effectiveNow = nowProp ?? clockNow;
-  const trend = summary ? describeTrend(summary) : null;
+  const trend = summary && !incomplete ? describeTrend(summary) : null;
   const TrendIcon = trend && TREND_ICON[trend.direction];
   const empty = !series.some((point) => point.commits > 0);
   const priorCount =
@@ -166,11 +176,17 @@ function ActivityPanel({
   return (
     <section
       aria-label="Commit activity"
-      className={cn("project-overview-panel project-overview-chart min-w-0", className)}
+      className={cn(
+        "project-overview-panel project-overview-chart min-w-0",
+        className,
+      )}
     >
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
-          <span className="project-overview-panel-icon mt-0.5 inline-flex shrink-0 items-center justify-center" aria-hidden="true">
+          <span
+            className="project-overview-panel-icon mt-0.5 inline-flex shrink-0 items-center justify-center"
+            aria-hidden="true"
+          >
             <Activity className="size-4" />
           </span>
           <div>
@@ -178,7 +194,9 @@ function ActivityPanel({
               Commit activity
             </h2>
             <p className="text-muted-foreground mt-0.5 text-xs">
-              Daily totals in UTC
+              {incomplete
+                ? "Partial commit history · UTC"
+                : "Recorded commits · UTC"}
             </p>
           </div>
         </div>
@@ -193,8 +211,8 @@ function ActivityPanel({
               size="icon"
               onClick={onRefresh}
               disabled={isFetching}
-              aria-label="Refresh project insights"
-              title="Refresh project insights"
+              aria-label="Refresh commit activity"
+              title="Refresh commit activity"
               className="text-muted-foreground size-8 rounded-[var(--gv-radius-md)]"
             >
               <RefreshCw
@@ -209,6 +227,11 @@ function ActivityPanel({
         </div>
       </header>
 
+      {incomplete && (
+        <p className="text-muted-foreground mt-2 text-xs">
+          Only imported commits are shown. Comparisons may be incomplete.
+        </p>
+      )}
       <div
         aria-busy={Boolean(isFetching || isLoading)}
         className={cn(
@@ -223,7 +246,7 @@ function ActivityPanel({
             Commit activity couldn’t be loaded.
           </p>
         ) : empty ? (
-          <div className="flex flex-wrap items-center gap-3 rounded-[var(--gv-radius-md)] bg-[var(--ws-surface-inset)] px-3.5 py-3">
+          <div className="overview-quiet flex flex-wrap items-center gap-3 rounded-[var(--gv-radius-md)] bg-[var(--ws-surface-inset)] px-3.5 py-3">
             <CalendarClock
               className="text-muted-foreground size-4 shrink-0"
               aria-hidden="true"
@@ -234,7 +257,7 @@ function ActivityPanel({
               </p>
               <p className="text-muted-foreground mt-0.5 text-xs">
                 {hasValidLastActivity
-                  ? `Last commit ${formatDate(parsedLastActivity!)}${effectiveNow ? ` (${formatRelativeShort(parsedLastActivity!, effectiveNow)})` : ""}.`
+                  ? `No commits recorded in the last ${days} days. Last commit ${parsedLastActivity!.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}${effectiveNow ? ` (${formatRelativeShort(parsedLastActivity!, effectiveNow)})` : ""}.`
                   : `No commits recorded in the last ${days} days.`}
                 {priorCount > 0 &&
                   ` ${formatCount(priorCount)} ${priorCount === 1 ? "commit" : "commits"} landed in the previous ${days} days.`}
@@ -258,7 +281,7 @@ function ActivityPanel({
                   onClick={onOpenCommits}
                   className="h-7 gap-1 rounded-[var(--gv-radius-md)] text-xs"
                 >
-                  View commits
+                  View commit history
                   <ArrowRight className="size-3" aria-hidden="true" />
                 </Button>
               )}
@@ -296,7 +319,12 @@ function ActivityPanel({
                 )}
               </ul>
             </div>
-            <ActivityChart height={204} series={series} prior={prior} />
+            <ActivityChart
+              key={days}
+              height={204}
+              series={series}
+              prior={prior}
+            />
           </>
         )}
       </div>

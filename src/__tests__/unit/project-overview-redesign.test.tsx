@@ -1,3 +1,4 @@
+import { coverage } from "./overview-fixture";
 import {
   act,
   cleanup,
@@ -187,7 +188,7 @@ describe("overview redesign modules", () => {
   it("prioritizes indexing-incomplete placeholder over zero-credit placeholder", () => {
     render(
       <AiIntelligenceStrip
-        embeddingStatus="processing"
+        coverage={{ ...coverage, state: "indexing", canAskAI: false }}
         languages={[]}
         creditsRemaining={0}
       />,
@@ -204,10 +205,7 @@ describe("overview redesign modules", () => {
     const onAskAIWithPrompt = vi.fn();
     render(
       <AiIntelligenceStrip
-        embeddingStatus="completed"
-        indexedFileCount={1}
-        totalFileCount={1}
-        totalFiles={1}
+        coverage={coverage}
         languages={[
           { name: "Solidity", color: "#AA6746", size: 1200, percentage: 100 },
         ]}
@@ -239,7 +237,7 @@ describe("overview redesign modules", () => {
   it("disables Ask composer and chips when credits are zero or index is failed", () => {
     const { rerender } = render(
       <AiIntelligenceStrip
-        embeddingStatus="completed"
+        coverage={coverage}
         languages={[]}
         creditsRemaining={0}
         onAskAIWithPrompt={vi.fn()}
@@ -257,10 +255,13 @@ describe("overview redesign modules", () => {
 
     rerender(
       <AiIntelligenceStrip
-        embeddingStatus="failed"
-        indexedFileCount={0}
-        totalFileCount={4}
-        totalFiles={4}
+        coverage={{
+          ...coverage,
+          state: "error",
+          canAskAI: false,
+          indexedFiles: 0,
+          latestIndexedAt: null,
+        }}
         languages={[]}
         onSync={vi.fn()}
       />,
@@ -390,7 +391,9 @@ describe("overview redesign modules", () => {
       screen.queryByRole("button", { name: "Switch to 90d" }),
     ).not.toBeInTheDocument();
     expect(container.querySelector("svg[role='img']")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "View commits" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "View commit history" }),
+    );
     expect(onOpenCommits).toHaveBeenCalledOnce();
   });
 
@@ -616,7 +619,10 @@ describe("overview redesign modules", () => {
       { wrapper },
     );
 
-    act(() => result.current.syncProject());
+    act(() => {
+      result.current.syncProject();
+      result.current.syncProject();
+    });
     expect(h.sync).toHaveBeenCalledExactlyOnceWith({ projectId: "project-1" });
     act(() => result.current.askAI());
     expect(h.chat).toHaveBeenCalledExactlyOnceWith({

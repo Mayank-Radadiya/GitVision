@@ -55,26 +55,15 @@ describe("prefetchProject", () => {
     await result;
   });
 
-  it("awaits every query", async () => {
-    await prefetchProject("p1");
+  it("awaits every team query", async () => {
+    await prefetchProject("p1", { section: "team", days: 30 });
 
     expect(h.settled).toEqual(["getDetails", "getInsights"]);
   });
 
-  it("prefetches the insights aggregate at the window the client opens with", async () => {
+  it("does not duplicate the streamed overview", async () => {
     await prefetchProject("p1");
-
-    // The overview hero charts from `getInsights`, and the client's
-    // `useProjectInsights` defaults to a 30-day window. A prefetch at any other
-    // window produces a different query key, so the page ships an empty cache
-    // for the chart it is about to draw and pays for a second round trip.
-    const insights = h.calls.filter((c) => {
-      const input = c.input as { projectId?: string; days?: number };
-      return input.projectId === "p1" && input.days !== undefined;
-    });
-    expect(insights).toHaveLength(1);
-    expect(insights[0].kind).toBe("query");
-    expect((insights[0].input as { days: number }).days).toBe(30);
+    expect(h.calls).toEqual([]);
   });
 
   it("builds the selected commits prefetch as an infinite query so the key matches useInfiniteQuery", async () => {
@@ -98,11 +87,7 @@ describe("prefetchProject", () => {
           limit: 50,
         },
       });
-      expect(h.calls).toContainEqual({
-        kind: "query",
-        input: { projectId: "p1", days: 7 },
-      });
-      expect(h.settled).toEqual(["getDetails", "getInsights", "getIssues"]);
+      expect(h.settled).toEqual(["getIssues"]);
     },
   );
 });

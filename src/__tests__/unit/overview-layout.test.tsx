@@ -1,103 +1,63 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { render, screen, within, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
 import { OverviewDashboard } from "@/features/projects/components/project-view/overview";
+import { OverviewSkeleton } from "@/features/projects/components/project-view/overview/overview-skeleton";
+import { props } from "./overview-fixture";
 
-const baseProps = {
-  insights: {
-    days: 30,
-    series: [],
-    priorSeries: [],
-    totals: { commitsInWindow: 0, priorWindowCommits: 0, activeDays: 0 },
-    work: {
-      openIssues: 0,
-      closedIssues: 0,
-      openPullRequests: 0,
-      mergedPullRequests: 0,
-      medianOpenAgeDays: null,
-    },
-    contributors: [],
-    fileLanguages: [],
-  },
-  isInsightsLoading: false,
-  isInsightsFetching: false,
-  window: 30 as const,
-  onWindowChange: vi.fn(),
-  languages: [],
-  briefing: null,
-  embeddingStatus: "completed",
-  indexedFileCount: 1,
-  totalFileCount: 1,
-  totalFiles: 1,
-  star: 4175,
-  forks: 8166,
-  totalCommits: 1280,
-  totalContributors: 2,
-  totalBranches: 3,
-  syncStatus: "failed",
-  lastSyncError: "GitHub rate limit exceeded",
-};
-
-afterEach(() => {
-  cleanup();
-});
-
-describe("OverviewDashboard snapshot layout", () => {
-  it("places the repository snapshot before the Ask panel", () => {
-    render(<OverviewDashboard {...baseProps} />);
-
-    const snapshot = screen.getByRole("region", { name: "Repository snapshot" });
-    const askHeading = screen.getByRole("heading", { name: "Ask this repository" });
-    expect(snapshot.compareDocumentPosition(askHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(snapshot).getByText("4,175")).toBeInTheDocument();
-    expect(within(snapshot).getByText("1 / 1")).toBeInTheDocument();
-  });
-
-  it("keeps sync error, indexed file copy and core sections unique", () => {
-    render(<OverviewDashboard {...baseProps} />);
-
-    expect(screen.getAllByText("GitHub rate limit exceeded")).toHaveLength(1);
-    expect(screen.queryByLabelText("Project metrics")).toBeNull();
-    expect(screen.getByText("1 / 1 file indexed")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Commit activity" })).toBeInTheDocument();
-  });
-
-  it("frames dashboard sections as panels with Ask as a full-width command center", () => {
-    const { container } = render(<OverviewDashboard {...baseProps} />);
-
-    const ask = container.querySelector(".project-overview-ai");
-    const layout = container.querySelector(".project-overview-layout");
-    expect(ask).not.toBeNull();
-    expect(layout).not.toBeNull();
+describe("Overview hierarchy", () => {
+  it("puts the verified index first and labels all four KPI scopes", () => {
+    render(<OverviewDashboard {...props} />);
+    const cards = screen.getByRole("group", { name: "Project metrics" });
+    const index = screen.getByRole("region", { name: "AI index" });
     expect(
-      ask!.compareDocumentPosition(layout!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      index.compareDocumentPosition(cards) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(container.querySelectorAll(".project-overview-panel").length).toBeGreaterThanOrEqual(6);
+    expect(within(cards).getAllByRole("button")).toHaveLength(4);
+    expect(within(cards).getAllByText("All time")).toHaveLength(2);
+    expect(within(cards).getByText("30d")).toBeVisible();
+    expect(within(cards).getByText("Snapshot")).toBeVisible();
+    expect(screen.getAllByText("1 / 1 eligible file indexed")).toHaveLength(1);
   });
-
-  it("preserves zero-credit notices exactly once", () => {
-    render(<OverviewDashboard {...baseProps} creditsRemaining={0} />);
-
-    expect(screen.getByText("0 credits remaining")).toBeInTheDocument();
-    expect(screen.getByText("0 credits left")).toBeInTheDocument();
-  });
-});
-
-describe("Overview design contract", () => {
-  it("keeps sticky desktop status and avoids gradients or backdrop effects", () => {
-    const css = readFileSync(
-      resolve(
-        process.cwd(),
-        "src/features/projects/components/project-view/overview/overview.css",
-      ),
-      "utf8",
+  it("keeps quiet projects compact and links to history", () => {
+    const onNavigate = vi.fn();
+    render(<OverviewDashboard {...props} onNavigate={onNavigate} />);
+    expect(screen.queryByText("Recent commits")).toBeNull();
+    expect(screen.queryByText("Open work")).toBeNull();
+    expect(
+      screen.getByText(/No commits recorded in the last 30 days/),
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "View commit history" }),
     );
-
-    expect(css).toMatch(/\.project-overview-snapshot-grid/);
-    expect(css).toMatch(/\.project-overview-panel/);
-    expect(css).toMatch(/position:\s*sticky/);
-    expect(css).toMatch(/min-height:\s*760px/);
-    expect(css).not.toMatch(/linear-gradient|radial-gradient|backdrop-filter|backdrop-blur/);
+    expect(onNavigate).toHaveBeenCalledWith("commits");
+  });
+  it("keeps reports available on demand", () => {
+    const setReportsOpen = vi.fn();
+    render(<OverviewDashboard {...props} setReportsOpen={setReportsOpen} />);
+    const button = screen.getByRole("button", {
+      name: /briefing and risk analysis/,
+    });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(button);
+    expect(setReportsOpen).toHaveBeenCalledWith(true);
+  });
+  it("keeps the zero credit notice and disables prompts", () => {
+    render(<OverviewDashboard {...props} creditsRemaining={0} />);
+    expect(screen.getAllByText("0 credits remaining")).toHaveLength(1);
+    expect(
+      screen.getByRole("button", { name: "Summarize key files" }),
+    ).toBeDisabled();
+  });
+  it("uses the real four-card and two-column layout while loading", () => {
+    const { container } = render(<OverviewSkeleton />);
+    expect(container.querySelectorAll(".project-overview-metric")).toHaveLength(
+      4,
+    );
+    expect(
+      container.querySelector(".project-overview-layout"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveAccessibleName(
+      "Loading project overview",
+    );
   });
 });

@@ -3,24 +3,21 @@
 import { memo, useMemo, useState, type FormEvent } from "react";
 import {
   ArrowUp,
-  ArrowUpRight,
   FileCode2,
   GitBranch,
   Layers,
   Loader2,
-  RefreshCw,
   ShieldAlert,
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
 import type { LanguageEntry, RepoBriefing } from "@/db/schema";
 import { CHAT_TURN_COST } from "@/src/lib/credits-constants";
-import { isSearchableIndexingStatus } from "@/src/lib/indexing-status";
-import { cn } from "@/shared/lib/utils";
+
+import { formatCount } from "@/shared/lib/format";
 import { Button } from "@/shared/components/ui/button";
-import { Skeleton } from "@/shared/components/ui/skeleton";
-import { describeIndexHealth } from "./index-health";
-import type { ProjectTab } from "@/features/projects/types/project.types";
+
+import type { OverviewSections } from "@/features/projects/types/overview.types";
 
 export interface PromptAction {
   label: string;
@@ -54,7 +51,12 @@ function buildQuickPrompts(
   const push = (item: PromptAction) => {
     const promptKey = item.prompt.trim().toLowerCase();
     const labelKey = item.label.trim().toLowerCase();
-    if (!promptKey || seen.has(promptKey) || seen.has(`label:${labelKey}`) || prompts.length >= 4) {
+    if (
+      !promptKey ||
+      seen.has(promptKey) ||
+      seen.has(`label:${labelKey}`) ||
+      prompts.length >= 4
+    ) {
       return;
     }
     seen.add(promptKey);
@@ -178,257 +180,161 @@ function buildQuickPrompts(
 }
 
 interface AiIntelligenceStripProps {
-  embeddingStatus?: string | null;
-  indexedFileCount?: number | null;
-  totalFileCount?: number | null;
-  totalFiles?: number | null;
+  coverage: OverviewSections["coverage"];
+  unavailable?: boolean;
   embeddingProgress?: number | null;
-  embeddingError?: string | null;
-  lastEmbeddingAttempt?: Date | string | null;
-  syncStatus?: string | null;
-  lastSyncedAt?: Date | string | null;
-  createdAt?: Date | string | null;
-  lastSyncError?: string | null;
-  chunks?: number | null;
-  tokens?: number | null;
+
   languages: LanguageEntry[];
   briefing?: RepoBriefing | null;
   creditsRemaining?: number | null;
-  isLoading?: boolean;
-  onAskAI?: () => void;
   onAskAIWithPrompt?: (prompt: string) => void;
   isAskingAI?: boolean;
-  onSync?: () => void;
   isSyncing?: boolean;
-  onNavigate?: (tab: ProjectTab) => void;
+  onSync?: () => void;
 }
 
 function AiIntelligenceStrip({
-  embeddingStatus,
-  indexedFileCount,
-  totalFileCount,
-  totalFiles,
-  embeddingError,
+  coverage,
+  unavailable,
+  embeddingProgress,
   languages,
   briefing,
-  creditsRemaining = null,
-  isLoading,
-  onAskAI,
+  creditsRemaining,
   onAskAIWithPrompt,
   isAskingAI,
-  onSync,
   isSyncing,
-  onNavigate,
+  onSync,
 }: AiIntelligenceStripProps) {
   const [question, setQuestion] = useState("");
-  const quickPrompts = useMemo(
+  const prompts = useMemo(
     () => buildQuickPrompts(languages, briefing),
     [languages, briefing],
   );
-
-  if (isLoading && !embeddingStatus) {
-    return (
-      <section
-        aria-label="Loading Ask AI"
-        className="project-overview-hero project-overview-ai space-y-4 p-4 sm:p-5"
-      >
-        <div className="flex items-center justify-between gap-3">
-          <Skeleton className="h-5 w-44" />
-          <Skeleton className="h-5 w-24 rounded-full" />
-        </div>
-        <Skeleton className="h-11 w-full rounded-[var(--gv-radius-md)]" />
-        <div className="project-overview-prompts">
-          {Array.from({ length: 4 }, (_, i) => (
-            <Skeleton
-              key={i}
-              className="h-9 w-full rounded-[var(--gv-radius-md)]"
-            />
-          ))}
-        </div>
-      </section>
-    );
+  const canAsk = coverage.canAskAI && !unavailable;
+  const out = creditsRemaining != null && creditsRemaining < CHAT_TURN_COST;
+  const disabled = !canAsk || out || isAskingAI || isSyncing;
+  function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!disabled && question.trim()) onAskAIWithPrompt?.(question.trim());
   }
-
-  const embedded = Math.max(0, indexedFileCount ?? 0);
-  const isTerminalIndexed =
-    embeddingStatus === "completed" || embeddingStatus === "partial";
-  const skipped = isTerminalIndexed
-    ? Math.max((totalFileCount ?? 0) - embedded, 0)
-    : 0;
-  const repoTotal = Math.max(totalFiles ?? 0, totalFileCount ?? 0, embedded);
-  const unconsidered = isTerminalIndexed
-    ? Math.max(repoTotal - Math.max(totalFileCount ?? 0, embedded), 0)
-    : Math.max(repoTotal - embedded, 0);
-  const health = describeIndexHealth(embeddingStatus, {
-    embedded,
-    skipped,
-    unconsidered,
-  });
-  const canAsk = isSearchableIndexingStatus(embeddingStatus ?? "");
-  const outOfCredits =
-    creditsRemaining !== null && creditsRemaining < CHAT_TURN_COST;
-  const composerDisabled = !canAsk || Boolean(isAskingAI) || outOfCredits;
-  const creditText = `${CHAT_TURN_COST} ${CHAT_TURN_COST === 1 ? "credit" : "credits"} / turn`;
-
-  const submitPrompt = (promptText: string) => {
-    const trimmed = promptText.trim();
-    if (!trimmed || composerDisabled) return;
-    if (onAskAIWithPrompt) onAskAIWithPrompt(trimmed);
-    else onAskAI?.();
-  };
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    submitPrompt(question);
-  };
-
+  const state = coverage.state;
+  const failed = state === "error";
   return (
     <section
-      aria-labelledby="ask-repo-heading"
-      className="project-overview-hero project-overview-ai min-w-0 space-y-4 p-4 sm:p-5"
+      className="project-overview-ai project-overview-panel"
+      aria-label="AI index"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <span className="project-overview-ai-icon inline-flex shrink-0 items-center justify-center">
-            <Sparkles className="size-4" aria-hidden="true" />
-          </span>
-          <h2
-            id="ask-repo-heading"
-            className="text-foreground text-base font-semibold tracking-tight sm:text-[17px]"
-          >
-            Ask this repository
-          </h2>
-        </div>
-        <span className="border-border bg-[var(--ws-surface-inset)] text-muted-foreground rounded-full border px-2.5 py-1 font-mono text-[11px] tabular-nums">
-          {outOfCredits
-            ? "0 credits remaining"
-            : creditsRemaining !== null
-              ? `${creditText} · ${creditsRemaining} left`
-              : creditText}
-        </span>
-      </div>
-
-      <form onSubmit={handleSubmit} className="flex items-center gap-2">
-        <label htmlFor="overview-ask-input" className="sr-only">
-          Ask a question about this repository
-        </label>
-        <input
-          id="overview-ask-input"
-          type="text"
-          value={question}
-          onChange={(event) => setQuestion(event.target.value)}
-          disabled={composerDisabled}
-          placeholder={
-            !canAsk
-              ? "Available once repository indexing completes…"
-              : outOfCredits
-                ? "No AI credits remaining"
-                : "Ask how a contract, module, or flow works…"
-          }
-          className="border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:border-[var(--ws-accent-border)] focus-visible:ring-ring h-11 min-w-0 flex-1 rounded-[var(--gv-radius-md)] border px-3.5 text-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
-        />
-        <Button
-          type="submit"
-          size="sm"
-          disabled={composerDisabled || question.trim().length === 0}
-          className="h-11 shrink-0 rounded-[var(--gv-radius-md)] px-4 text-xs font-medium transition-colors duration-150 motion-reduce:transition-none"
-        >
-          {isAskingAI ? (
-            <Loader2
-              className="size-3.5 animate-spin motion-reduce:animate-none"
-              aria-hidden="true"
-            />
+      <div className="overview-index">
+        <Sparkles aria-hidden="true" size={18} />
+        <h2>AI index</h2>
+        <div className="overview-coverage">
+          {coverage.eligibleFiles > 0 ? (
+            <>
+              <progress
+                value={coverage.indexedFiles}
+                max={coverage.eligibleFiles}
+                aria-label="File coverage"
+                data-ready={state === "ready" && !isSyncing && !unavailable}
+              />
+              <span>
+                {formatCount(coverage.indexedFiles)} /{" "}
+                {formatCount(coverage.eligibleFiles)} eligible{" "}
+                {coverage.eligibleFiles === 1 ? "file" : "files"} indexed
+              </span>
+            </>
           ) : (
-            <ArrowUp className="size-3.5" aria-hidden="true" />
+            <span>No eligible files stored</span>
           )}
-          <span>{isAskingAI ? "Opening…" : "Ask"}</span>
-        </Button>
-      </form>
-
-      {outOfCredits && canAsk && (
-        <p role="status" className="text-gv-amber text-xs">
-          You have no AI credits remaining. Each chat turn costs{" "}
-          {CHAT_TURN_COST} {CHAT_TURN_COST === 1 ? "credit" : "credits"}.
-        </p>
-      )}
-
-      {!canAsk && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <p
-            className={cn(
-              "min-w-0",
-              embeddingStatus === "failed"
-                ? "text-gv-ember"
-                : "text-muted-foreground",
-            )}
-          >
-            {embeddingStatus === "failed" && embeddingError
-              ? embeddingError
-              : health.headline}
-          </p>
-          <div className="flex items-center gap-2">
-            {embeddingStatus === "failed" && onSync && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={onSync}
-                disabled={isSyncing}
-                className="h-7 rounded-[var(--gv-radius-md)] text-xs"
-              >
-                {isSyncing ? (
-                  <Loader2
-                    className="size-3 animate-spin motion-reduce:animate-none"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <RefreshCw className="size-3" aria-hidden="true" />
-                )}
-                {isSyncing ? "Queueing…" : "Retry file sync"}
-              </Button>
-            )}
-            {embeddingStatus !== "failed" && onNavigate && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => onNavigate("files")}
-                className="h-7 rounded-[var(--gv-radius-md)] text-xs"
-              >
-                Browse files
-              </Button>
-            )}
-          </div>
+          {state === "indexing" && embeddingProgress != null && (
+            <span>Indexing {embeddingProgress}%</span>
+          )}
+          {coverage.latestIndexedAt && (
+            <time
+              dateTime={coverage.latestIndexedAt}
+              title={new Date(coverage.latestIndexedAt).toUTCString()}
+            >
+              Last indexed{" "}
+              {new Date(coverage.latestIndexedAt).toLocaleDateString("en-US", {
+                month: "short",
+                day: "numeric",
+                year: "numeric",
+                timeZone: "UTC",
+              })}
+            </time>
+          )}
         </div>
-      )}
-
+        <form onSubmit={submit}>
+          <input
+            aria-label="Ask a question about this repository"
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            disabled={disabled}
+            placeholder={
+              !canAsk
+                ? "Available once repository indexing completes…"
+                : out
+                  ? "No AI credits remaining"
+                  : "Ask about this repository…"
+            }
+          />
+          <Button
+            type="submit"
+            aria-label="Ask"
+            variant="ghost"
+            disabled={disabled || !question.trim()}
+            size="icon"
+            className="size-7"
+          >
+            {isAskingAI ? (
+              <Loader2 className="size-4 motion-safe:animate-spin" />
+            ) : (
+              <ArrowUp className="size-4" />
+            )}
+          </Button>
+        </form>
+      </div>
       <div
+        className="project-overview-prompts"
         role="group"
         aria-label="Suggested questions"
-        className="project-overview-prompts"
       >
-        {quickPrompts.map(({ label, prompt, Icon }) => (
+        {prompts.map(({ label, prompt, Icon }) => (
           <button
             key={prompt}
             type="button"
-            disabled={composerDisabled}
-            onClick={() => submitPrompt(prompt)}
-            title={canAsk ? prompt : undefined}
-            className="group border-border bg-[var(--ws-surface-inset)] text-foreground focus-visible:ring-ring flex min-h-9 min-w-0 items-center gap-2 rounded-[var(--gv-radius-md)] border px-3 py-2 text-left text-xs font-medium transition-colors duration-150 hover:border-[var(--ws-accent-border)] hover:text-[var(--ws-accent-text)] focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
+            title={prompt}
+            disabled={disabled}
+            onClick={() => onAskAIWithPrompt?.(prompt)}
           >
-            <Icon
-              className="size-3.5 shrink-0 text-[var(--ws-accent-text)]"
-              aria-hidden="true"
-            />
-            <span className="min-w-0 flex-1 truncate">{label}</span>
-            <ArrowUpRight
-              className="hidden size-3 shrink-0 text-[var(--ws-subtle)] transition-colors duration-150 group-hover:text-[var(--ws-accent-text)] sm:block"
-              aria-hidden="true"
-            />
+            <Icon size={14} aria-hidden="true" />
+            {label}
           </button>
         ))}
+        <span>
+          {out ? "0 credits remaining" : `${CHAT_TURN_COST} credit / turn`}
+        </span>
       </div>
+      {(failed || state === "needs-sync" || state === "partial") && (
+        <div role="status" className="overview-warning" data-error={failed}>
+          {failed
+            ? "File sync or indexing failed."
+            : state === "partial"
+              ? "Answers use only the indexed files."
+              : "A current, complete index could not be verified."}
+          {onSync && state !== "partial" && (
+            <button
+              type="button"
+              className="overview-link"
+              onClick={onSync}
+              disabled={isSyncing}
+            >
+              {failed ? "Retry file sync" : "Sync files"}
+            </button>
+          )}
+        </div>
+      )}
     </section>
   );
 }
-
 export { AiIntelligenceStrip, buildQuickPrompts };
 export default memo(AiIntelligenceStrip);

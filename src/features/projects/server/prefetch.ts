@@ -1,7 +1,7 @@
 /**
  * Project View — Server-Side Prefetch
  *
- * Hydrates shared project details and insights plus the requested section.
+ * Only prefetch consumers of the existing sibling-tab queries.
  * Infinite-query inputs match the client hooks to avoid duplicate fetching.
  *
  * Called from the server component page.tsx before hydrating the client.
@@ -22,14 +22,18 @@ export async function prefetchProject(
 ) {
   // The caller must await this before `HydrateClient` dehydrates, or the
   // page ships an empty cache and refetches everything on the client.
-  const queries = [
-    // Project details (standard query)
-    prefetch(trpc.project.getDetails.queryOptions({ projectId })),
-
-    prefetch(
-      trpc.project.getInsights.queryOptions({ projectId, days: location.days }),
-    ),
-  ];
+  const queries: Promise<void>[] = [];
+  if (location.section === "settings" || location.section === "team")
+    queries.push(prefetch(trpc.project.getDetails.queryOptions({ projectId })));
+  if (location.section === "team")
+    queries.push(
+      prefetch(
+        trpc.project.getInsights.queryOptions({
+          projectId,
+          days: location.days,
+        }),
+      ),
+    );
   if (location.section === "commits")
     queries.push(
       // First page of commits. The client hook is `useInfiniteQuery`, which tags

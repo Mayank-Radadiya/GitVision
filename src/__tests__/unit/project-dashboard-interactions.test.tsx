@@ -1,14 +1,6 @@
-import {
-  fireEvent,
-  render,
-  screen,
-  cleanup,
-} from "@testing-library/react";
+import { fireEvent, render, screen, cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  OverviewDashboard,
-  type OverviewDashboardProps,
-} from "@/features/projects/components/project-view/overview";
+import { OverviewDashboard } from "@/features/projects/components/project-view/overview";
 import { Composition } from "@/features/projects/components/project-view/overview/composition";
 import SectionRail from "@/features/projects/components/project-view/rail/section-rail";
 import type { LanguageEntry } from "@/db/schema";
@@ -22,71 +14,53 @@ vi.stubGlobal(
   },
 );
 afterEach(cleanup);
-const props: OverviewDashboardProps = {
-  insights: undefined,
-  isInsightsLoading: false,
-  isInsightsFetching: false,
-  window: 30,
-  onWindowChange: vi.fn(),
-  embeddingStatus: "completed",
-  indexedFileCount: 10,
-  totalFileCount: 10,
-  totalFiles: 10,
-  totalCommits: 200,
-  totalContributors: 4,
-  languages: [],
-  briefing: {
-    summary: "A repository summary.",
-    description: "",
-    techStack: [],
-    keyComponents: [],
-    architecture: "",
-  },
-};
-
-const insights = {
-  days: 30,
-  series: [{ date: "2026-10-08", commits: 4 }],
-  priorSeries: [{ date: "2026-09-08", commits: 2 }],
-  totals: { commitsInWindow: 4, priorWindowCommits: 2, activeDays: 1 },
-  work: {
-    openIssues: 3,
-    closedIssues: 7,
-    openPullRequests: 2,
-    mergedPullRequests: 9,
-    medianOpenAgeDays: 4,
-    openAgeBuckets: { fresh: 5, aging: 0, stale: 0, dormant: 0 },
-  },
-  contributors: [],
-  recentCommits: [],
-};
+import { props, coverage, widget } from "./overview-fixture";
+import {
+  buildActivity,
+  activityBounds,
+} from "@/features/projects/server/overview-logic";
+const activity = widget(
+  buildActivity(
+    30,
+    activityBounds(30, new Date("2026-10-08T10:00Z")),
+    [
+      { date: "2026-10-08", commits: 4 },
+      { date: "2026-09-08", commits: 2 },
+    ],
+    6,
+    6,
+    null,
+  ),
+);
+const backlog = widget({
+  openIssues: 3,
+  closedIssues: 7,
+  openPullRequests: 2,
+  closedPullRequests: 9,
+});
 
 describe("project dashboard data and navigation", () => {
-  it("preserves repository details on insight failure without reporting unknown counts as zero", () => {
+  it("preserves repository details on activity failure without reporting unknown counts as zero", () => {
     const retry = vi.fn();
     render(
-      <OverviewDashboard {...props} insightsError onRetryInsights={retry} />,
+      <OverviewDashboard
+        {...props}
+        activity={{ retry, failed: true, fetching: false }}
+      />,
     );
-    expect(
-      screen.getByText(/Activity and work insights are unavailable/),
-    ).toBeVisible();
-    expect(screen.getByText("A repository summary.")).toBeVisible();
-    expect(screen.getByText("100%")).toBeVisible();
-    expect(screen.getByText("Work-item counts couldn’t be loaded.")).toBeVisible();
-    expect(screen.queryByText("None open")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByText(/Couldn’t load commit activity/)).toBeVisible();
+    expect(screen.getByText("Recorded authors")).toBeVisible();
+    expect(screen.getByText("Unavailable")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalledOnce();
   });
-
   it("keeps prior period data accurately labelled while a different period is loading", () => {
     render(
       <OverviewDashboard
         {...props}
-        insights={insights}
+        activity={{ ...activity, fetching: true }}
         window={7}
-        isPlaceholderData
         onNavigate={vi.fn()}
-        isInsightsFetching
       />,
     );
     expect(screen.getByRole("button", { name: "7d" })).toHaveAttribute(
@@ -102,11 +76,7 @@ describe("project dashboard data and navigation", () => {
   it("opens the correct detail section from the backlog rows in the status panel", () => {
     const navigate = vi.fn();
     render(
-      <OverviewDashboard
-        {...props}
-        insights={insights}
-        onNavigate={navigate}
-      />,
+      <OverviewDashboard {...props} backlog={backlog} onNavigate={navigate} />,
     );
     fireEvent.click(
       screen.getByRole("button", { name: /Pull requests: 2 open/ }),
@@ -114,7 +84,7 @@ describe("project dashboard data and navigation", () => {
     expect(navigate).toHaveBeenLastCalledWith("pull-requests");
     fireEvent.click(screen.getByRole("button", { name: /Issues: 3 open/ }));
     expect(navigate).toHaveBeenLastCalledWith("issues");
-    expect(screen.queryByLabelText("Project metrics")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Project metrics")).toBeVisible();
   });
 
   it("does not lose omitted languages from the composition denominator", () => {
@@ -166,29 +136,26 @@ describe("project dashboard data and navigation", () => {
     expect(navigate).toHaveBeenLastCalledWith("settings");
     expect(scroll).toHaveBeenCalled();
   });
-  it("uses all repository files rather than the considered subset for searchable coverage", () => {
+  it("shows eligible, verified coverage independently from stored count", () => {
     render(
       <OverviewDashboard
         {...props}
-        insights={insights}
-        indexedFileCount={384}
-        totalFileCount={400}
-        totalFiles={428}
+        coverage={widget({
+          ...coverage,
+          storedFiles: 428,
+          eligibleFiles: 400,
+          indexedFiles: 384,
+          state: "partial",
+        })}
       />,
     );
-    expect(screen.getByText(/384 \/ 428 files indexed/)).toBeVisible();
-    expect(screen.getByText(/400 considered/)).toBeVisible();
-    expect(
-      screen.queryByText(/384 \/ 400 files indexed/),
-    ).not.toBeInTheDocument();
+    expect(screen.getByText("384 / 400 eligible files indexed")).toBeVisible();
+    expect(screen.getByText(/Answers use only/)).toBeVisible();
   });
-
-  it("renders a single collapsed Contributors section landmark when empty with no languages", () => {
-    render(<OverviewDashboard {...props} insights={insights} />);
-    const contributors = screen.getByRole("region", {
-      name: /Contributors\s+30d/i,
-    });
-    expect(contributors).toBeVisible();
-    expect(contributors).toHaveTextContent(/No activity in 30d · 4 all time/i);
+  it("opens Contributors from recorded authors", () => {
+    const onNavigate = vi.fn();
+    render(<OverviewDashboard {...props} onNavigate={onNavigate} />);
+    fireEvent.click(screen.getByRole("button", { name: "1" }));
+    expect(onNavigate).toHaveBeenCalledWith("team");
   });
 });

@@ -1,20 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams, usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
-import toast from "react-hot-toast";
+
 import { MotionConfig } from "framer-motion";
-import {
-  useProjectDetails,
-  useProjectInsights,
-} from "@/features/projects/hooks/use-project";
+import { useProjectDetails } from "@/features/projects/hooks/use-project";
 import ProjectHeader from "./project-header";
 import SectionRail, { tabId, tabPanelId } from "./rail/section-rail";
 import ProjectError from "./project-error";
 import { SectionSkeleton } from "./workspace-skeleton";
 import OverviewDashboard from "./overview";
-import { OverviewSkeleton } from "./overview/overview-skeleton";
+import type { WorkspaceSeed } from "@/features/projects/types/overview.types";
+import { useOverview } from "@/features/projects/hooks/use-overview";
+import { trpc } from "@/src/lib/trpc/client";
 import {
   PROJECT_COMMAND_EVENT,
   PROJECT_SECTIONS,
@@ -57,13 +56,20 @@ const ProjectDetailsDrawer = dynamic(() => import("./project-details-drawer"), {
   ssr: false,
 });
 
-export default function ProjectPage() {
+export default function ProjectPage({ seed }: { seed: WorkspaceSeed }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { section: activeTab, days: activityWindow } =
     readWorkspaceLocation(searchParams);
-  const params = useParams<{ projectId: string }>();
-  const projectId = params.projectId;
+  const { projectId } = seed.shell;
+  const isOverview = activeTab === "overview";
+  const overview = useOverview(seed, activityWindow, isOverview);
+  const { shell } = overview;
+  const credits = trpc.project.getCredits.useQuery(undefined, {
+    enabled: isOverview,
+    staleTime: 60_000,
+  });
+  const [reportsOpen, setReportsOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [fileRequest, setFileRequest] = useState<FileNavigationRequest | null>(
     null,
@@ -72,6 +78,11 @@ export default function ProjectPage() {
   const [visited, setVisited] = useState<Set<ProjectTab>>(
     () => new Set([activeTab]),
   );
+  const needsDetails =
+    activeTab === "team" ||
+    activeTab === "settings" ||
+    detailsOpen ||
+    reportsOpen;
   const {
     data: project,
     isLoading,
@@ -79,23 +90,26 @@ export default function ProjectPage() {
     isFetching: detailsFetching,
     error,
     refetch,
-  } = useProjectDetails(projectId);
+  } = useProjectDetails(projectId, needsDetails);
+  const lastSync = useRef(shell.lastSyncedAt);
+  useEffect(() => {
+    if (lastSync.current !== shell.lastSyncedAt && project) void refetch();
+    lastSync.current = shell.lastSyncedAt;
+  }, [shell.lastSyncedAt, project, refetch]);
   const actions = useProjectActionController(
     projectId,
-    project?.embeddingStatus,
+    isOverview &&
+      (!overview.coverage.data?.canAskAI ||
+        overview.coverage.failed ||
+        overview.coverage.fetching ||
+        credits.data === 0 ||
+        overview.busy ||
+        overview.statusError)
+      ? null
+      : shell.embeddingStatus,
+    overview.busy || shell.embeddingStatus === "processing",
+    overview.onQueued,
   );
-
-  // Fetched at the shell rather than inside `OverviewDashboard` so the rail can
-  // badge its sections with the same counts the Overview renders — one query,
-  // two consumers, and no chance of the badge and the panel disagreeing.
-  const {
-    data: insights,
-    isLoading: insightsLoading,
-    isFetching: insightsFetching,
-    isError: insightsError,
-    isPlaceholderData: insightsPlaceholder,
-    refetch: refetchInsights,
-  } = useProjectInsights(projectId, activityWindow);
 
   const navigate = useCallback(
     (tab: ProjectTab) => {
@@ -187,9 +201,7 @@ export default function ProjectPage() {
             : null,
       });
       setVisited((previous) =>
-        previous.has("files")
-          ? previous
-          : new Set([...previous, "files"]),
+        previous.has("files") ? previous : new Set([...previous, "files"]),
       );
       requestAnimationFrame(() => {
         document
@@ -239,35 +251,33 @@ export default function ProjectPage() {
     };
   }, [openSection]);
 
-  if (isError && !isLoading && !project)
+  if (
+    overview.denied ||
+    (error?.data?.code &&
+      ["NOT_FOUND", "UNAUTHORIZED", "FORBIDDEN"].includes(error.data.code))
+  ) {
+    const signedOut =
+      overview.denied === 401 || error?.data?.code === "UNAUTHORIZED";
     return (
       <ProjectError
-        message={error?.message || null}
-        code={error?.data?.code}
-        pending={detailsFetching}
-        onRetry={() => {
-          toast.loading("Retrying…", { id: "retry" });
-          void refetch().finally(() => toast.dismiss("retry"));
-        }}
+        code={signedOut ? "UNAUTHORIZED" : "NOT_FOUND"}
+        message={signedOut ? "Sign in again to view this project." : null}
+        onRetry={() => window.location.reload()}
       />
     );
-
-  const isOverview = activeTab === "overview";
+  }
   const isFiles = activeTab === "files";
-  const work = insights?.work;
+  const work = overview.backlog.data;
   const railCounts = {
     ...(work
       ? { issues: work.openIssues, "pull-requests": work.openPullRequests }
       : {}),
-    ...(project?.totalFiles ? { files: project.totalFiles } : {}),
+    files: overview.coverage.data?.storedFiles,
   };
-
+  const projectName = project?.projectName ?? shell.projectName;
   return (
     <MotionConfig reducedMotion="user" transition={{ duration: 0.2 }}>
-      <ProjectActionsProvider
-        actions={actions}
-        projectName={project?.projectName ?? "this project"}
-      >
+      <ProjectActionsProvider actions={actions} projectName={projectName}>
         <div
           className={
             isFiles
@@ -278,16 +288,26 @@ export default function ProjectPage() {
         >
           <ProjectHeader
             overview={isOverview}
-            projectName={project?.projectName}
-            githubUrl={project?.githubUrl}
-            isLoading={isLoading}
+            projectName={projectName}
+            githubUrl={shell.githubUrl}
+            isLoading={false}
             projectId={projectId}
             onOpenCodeViewer={openFiles}
             onOpenDetails={openDetails}
-            syncStatus={project?.syncStatus}
-            lastSyncedAt={project?.lastSyncedAt}
-            createdAt={project?.createdAt}
-            lastSyncError={project?.lastSyncError}
+            syncStatus={shell.syncStatus}
+            readiness={
+              overview.busy
+                ? "syncing"
+                : overview.coverage.fetching
+                  ? undefined
+                  : overview.coverage.data?.state
+            }
+            asOf={shell.asOf}
+            notice={overview.busy ? undefined : overview.notice}
+            unavailable={overview.coverage.failed || overview.statusError}
+            onRenamed={overview.onRenamed}
+            lastSyncedAt={shell.lastSyncedAt}
+            createdAt={new Date(shell.createdAt)}
           />
           <SectionRail
             activeTab={activeTab}
@@ -301,7 +321,13 @@ export default function ProjectPage() {
                 : "project-content mx-auto max-w-[1280px] px-4 pt-4 pb-12 sm:px-6 lg:px-8"
             }
           >
-            {isError && project && (
+            {overview.statusError && (
+              <InlineError
+                message="Couldn’t update file sync status."
+                onRetry={overview.retryStatus}
+              />
+            )}
+            {isError && needsDetails && (
               <div className={isFiles ? "shrink-0 px-4 py-2 sm:px-6" : "mb-5"}>
                 <InlineError
                   message="Couldn’t refresh project details. Showing the last available data."
@@ -335,112 +361,99 @@ export default function ProjectPage() {
                     }
                   >
                     {visited.has(id) &&
-                      (isLoading ? (
-                        <div className={isFilesPanel ? "p-4 sm:p-6 lg:p-8" : undefined}>
-                          {id === "overview" ? (
-                            <OverviewSkeleton />
-                          ) : (
-                            <SectionSkeleton />
-                          )}
-                        </div>
+                      ((id === "settings" || id === "team") && !project ? (
+                        isLoading ? (
+                          <SectionSkeleton />
+                        ) : null
                       ) : (
-                      <>
-                        {id === "overview" && (
-                          <OverviewDashboard
-                            projectId={projectId}
-                            insights={insights}
-                            isInsightsLoading={insightsLoading}
-                            isInsightsFetching={insightsFetching}
-                            window={activityWindow}
-                            onWindowChange={setActivityWindow}
-                            insightsError={insightsError}
-                            isPlaceholderData={insightsPlaceholder}
-                            onRetryInsights={() => {
-                              void refetchInsights();
-                            }}
-                            onRetryDetails={() => {
-                              void refetch();
-                            }}
-                            githubUrl={project?.githubUrl}
-                            onAskAI={actions.askAI}
-                            onAskAIWithPrompt={actions.askAIWithPrompt}
-                            isAskingAI={actions.asking}
-                            onSync={actions.syncProject}
-                            isSyncing={actions.syncing}
-                            onOpenDetails={openDetails}
-                            embeddingStatus={project?.embeddingStatus}
-                            indexedFileCount={project?.indexedFileCount}
-                            totalFileCount={project?.totalFileCount}
-                            totalFiles={project?.totalFiles}
-                            embeddingProgress={project?.embeddingProgress}
-                            embeddingError={project?.embeddingError}
-                            lastEmbeddingAttempt={project?.lastEmbeddingAttempt}
-                            totalCommits={project?.totalCommits}
-                            totalContributors={project?.totalContributors}
-                            estimatedTokens={project?.estimatedTokens}
-                            star={project?.star}
-                            forks={project?.forks}
-                            totalBranches={project?.totalBranches}
-                            syncStatus={project?.syncStatus}
-                            lastSyncedAt={project?.lastSyncedAt}
-                            createdAt={project?.createdAt}
-                            lastSyncError={project?.lastSyncError}
-                            lastSyncedCommitSha={project?.lastSyncedCommitSha}
-                            briefingCommitSha={project?.briefingCommitSha}
-                            riskReport={project?.riskReport ?? null}
-                            riskReportCommitSha={project?.riskReportCommitSha}
-                            languages={project?.languages ?? []}
-                            briefing={project?.briefing ?? null}
-                            onNavigate={openSection}
-                            onOpenFile={openFile}
-                          />
-                        )}
-                        {id === "commits" && (
-                          <CommitsTab repoUrl={project?.githubUrl} />
-                        )}
-                        {id === "pull-requests" && (
-                          <PullRequestsTab
-                            projectId={projectId}
-                            repoUrl={project?.githubUrl}
-                          />
-                        )}
-                        {id === "issues" && (
-                          <IssuesTab
-                            projectId={projectId}
-                            repoUrl={project?.githubUrl}
-                          />
-                        )}
-                        {id === "files" && (
-                          <CodeViewer
-                            projectId={projectId}
-                            createdAt={project?.createdAt}
-                            isActive={isFiles}
-                            fileRequest={fileRequest}
-                          />
-                        )}
-                        {id === "team" && (
-                          <TeamTab
-                            projectId={projectId}
-                            window={activityWindow}
-                            onWindowChange={setActivityWindow}
-                            totalContributors={project?.totalContributors ?? 0}
-                          />
-                        )}
-                        {id === "settings" && project && (
-                          <SettingsTab project={project} />
-                        )}
-                      </>
-                    ))}
+                        <>
+                          {id === "overview" && (
+                            <OverviewDashboard
+                              shell={shell}
+                              activity={overview.activity}
+                              backlog={overview.backlog}
+                              coverage={overview.coverage}
+                              snapshot={overview.snapshot}
+                              window={activityWindow}
+                              onWindowChange={setActivityWindow}
+                              onAskAIWithPrompt={actions.askAIWithPrompt}
+                              isAskingAI={actions.asking}
+                              indexUnavailable={
+                                overview.coverage.failed ||
+                                overview.statusError ||
+                                overview.coverage.fetching
+                              }
+                              onSync={actions.syncProject}
+                              isSyncing={actions.syncing}
+                              onNavigate={openSection}
+                              onOpenFile={openFile}
+                              onOpenDetails={openDetails}
+                              creditsRemaining={credits.data ?? null}
+                              project={project}
+                              reportsOpen={reportsOpen}
+                              setReportsOpen={setReportsOpen}
+                              onRetryDetails={() => void refetch()}
+                              detailsFailed={isError}
+                            />
+                          )}
+                          {id === "commits" && (
+                            <CommitsTab repoUrl={shell.githubUrl} />
+                          )}
+                          {id === "pull-requests" && (
+                            <PullRequestsTab
+                              projectId={projectId}
+                              repoUrl={shell.githubUrl}
+                            />
+                          )}
+                          {id === "issues" && (
+                            <IssuesTab
+                              projectId={projectId}
+                              repoUrl={shell.githubUrl}
+                            />
+                          )}
+                          {id === "files" && (
+                            <CodeViewer
+                              projectId={projectId}
+                              createdAt={new Date(shell.createdAt)}
+                              isActive={isFiles}
+                              fileRequest={fileRequest}
+                            />
+                          )}
+                          {id === "team" && isPanelActive && (
+                            <TeamTab
+                              projectId={projectId}
+                              window={activityWindow}
+                              onWindowChange={setActivityWindow}
+                              totalContributors={
+                                project?.totalContributors ?? 0
+                              }
+                            />
+                          )}
+                          {id === "settings" && project && (
+                            <SettingsTab project={project} />
+                          )}
+                        </>
+                      ))}
                   </div>
                 );
               })}
             </div>
           </div>
+          {detailsOpen && isLoading && (
+            <p
+              className="bg-card fixed right-5 bottom-5 rounded-md p-4 text-sm"
+              role="status"
+            >
+              Loading repository details…
+            </p>
+          )}
           {project && detailsOpen && (
             <ProjectDetailsDrawer
               open={detailsOpen}
               onOpenChange={setDetailsOpen}
               project={project}
+              coverage={overview.coverage.data}
+              snapshot={overview.snapshot.data}
             />
           )}
         </div>
