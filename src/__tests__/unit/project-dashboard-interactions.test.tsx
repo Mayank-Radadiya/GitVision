@@ -87,6 +87,7 @@ describe("project dashboard data and navigation", () => {
         insights={insights}
         window={7}
         isPlaceholderData
+        onNavigate={vi.fn()}
         isInsightsFetching
       />,
     );
@@ -95,8 +96,11 @@ describe("project dashboard data and navigation", () => {
       "true",
     );
     expect(screen.getByText("Previous 30 days")).toBeVisible();
-    expect(screen.getByText("commits / 30d")).toBeVisible();
-    expect(screen.queryByText("commits this week")).not.toBeInTheDocument();
+    expect(screen.getByText("Current 30 days")).toBeVisible();
+    expect(screen.queryByText("Current 7 days")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Commits: 4. 30d." }),
+    ).toBeVisible();
   });
 
   it("opens the correct detail section from each operational metric", () => {

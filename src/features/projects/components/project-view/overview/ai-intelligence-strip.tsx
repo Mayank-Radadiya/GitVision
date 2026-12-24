@@ -18,13 +18,18 @@ import {
   isIndexingInFlight,
   isSearchableIndexingStatus,
 } from "@/src/lib/indexing-status";
-import { formatCount, formatTokens } from "@/shared/lib/format";
+import {
+  formatCount,
+  formatRelativeShort,
+  formatTokens,
+} from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/components/ui/button";
 import { Skeleton } from "@/shared/components/ui/skeleton";
 import { CoverageMeter } from "../charts/coverage-meter";
 import { describeIndexEconomy, describeIndexHealth } from "./index-health";
 import type { ProjectTab } from "@/features/projects/types/project.types";
+import { useNow } from "./use-now";
 
 interface PromptAction {
   label: string;
@@ -97,8 +102,7 @@ const TONE_PILL: Record<string, string> = {
     "border-[var(--ws-warn-border)] bg-[var(--ws-warn-bg)] text-gv-amber",
   warning:
     "border-[var(--ws-warn-border)] bg-[var(--ws-warn-bg)] text-gv-amber",
-  critical:
-    "border-[var(--ws-bad-border)] bg-[var(--ws-bad-bg)] text-gv-ember",
+  critical: "border-[var(--ws-bad-border)] bg-[var(--ws-bad-bg)] text-gv-ember",
   idle: "border-border bg-[var(--ws-surface-inset)] text-muted-foreground",
 };
 
@@ -117,6 +121,7 @@ function AiIntelligenceStrip({
   totalFiles,
   embeddingProgress,
   embeddingError,
+  lastSyncedAt,
   chunks,
   tokens,
   languages,
@@ -129,25 +134,32 @@ function AiIntelligenceStrip({
   isSyncing,
   onNavigate,
 }: AiIntelligenceStripProps) {
-  const quickPrompts = useMemo(() => buildQuickPrompts(languages), [languages]);
+  const promptLanguages = useMemo(() => {
+    if (languages.length > 0) return languages;
+    return (briefing?.techStack ?? []).map((name) => ({
+      name,
+      color: null,
+      size: 0,
+      percentage: 0,
+    }));
+  }, [languages, briefing]);
+  const quickPrompts = useMemo(
+    () => buildQuickPrompts(promptLanguages),
+    [promptLanguages],
+  );
+  const now = useNow();
 
   if (isLoading && !embeddingStatus) {
     return (
-      <section aria-label="AI intelligence" className="overview-ai-hub p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <Skeleton className="size-9 shrink-0 rounded-lg" />
-            <div className="space-y-2">
-              <Skeleton className="h-4 w-44" />
-              <Skeleton className="h-4 w-80 max-w-full" />
-            </div>
-          </div>
-          <Skeleton className="h-8 w-20 rounded-lg" />
-        </div>
-        <Skeleton className="mt-4 h-1.5 w-full rounded-full" />
-        <div className="mt-4 flex flex-wrap gap-2">
+      <section
+        aria-label="Loading AI intelligence"
+        className={cn("project-overview-hero", "space-y-4 p-4 sm:p-5")}
+      >
+        <Skeleton className="h-6 w-40" />
+        <Skeleton className="h-4 w-56 max-w-full" />
+        <div className="project-overview-prompts">
           {Array.from({ length: 4 }, (_, i) => (
-            <Skeleton key={i} className="h-8 w-44 rounded-lg" />
+            <Skeleton key={i} className="h-9 w-full rounded-lg" />
           ))}
         </div>
       </section>
@@ -175,9 +187,7 @@ function AiIntelligenceStrip({
     skipped,
     unconsidered,
   });
-  const inFlight =
-    isIndexingInFlight(embeddingStatus ?? "") ||
-    embeddingStatus === "pending";
+  const inFlight = isIndexingInFlight(embeddingStatus ?? "");
   const canAsk = isSearchableIndexingStatus(embeddingStatus ?? "");
   const economy = describeIndexEconomy({
     chunks,
@@ -199,229 +209,186 @@ function AiIntelligenceStrip({
   return (
     <section
       aria-labelledby="ai-intelligence-heading"
-      className="overview-ai-hub min-w-0 p-4 sm:p-5"
+      className="project-overview-hero min-w-0 p-4 sm:p-5"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
-          <span
-            className="border-[var(--ws-accent-border)] bg-[var(--ws-accent-soft)] text-[var(--ws-accent-text)] mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg border"
-            aria-hidden="true"
-          >
-            <Sparkles className="size-4" />
-          </span>
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-                <h2
-                  id="ai-intelligence-heading"
-                  className="text-foreground text-sm font-semibold tracking-tight"
-                >
-                  AI intelligence
-                </h2>
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium",
-                    TONE_PILL[health.tone],
-                  )}
-                >
-                  <span className="relative flex size-1.5" aria-hidden="true">
-                    {inFlight && (
-                      <span
-                        className={cn(
-                          "absolute inline-flex size-full animate-ping rounded-full opacity-60 motion-reduce:animate-none",
-                          TONE_DOT[health.tone],
-                        )}
-                      />
-                    )}
-                    <span
-                      className={cn(
-                        "relative inline-flex size-1.5 rounded-full",
-                        TONE_DOT[health.tone],
-                      )}
-                    />
-                  </span>
-                  {health.label}
-                </span>
-                {total > 0 && (
-                  <span className="text-muted-foreground font-mono text-[11px] tabular-nums">
-                    {formatCount(embedded)} / {formatCount(total)}{" "}
-                    {total === 1 ? "file" : "files"} indexed
-                    {hasConsideredSubset && (
-                      <> · {formatCount(totalFileCount ?? 0)} considered</>
-                    )}
-                  </span>
-                )}
-              </div>
-
-              {coverage !== null && (
-                <div className="shrink-0 text-right">
-                  <span
-                    className={cn(
-                      "block font-mono text-lg leading-none font-semibold tracking-tight tabular-nums sm:text-2xl",
-                      health.tone === "ready"
-                        ? "text-gv-moss"
-                        : health.tone === "critical"
-                          ? "text-gv-ember"
-                          : health.tone === "warning" ||
-                              health.tone === "working"
-                            ? "text-gv-amber"
-                            : "text-foreground",
-                    )}
-                  >
-                    {`${coverage.toFixed(coverage < 100 && coverage > 0 ? 1 : 0)}%`}
-                  </span>
-                  <span className="text-[var(--ws-subtle)] mt-1 block font-mono text-[9px] leading-none tracking-wider uppercase sm:text-[10px]">
-                    coverage
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-muted-foreground max-w-3xl text-[13px] leading-relaxed">
-                {briefing?.summary ? briefing.summary : health.headline}
-              </p>
-
-              {embeddingStatus === "failed" && onSync && (
-                <Button
-                  size="sm"
-                  onClick={onSync}
-                  disabled={isSyncing}
-                  className="h-8 shrink-0 gap-1.5 rounded-lg text-xs transition-all duration-150 active:scale-[0.98]"
-                >
-                  {isSyncing ? (
-                    <Loader2
-                      className="size-3.5 animate-spin"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <RefreshCw className="size-3.5" aria-hidden="true" />
-                  )}
-                  {isSyncing ? "Queueing…" : "Retry file sync"}
-                </Button>
-              )}
-              {!canAsk && embeddingStatus !== "failed" && onNavigate && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onNavigate("files")}
-                  className="h-8 shrink-0 gap-1.5 rounded-lg text-xs transition-all duration-150 active:scale-[0.98]"
-                >
-                  Explore available files
-                  <ArrowUpRight className="size-3.5" aria-hidden="true" />
-                </Button>
+      <div className="project-overview-hero-heading">
+        <div className="min-w-0">
+          <div className="flex items-start gap-3">
+            <span
+              className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-[var(--ws-accent-border)] bg-[var(--ws-accent-soft)] text-[var(--ws-accent-text)]"
+              aria-hidden="true"
+            >
+              <Sparkles className="size-[18px]" />
+            </span>
+            <div className="min-w-0">
+              <h2
+                id="ai-intelligence-heading"
+                className="text-foreground text-xl leading-tight font-semibold tracking-tight"
+              >
+                AI intelligence
+              </h2>
+              {(briefing?.summary || !canAsk) && (
+                <p className="text-muted-foreground mt-1 max-w-[65ch] text-sm leading-relaxed wrap-break-word">
+                  {briefing?.summary || health.headline}
+                </p>
               )}
             </div>
           </div>
-        </div>
-      </div>
 
-      {total > 0 && (
-        <div className="mt-3.5">
-          <CoverageMeter
-            bands={{ embedded, skipped, unconsidered }}
-            progress={
-              embeddingStatus === "processing"
-                ? (embeddingProgress ?? 0)
-                : null
-            }
-            remainderLabel={
-              isTerminalIndexed
-                ? "Not considered"
-                : embeddingStatus === "failed"
-                  ? "Not indexed"
-                  : "Remaining"
-            }
-            showLegend={showLegend}
-          />
-          {economy && (
-            <details className="group mt-2">
-              <summary className="text-[var(--ws-subtle)] hover:text-foreground inline-flex cursor-pointer list-none items-center gap-1 font-mono text-[11px] transition-colors [&::-webkit-details-marker]:hidden">
-                <ChevronDown
-                  className="size-3 transition-transform duration-200 group-open:rotate-180"
+          {(embeddingStatus === "failed" || embeddingStatus === "partial") &&
+            embeddingError && (
+              <p
+                className={cn(
+                  "mt-3 text-xs wrap-break-word",
+                  embeddingStatus === "failed"
+                    ? "text-gv-ember"
+                    : "text-gv-amber",
+                )}
+              >
+                {embeddingError}
+              </p>
+            )}
+          {embeddingStatus === "failed" && onSync && (
+            <Button
+              size="sm"
+              onClick={onSync}
+              disabled={isSyncing}
+              className="mt-3 h-8 rounded-lg"
+            >
+              {isSyncing ? (
+                <Loader2
+                  className="size-3.5 motion-safe:animate-spin"
                   aria-hidden="true"
                 />
-                <span>
-                  Index details · {formatCount(chunks ?? 0)} chunks ·{" "}
-                  {formatTokens(tokens ?? 0)} tokens
-                </span>
-              </summary>
-              <dl className="overview-details-body border-border mt-2 flex flex-wrap gap-x-6 gap-y-1.5 border-t pt-2 text-[11px]">
-                <div className="flex items-baseline gap-1.5">
-                  <dt className="text-muted-foreground">Tokens / chunk</dt>
-                  <dd className="text-foreground font-mono font-medium tabular-nums">
-                    {formatCount(economy.tokensPerChunk)}
-                  </dd>
-                </div>
-                {economy.chunksPerFile !== null && (
-                  <div className="flex items-baseline gap-1.5">
-                    <dt className="text-muted-foreground">Chunks / file</dt>
-                    <dd className="text-foreground font-mono font-medium tabular-nums">
-                      {economy.chunksPerFile.toFixed(1)}
-                    </dd>
-                  </div>
+              ) : (
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+              )}
+              {isSyncing ? "Queueing…" : "Retry file sync"}
+            </Button>
+          )}
+          {!canAsk && embeddingStatus !== "failed" && onNavigate && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onNavigate("files")}
+              className="mt-3 h-8 rounded-lg text-xs"
+            >
+              Browse code
+            </Button>
+          )}
+        </div>
+
+        <div className="project-overview-index">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium",
+                TONE_PILL[health.tone],
+              )}
+            >
+              <span className="relative flex size-1.5" aria-hidden="true">
+                {inFlight && (
+                  <span className="bg-gv-amber absolute size-full rounded-full opacity-60 motion-safe:animate-ping" />
                 )}
-                <div className="flex items-baseline gap-1.5">
-                  <dt className="text-muted-foreground">Indexed tokens</dt>
-                  <dd className="text-foreground font-mono font-medium tabular-nums">
-                    {formatTokens(tokens ?? 0)}
-                  </dd>
-                </div>
-              </dl>
+                <span
+                  className={cn(
+                    "relative size-full rounded-full",
+                    TONE_DOT[health.tone],
+                  )}
+                />
+              </span>
+              {embeddingStatus === "completed" ? "Ready to ask" : health.label}
+            </span>
+            {coverage !== null && (
+              <span className="text-muted-foreground font-mono text-xs tabular-nums">
+                {coverage.toFixed(coverage < 100 && coverage > 0 ? 1 : 0)}%
+                <span className="sr-only"> index coverage</span>
+              </span>
+            )}
+          </div>
+
+          {total > 0 && (
+            <>
+              <p className="text-foreground mt-2 text-xs font-medium tabular-nums">
+                {formatCount(embedded)} / {formatCount(total)}{" "}
+                {total === 1 ? "file" : "files"} indexed
+                {hasConsideredSubset && (
+                  <span className="text-muted-foreground">
+                    {" "}
+                    ({formatCount(totalFileCount ?? 0)} considered)
+                  </span>
+                )}
+              </p>
+              <div className="mt-1.5">
+                <CoverageMeter
+                  bands={{ embedded, skipped, unconsidered }}
+                  progress={inFlight ? (embeddingProgress ?? 0) : null}
+                  remainderLabel={
+                    isTerminalIndexed
+                      ? "Not considered"
+                      : embeddingStatus === "failed"
+                        ? "Not indexed"
+                        : "Remaining"
+                  }
+                  showLegend={showLegend}
+                />
+              </div>
+            </>
+          )}
+          {lastSyncedAt && (
+            <p className="text-muted-foreground mt-2 text-xs">
+              {now
+                ? `Files synced ${formatRelativeShort(lastSyncedAt, now)}`
+                : "Files synced"}
+            </p>
+          )}
+          {economy && (
+            <details className="group mt-1.5">
+              <summary className="hover:text-foreground inline-flex cursor-pointer list-none items-center gap-1 rounded-sm text-xs text-[var(--ws-subtle)] transition-colors [&::-webkit-details-marker]:hidden">
+                <ChevronDown
+                  className="size-3 transition-transform duration-200 group-open:rotate-180 motion-reduce:transition-none"
+                  aria-hidden="true"
+                />
+                Index details
+              </summary>
+              <p className="text-muted-foreground mt-1 text-xs tabular-nums">
+                {formatCount(chunks ?? 0)} chunks, {formatTokens(tokens ?? 0)}{" "}
+                tokens
+              </p>
+              <p className="text-muted-foreground mt-1 text-xs tabular-nums">
+                {formatCount(economy.tokensPerChunk)} tokens per chunk
+              </p>
             </details>
           )}
         </div>
-      )}
-
-      {(embeddingStatus === "failed" || embeddingStatus === "partial") &&
-        embeddingError && (
-          <p
-            className={cn(
-              "mt-3 rounded-lg border px-3 py-2 text-xs leading-relaxed break-words",
-              embeddingStatus === "failed"
-                ? "border-[var(--ws-bad-border)] bg-[var(--ws-bad-bg)] text-gv-ember"
-                : "border-border bg-[var(--ws-surface-inset)] text-muted-foreground",
-            )}
-          >
-            {embeddingError}
-          </p>
-        )}
-
-      <div className="border-border/80 mt-3.5 flex flex-col gap-2 border-t pt-3 sm:flex-row sm:flex-wrap sm:items-center">
-        <span className="text-[var(--ws-subtle)] text-[11px] font-medium sm:mr-1">
-          {canAsk ? "Ask about:" : "Quick prompts unavailable until indexed"}
-        </span>
-        <div className="grid grid-cols-1 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
-          {quickPrompts.map(({ label, prompt, Icon }) => (
-            <button
-              key={label}
-              type="button"
-              disabled={!canAsk || isAskingAI}
-              onClick={() => handlePromptClick(prompt)}
-              title={
-                canAsk
-                  ? `Open project chat with: "${prompt}"`
-                  : "Quick prompts become available once indexing completes"
-              }
-              className={cn(
-                "group border-border bg-[var(--ws-surface-inset)] text-foreground inline-flex h-8 w-full items-center justify-between gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all duration-150 sm:w-auto sm:justify-start",
-                "hover:border-[var(--ws-accent-border)] hover:bg-[var(--ws-accent-soft)] hover:text-[var(--ws-accent-text)] active:scale-[0.98]",
-                "disabled:hover:border-border disabled:hover:bg-[var(--ws-surface-inset)] disabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50",
-              )}
-            >
-              <span className="inline-flex min-w-0 items-center gap-1.5">
+        <div className="project-overview-quick-actions">
+          {!canAsk && (
+            <p className="text-muted-foreground mb-2 text-xs">
+              Prompts are available once the index is searchable.
+            </p>
+          )}
+          <div className="project-overview-prompts">
+            {quickPrompts.map(({ label, prompt, Icon }) => (
+              <button
+                key={label}
+                type="button"
+                disabled={!canAsk || isAskingAI}
+                onClick={() => handlePromptClick(prompt)}
+                title={canAsk ? prompt : undefined}
+                className="group border-border text-foreground flex min-w-0 items-center gap-2 rounded-lg border bg-[var(--ws-surface-inset)] px-2.5 py-1.5 text-left text-xs font-medium transition-colors duration-150 hover:border-[var(--ws-accent-border)] hover:text-[var(--ws-accent-text)] disabled:cursor-not-allowed disabled:opacity-55"
+              >
                 <Icon
-                  className="text-muted-foreground group-hover:text-[var(--ws-accent-text)] size-3.5 shrink-0 transition-colors"
+                  className="size-3.5 shrink-0 text-[var(--ws-accent-text)]"
                   aria-hidden="true"
                 />
-                <span className="truncate">{label}</span>
-              </span>
-              <ArrowUpRight
-                className="text-[var(--ws-subtle)] group-hover:text-[var(--ws-accent-text)] size-3 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
-                aria-hidden="true"
-              />
-            </button>
-          ))}
+                <span className="min-w-0 flex-1">{label}</span>
+                <ArrowUpRight
+                  className="hidden size-3 shrink-0 text-[var(--ws-accent-text)] sm:block"
+                  aria-hidden="true"
+                />
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     </section>

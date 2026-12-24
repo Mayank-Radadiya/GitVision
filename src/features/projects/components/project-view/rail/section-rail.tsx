@@ -62,7 +62,10 @@ function SectionRail({
           role="tablist"
           aria-orientation="horizontal"
           aria-label="Project sections"
-          className="scrollbar-none flex gap-0.5 overflow-x-auto sm:gap-1.5"
+          className={cn(
+            "flex scrollbar-none gap-0.5 overflow-x-auto sm:gap-1.5",
+            activeTab === "overview" && "project-overview-tabs",
+          )}
         >
           {PROJECT_SECTIONS.map((section, index) => {
             const active = activeTab === section.id;
@@ -99,7 +102,7 @@ function SectionRail({
                     "size-3.5 transition-colors duration-150",
                     active
                       ? "text-[var(--ws-accent-text)]"
-                      : "text-[var(--ws-subtle)] group-hover:text-muted-foreground",
+                      : "group-hover:text-muted-foreground text-[var(--ws-subtle)]",
                   )}
                   aria-hidden="true"
                 />
@@ -110,7 +113,7 @@ function SectionRail({
                       "rounded-full px-1.5 py-px font-mono text-[10px] leading-4 tabular-nums transition-colors duration-150",
                       active
                         ? "bg-[var(--ws-accent-soft)] text-[var(--ws-accent-text)]"
-                        : "bg-[var(--ws-surface-inset)] text-muted-foreground",
+                        : "text-muted-foreground bg-[var(--ws-surface-inset)]",
                     )}
                     aria-label={`${count} ${section.id === "files" ? "files" : "open"}`}
                   >
@@ -120,7 +123,7 @@ function SectionRail({
                 {active && (
                   <motion.span
                     layoutId="project-tab-indicator"
-                    className="bg-[var(--ws-accent-text)] absolute inset-x-2 bottom-0 h-[2px] rounded-full"
+                    className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-[var(--ws-accent-text)]"
                     transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
                   />
                 )}

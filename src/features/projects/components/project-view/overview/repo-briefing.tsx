@@ -51,9 +51,9 @@ function RepoBriefingSection({
     >
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <BookOpen className="text-muted-foreground size-4" aria-hidden="true" />
-        <h3 className="text-sm font-semibold tracking-tight">
+        <h2 className="text-base font-semibold tracking-tight">
           Repository briefing
-        </h3>
+        </h2>
         {briefing && (
           <span className="border-border bg-[var(--ws-surface-inset)] text-muted-foreground ml-auto rounded-md border px-2 py-0.5 font-mono text-[10px]">
             AI generated
@@ -119,9 +119,9 @@ function RepoBriefingSection({
                 <div className="space-y-5">
                   {briefing.description && (
                     <div>
-                      <h4 className="mb-2 text-xs font-medium">
+                      <h3 className="mb-2 text-xs font-medium">
                         About this repository
-                      </h4>
+                      </h3>
                       <p className="text-muted-foreground text-xs leading-6">
                         {briefing.description}
                       </p>
@@ -129,7 +129,7 @@ function RepoBriefingSection({
                   )}
                   {briefing.architecture && (
                     <div>
-                      <h4 className="mb-2 text-xs font-medium">Architecture</h4>
+                      <h3 className="mb-2 text-xs font-medium">Architecture</h3>
                       <p className="text-muted-foreground text-xs leading-6">
                         {briefing.architecture}
                       </p>
@@ -138,7 +138,7 @@ function RepoBriefingSection({
                 </div>
                 {briefing.keyComponents.length > 0 && (
                   <div>
-                    <h4 className="mb-3 text-xs font-medium">Key components</h4>
+                    <h3 className="mb-3 text-xs font-medium">Key components</h3>
                     <ul className="space-y-4">
                       {briefing.keyComponents.map((component) => (
                         <li key={component.name}>

@@ -189,6 +189,7 @@ export default function ProjectPage() {
       />
     );
 
+  const isOverview = activeTab === "overview";
   const work = insights?.work;
   const railCounts = {
     ...(work
@@ -204,10 +205,11 @@ export default function ProjectPage() {
         projectName={project?.projectName ?? "this project"}
       >
         <div
-          className="project-workspace bg-background text-foreground min-h-screen"
+          className={`project-workspace bg-background text-foreground min-h-screen ${isOverview ? "project-overview-theme" : ""}`}
           data-project-shortcuts
         >
           <ProjectHeader
+            overview={isOverview}
             projectName={project?.projectName}
             githubUrl={project?.githubUrl}
             isLoading={isLoading}
