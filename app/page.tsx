@@ -7,6 +7,7 @@ import { LandingCursor } from "@/features/landing/components/landing-cursor";
 import LandingHeader from "@/features/landing/components/landing-header";
 import PricingSection from "@/features/landing/components/pricing-section";
 import { prefetch, trpc, HydrateClient } from "@/src/lib/trpc/server";
+import { MotionPreferences } from "@/shared/components/motion-preferences";
 
 // The nonce-based CSP in src/lib/csp.ts is per-request, so this route
 // cannot be prerendered at build time.
@@ -24,19 +25,21 @@ export default async function Home() {
 
   return (
     <HydrateClient>
-      <div className="isolate flex min-h-screen flex-col">
-        <LandingHeader />
-        <main className="flex-1">
-          <HeroMotionProvider>
-            <HeroSection />
-            <LandingCursor />
-          </HeroMotionProvider>
-          <FeaturesSection />
-          <PricingSection />
-          <CtaSection />
-        </main>
-        <Footer />
-      </div>
+      <MotionPreferences>
+        <div className="isolate flex min-h-screen flex-col">
+          <LandingHeader />
+          <main className="flex-1">
+            <HeroMotionProvider>
+              <HeroSection />
+              <LandingCursor />
+            </HeroMotionProvider>
+            <FeaturesSection />
+            <PricingSection />
+            <CtaSection />
+          </main>
+          <Footer />
+        </div>
+      </MotionPreferences>
     </HydrateClient>
   );
 }

@@ -77,9 +77,9 @@ export const PLANS: Plan[] = [
   {
     name: "Pro",
     icon: RocketIcon,
-    description: "For serious developers and small teams",
+    description: "Planned for individual developers",
     price: "$19",
-    priceLabel: "/month per user",
+    priceLabel: "/month · planned pricing",
     // Not purchasable yet (`comingSoon`), so these describe the tier's scope
     // rather than any shipped entitlement. Nothing here promises a limit the
     // free tier does not already have.
@@ -91,19 +91,19 @@ export const PLANS: Plan[] = [
       "Priority email support",
     ],
     cta: "Coming Soon",
-    popular: true,
+    popular: false,
     comingSoon: true,
     accent: PRIMARY,
   },
   {
     name: "Team",
     icon: BuildingIcon,
-    description: "For development teams and organizations",
+    description: "Planned for teams and organizations",
     price: "$49",
-    priceLabel: "/month per team",
+    priceLabel: "/month · planned pricing",
     features: [
       "Everything in Pro",
-      "Unlimited team members",
+      "Shared team workspaces (planned)",
       "Advanced contribution analytics",
       "Team performance metrics",
       "Dedicated support",

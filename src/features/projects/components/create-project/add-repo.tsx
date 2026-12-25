@@ -56,7 +56,8 @@ export default function CreateNewProjectForm() {
   // While the balance is in flight it is unknown, not zero. Treating it as
   // anything concrete either blocks a paying user or waves through a broke one,
   // so the gate stays open and ConfirmationCard renders a dash instead.
-  const hasEnoughCredits = credits === undefined || credits >= PROJECT_CREATION_COST;
+  const hasEnoughCredits =
+    credits === undefined || credits >= PROJECT_CREATION_COST;
 
   const {
     register,
@@ -163,7 +164,7 @@ export default function CreateNewProjectForm() {
   const isLoading = createProject.isPending;
 
   return (
-    <div className="gv-page relative min-h-screen overflow-hidden">
+    <div className="gv-page relative min-h-(--app-viewport-height) overflow-hidden">
       <div
         aria-hidden
         className="bg-grid-small-black dark:bg-grid-small-white pointer-events-none absolute inset-0 opacity-40"

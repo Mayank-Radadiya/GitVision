@@ -85,31 +85,36 @@ function getStatus(status: IndexingStatus): StatusPresentation {
       return {
         label: "AI ready",
         dotClass: "bg-[var(--cv-ok)]",
-        badgeClass: "border-[var(--cv-ok)]/25 bg-[var(--cv-ok)]/10 text-[var(--cv-ok)]",
+        badgeClass:
+          "border-[var(--cv-ok)]/25 bg-[var(--cv-ok)]/10 text-[var(--cv-ok)]",
       };
     case "processing":
       return {
         label: "Syncing",
         dotClass: "bg-[var(--cv-warn)] animate-pulse",
-        badgeClass: "border-[var(--cv-warn)]/25 bg-[var(--cv-warn)]/10 text-[var(--cv-warn)]",
+        badgeClass:
+          "border-[var(--cv-warn)]/25 bg-[var(--cv-warn)]/10 text-[var(--cv-warn)]",
       };
     case "pending":
       return {
         label: "Queued",
         dotClass: "bg-[var(--cv-warn)]",
-        badgeClass: "border-[var(--cv-warn)]/25 bg-[var(--cv-warn)]/10 text-[var(--cv-warn)]",
+        badgeClass:
+          "border-[var(--cv-warn)]/25 bg-[var(--cv-warn)]/10 text-[var(--cv-warn)]",
       };
     case "partial":
       return {
         label: "Partial",
         dotClass: "bg-[var(--cv-warn)]",
-        badgeClass: "border-[var(--cv-warn)]/25 bg-[var(--cv-warn)]/10 text-[var(--cv-warn)]",
+        badgeClass:
+          "border-[var(--cv-warn)]/25 bg-[var(--cv-warn)]/10 text-[var(--cv-warn)]",
       };
     case "failed":
       return {
         label: "Failed",
         dotClass: "bg-[var(--cv-bad)]",
-        badgeClass: "border-[var(--cv-bad)]/25 bg-[var(--cv-bad)]/10 text-[var(--cv-bad)]",
+        badgeClass:
+          "border-[var(--cv-bad)]/25 bg-[var(--cv-bad)]/10 text-[var(--cv-bad)]",
       };
   }
 }
@@ -143,7 +148,7 @@ function fileCountOf(project: CodeViewerRepoItem): number {
 
 function CodeViewerProjectGrid() {
   const utils = trpc.useUtils();
-  const { data, isLoading } = useCodeViewerRepos();
+  const { data, isLoading, isError, refetch } = useCodeViewerRepos();
   const projects = useMemo<CodeViewerRepoItem[]>(() => data ?? [], [data]);
   const router = useRouter();
 
@@ -230,7 +235,8 @@ function CodeViewerProjectGrid() {
     };
     for (const p of projects) {
       if (matchesStatusFilter(p.embeddingStatus, "ready")) counts.ready += 1;
-      if (matchesStatusFilter(p.embeddingStatus, "syncing")) counts.syncing += 1;
+      if (matchesStatusFilter(p.embeddingStatus, "syncing"))
+        counts.syncing += 1;
       if (matchesStatusFilter(p.embeddingStatus, "attention")) {
         counts.attention += 1;
       }
@@ -242,7 +248,10 @@ function CodeViewerProjectGrid() {
     const q = query.toLowerCase().trim();
     const matches = projects.filter((p) => {
       if (!matchesStatusFilter(p.embeddingStatus, statusFilter)) return false;
-      if (languageFilter !== "all" && p.primaryLanguage?.name !== languageFilter) {
+      if (
+        languageFilter !== "all" &&
+        p.primaryLanguage?.name !== languageFilter
+      ) {
         return false;
       }
       if (!q) return true;
@@ -303,7 +312,9 @@ function CodeViewerProjectGrid() {
   const visibleRecentFiles = useMemo(() => {
     if (projects.length === 0) return [];
     const validIds = new Set(projects.map((p) => p.id));
-    return recentFiles.filter((item) => validIds.has(item.projectId)).slice(0, 6);
+    return recentFiles
+      .filter((item) => validIds.has(item.projectId))
+      .slice(0, 6);
   }, [projects, recentFiles]);
 
   const formatSyncLabel = (value: Date | null): string => {
@@ -360,7 +371,7 @@ function CodeViewerProjectGrid() {
 
   if (isLoading) {
     return (
-      <div className="code-view-surface antialiased min-h-[100dvh]">
+      <div className="code-view-surface min-h-(--app-viewport-height) antialiased">
         <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6 sm:py-10">
           {pageHeader}
           <Skeleton className="h-9 w-full rounded-lg" />
@@ -369,8 +380,8 @@ function CodeViewerProjectGrid() {
               <div key={i} className="flex items-center gap-3.5 px-4 py-3.5">
                 <Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
                 <div className="min-w-0 flex-1 space-y-1.5">
-                  <Skeleton className="h-4 w-44" />
-                  <Skeleton className="h-3 w-72" />
+                  <Skeleton className="h-4 w-full max-w-44" />
+                  <Skeleton className="h-3 w-full max-w-72" />
                 </div>
                 <Skeleton className="hidden h-4 w-24 sm:block" />
               </div>
@@ -381,11 +392,37 @@ function CodeViewerProjectGrid() {
     );
   }
 
-  if (projects.length === 0) {
+  if (isError && projects.length === 0) {
     return (
-      <div className="code-view-surface antialiased min-h-[100dvh]">
+      <div className="code-view-surface min-h-(--app-viewport-height)">
         <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6 sm:py-10">
           {pageHeader}
+          <section
+            role="alert"
+            className="border-border bg-card rounded-xl border px-5 py-10 text-center"
+          >
+            <h2 className="text-foreground text-base font-semibold">
+              Could not load repositories
+            </h2>
+            <p className="text-muted-foreground mx-auto mt-2 max-w-sm text-sm">
+              Your repositories could not be loaded. Check your connection and
+              try again.
+            </p>
+            <Button className="mt-5" onClick={() => void refetch()}>
+              Try again
+            </Button>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  if (projects.length === 0) {
+    return (
+      <div className="code-view-surface min-h-(--app-viewport-height) antialiased">
+        <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6 sm:py-10">
+          {pageHeader}
+
           <div className="border-border bg-card flex min-h-[48vh] flex-col items-center justify-center rounded-xl border px-6 text-center">
             <div className="border-border bg-muted mb-3 flex h-11 w-11 items-center justify-center rounded-xl border">
               <Code
@@ -415,9 +452,27 @@ function CodeViewerProjectGrid() {
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="code-view-surface antialiased min-h-[100dvh]">
+      <div className="code-view-surface min-h-(--app-viewport-height) antialiased">
         <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6 sm:py-10">
           {pageHeader}
+
+          {isError && (
+            <div
+              role="alert"
+              className="border-border bg-muted flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm"
+            >
+              <p>
+                Could not refresh repositories. Showing your last loaded list.
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void refetch()}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
 
           {/* ─── Recently viewed files ───────────────────────────────────── */}
           {visibleRecentFiles.length > 0 && (
@@ -433,7 +488,7 @@ function CodeViewerProjectGrid() {
                     <Link
                       key={`${item.projectId}:${item.path}`}
                       href={`/code-viewer/${item.projectId}?file=${encodeURIComponent(item.path)}`}
-                      className="border-border bg-card hover:bg-accent/60 hover:border-[var(--cv-accent-border)] group flex min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="border-border bg-card hover:bg-accent/60 group focus-visible:ring-ring flex min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors duration-150 outline-none hover:border-[var(--cv-accent-border)] focus-visible:ring-2"
                     >
                       <FileCode2
                         className="text-muted-foreground group-hover:text-foreground h-4 w-4 shrink-0 transition-colors duration-150"
@@ -502,7 +557,7 @@ function CodeViewerProjectGrid() {
                       setActiveIndex(0);
                       inputRef.current?.focus();
                     }}
-                    className="text-muted-foreground hover:text-foreground hover:bg-accent absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    className="text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:ring-ring absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded transition-colors outline-none focus-visible:ring-1"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -517,7 +572,10 @@ function CodeViewerProjectGrid() {
               </div>
 
               {availableLanguages.length > 0 && (
-                <Select value={languageFilter} onValueChange={setLanguageFilter}>
+                <Select
+                  value={languageFilter}
+                  onValueChange={setLanguageFilter}
+                >
                   <SelectTrigger
                     aria-label="Filter by language"
                     className="bg-card border-border h-9 w-[145px] text-xs"
@@ -535,7 +593,10 @@ function CodeViewerProjectGrid() {
                 </Select>
               )}
 
-              <Select value={sort} onValueChange={(v) => setSort(v as SortMode)}>
+              <Select
+                value={sort}
+                onValueChange={(v) => setSort(v as SortMode)}
+              >
                 <SelectTrigger
                   aria-label="Sort repositories"
                   className="bg-card border-border h-9 w-[130px] text-xs"
@@ -560,7 +621,7 @@ function CodeViewerProjectGrid() {
                   aria-label="List view"
                   onClick={() => setViewMode("list")}
                   className={cn(
-                    "flex h-full cursor-pointer items-center rounded-[4px] px-2 transition-colors duration-150 outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    "focus-visible:ring-ring flex h-full cursor-pointer items-center rounded-[4px] px-2 transition-colors duration-150 outline-none focus-visible:ring-1",
                     viewMode === "list"
                       ? "bg-accent text-foreground"
                       : "text-muted-foreground hover:text-foreground",
@@ -574,7 +635,7 @@ function CodeViewerProjectGrid() {
                   aria-label="Grid view"
                   onClick={() => setViewMode("grid")}
                   className={cn(
-                    "flex h-full cursor-pointer items-center rounded-[4px] px-2 transition-colors duration-150 outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    "focus-visible:ring-ring flex h-full cursor-pointer items-center rounded-[4px] px-2 transition-colors duration-150 outline-none focus-visible:ring-1",
                     viewMode === "grid"
                       ? "bg-accent text-foreground"
                       : "text-muted-foreground hover:text-foreground",
@@ -603,9 +664,9 @@ function CodeViewerProjectGrid() {
                       setActiveIndex(0);
                     }}
                     className={cn(
-                      "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      "focus-visible:ring-ring inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors duration-150 outline-none focus-visible:ring-2",
                       isActive
-                        ? "border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] text-foreground font-medium"
+                        ? "text-foreground border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] font-medium"
                         : "border-border bg-card text-muted-foreground hover:bg-accent/50 hover:text-foreground",
                     )}
                   >
@@ -670,7 +731,7 @@ function CodeViewerProjectGrid() {
                         href={`/code-viewer/${project.id}`}
                         data-row-link
                         onKeyDown={(e) => handleRowKeyDown(e, index)}
-                        className="hover:bg-accent/50 flex min-w-0 flex-1 items-center gap-3.5 px-4 py-3 pr-28 transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                        className="hover:bg-accent/50 focus-visible:ring-ring flex min-w-0 flex-1 items-center gap-3.5 px-4 py-3 pr-28 transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-inset"
                       >
                         <span
                           aria-hidden="true"
@@ -705,7 +766,9 @@ function CodeViewerProjectGrid() {
                           </span>{" "}
                           {project.description ? (
                             <span className="text-muted-foreground mt-0.5 block truncate text-xs">
-                              <span className="font-mono sm:hidden">{slug}</span>
+                              <span className="font-mono sm:hidden">
+                                {slug}
+                              </span>
                               <span className="hidden sm:inline">
                                 {project.description}
                               </span>
@@ -734,14 +797,12 @@ function CodeViewerProjectGrid() {
                               —
                             </span>
                           )}{" "}
-
                           <span
                             className="w-20 text-right font-mono tabular-nums"
                             title={`${formatCount(project.indexedFileCount)} searchable of ${formatCount(total)} files`}
                           >
                             {formatCount(total)} files
                           </span>{" "}
-
                           <span
                             className="inline-flex w-10 items-center justify-end gap-1 font-mono tabular-nums"
                             title={`${project.totalBranches ?? 0} branches`}
@@ -752,7 +813,6 @@ function CodeViewerProjectGrid() {
                             />
                             {formatCount(project.totalBranches ?? 0)}
                           </span>{" "}
-
                           <span
                             className="w-20 text-right font-mono tabular-nums"
                             title={
@@ -773,7 +833,7 @@ function CodeViewerProjectGrid() {
                             <Link
                               href={`/dashboard/user-project/${project.id}`}
                               aria-label={`Open ${project.projectName} overview`}
-                              className="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors duration-150 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                              className="text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:ring-ring inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors duration-150 outline-none focus-visible:ring-1"
                             >
                               <LayoutDashboard
                                 className="h-3.5 w-3.5"
@@ -813,7 +873,7 @@ function CodeViewerProjectGrid() {
                               target="_blank"
                               rel="noopener noreferrer"
                               aria-label={`Open ${project.projectName} on GitHub`}
-                              className="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors duration-150 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                              className="text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:ring-ring inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors duration-150 outline-none focus-visible:ring-1"
                             >
                               <ExternalLink
                                 className="h-3.5 w-3.5"
@@ -846,13 +906,13 @@ function CodeViewerProjectGrid() {
                 return (
                   <div
                     key={project.id}
-                    className="border-border bg-card hover:border-[var(--cv-accent-border)] group relative flex flex-col rounded-xl border transition-colors duration-150"
+                    className="border-border bg-card group relative flex flex-col rounded-xl border transition-colors duration-150 hover:border-[var(--cv-accent-border)]"
                   >
                     <Link
                       href={`/code-viewer/${project.id}`}
                       data-row-link
                       onKeyDown={(e) => handleRowKeyDown(e, index)}
-                      className="flex flex-1 flex-col rounded-t-xl p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                      className="focus-visible:ring-ring flex flex-1 flex-col rounded-t-xl p-4 outline-none focus-visible:ring-2 focus-visible:ring-inset"
                     >
                       <div className="flex items-start gap-2.5">
                         <span
@@ -930,7 +990,7 @@ function CodeViewerProjectGrid() {
                     <div className="border-border/70 flex items-center justify-between gap-1 border-t px-2 py-1.5">
                       <Link
                         href={`/dashboard/user-project/${project.id}`}
-                        className="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] transition-colors duration-150 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        className="text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:ring-ring inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] transition-colors duration-150 outline-none focus-visible:ring-1"
                       >
                         <LayoutDashboard
                           className="h-3 w-3"
@@ -959,7 +1019,7 @@ function CodeViewerProjectGrid() {
                           href={project.githubUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] transition-colors duration-150 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                          className="text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:ring-ring inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] transition-colors duration-150 outline-none focus-visible:ring-1"
                         >
                           <ExternalLink
                             className="h-3 w-3"

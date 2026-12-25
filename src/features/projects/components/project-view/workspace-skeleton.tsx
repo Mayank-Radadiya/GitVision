@@ -21,10 +21,10 @@ export function SectionSkeleton() {
 }
 export default function WorkspaceSkeleton() {
   return (
-    <div className="project-workspace overview-loading bg-background min-h-screen">
+    <div className="project-workspace overview-loading bg-background min-h-(--app-viewport-height)">
       <div className="project-header-surface border-border border-b">
         <div className="mx-auto max-w-[1280px] px-4 py-2.5 sm:px-6 lg:px-8">
-          <div className="mb-2 flex h-7 items-center justify-between gap-3 pl-12 md:pl-0">
+          <div className="mb-2 flex h-7 items-center justify-between gap-3">
             <Skeleton className="h-4 w-36" />
             <Skeleton className="h-7 w-8 rounded-lg sm:w-32" />
           </div>

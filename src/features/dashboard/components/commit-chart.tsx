@@ -12,16 +12,11 @@
 
 import { memo, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import dynamic from "next/dynamic";
 import { BarChart3, RefreshCw } from "lucide-react";
 import toast from "react-hot-toast";
 import { trpc } from "@/src/lib/trpc/client";
-import {
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-  type ChartConfig,
-} from "@/shared/components/ui/chart";
+
 import {
   Popover,
   PopoverContent,
@@ -38,36 +33,20 @@ import {
 import { CHART_WINDOWS } from "@/features/dashboard/constants/dashboard.constants";
 import type { ChartWindowDays } from "@/features/dashboard/types/dashboard.types";
 
-const chartConfig = {
-  commits: {
-    label: "Commits",
-    color: "var(--chart-1)",
-  },
-} satisfies ChartConfig;
+// Keep Recharts out of the initial dashboard bundle and all non-plot states.
+const CommitChartPlot = dynamic(() => import("./commit-chart-plot"), {
+  ssr: false,
+  loading: () => (
+    <Skeleton
+      className="h-40 w-full rounded-xl"
+      aria-label="Loading commit chart"
+    />
+  ),
+});
 
-/** Parse a `YYYY-MM-DD` UTC key without local timezone shifting. */
-function parseUtcDay(dateStr: string): Date {
-  const parts = dateStr.split("-").map(Number);
-  if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
-    return new Date(Date.UTC(parts[0]!, parts[1]! - 1, parts[2]!));
-  }
-  return new Date(dateStr);
-}
-
-function formatUtcAxisLabel(dateStr: string, days: ChartWindowDays): string {
-  const d = parseUtcDay(dateStr);
-  if (Number.isNaN(d.getTime())) return dateStr;
-  if (days === 7) {
-    return d.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
-  }
-  return d.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-}
-
-function formatUtcFullDate(value: Date | string | null | undefined): string | null {
+function formatUtcFullDate(
+  value: Date | string | null | undefined,
+): string | null {
   if (!value) return null;
   const d = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(d.getTime())) return null;
@@ -85,7 +64,11 @@ function densifyUtcClient(
 ): { date: string; commits: number }[] {
   const byDay = new Map(data.map((d) => [d.date.slice(0, 10), d.commits]));
   const now = new Date();
-  const endUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const endUtc = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate(),
+  );
   const start = new Date(endUtc);
   start.setUTCDate(start.getUTCDate() - (days - 1));
 
@@ -113,8 +96,7 @@ function CommitChart() {
 
   const isLoading =
     days === 7 ? defaultQuery.isLoading : windowedQuery.isLoading;
-  const isError =
-    days === 7 ? defaultQuery.isError : windowedQuery.isError;
+  const isError = days === 7 ? defaultQuery.isError : windowedQuery.isError;
   const rawData = days === 7 ? defaultQuery.data : windowedQuery.data;
 
   const chartData = useMemo(
@@ -132,7 +114,13 @@ function CommitChart() {
     [chartData],
   );
   const yAxisWidth =
-    maxCommits >= 10000 ? 52 : maxCommits >= 1000 ? 44 : maxCommits >= 100 ? 36 : 28;
+    maxCommits >= 10000
+      ? 52
+      : maxCommits >= 1000
+        ? 44
+        : maxCommits >= 100
+          ? 36
+          : 28;
 
   const hasCommits = totalCommits > 0;
   const repoList = projects ?? [];
@@ -209,7 +197,10 @@ function CommitChart() {
                 {active && (
                   <motion.span
                     layoutId="commit-chart-window-pill"
-                    transition={{ duration: reduced ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+                    transition={{
+                      duration: reduced ? 0 : 0.2,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
                     aria-hidden="true"
                     className="absolute inset-0 rounded-md border border-blue-500/30 bg-blue-500/12 shadow-xs"
                   />
@@ -236,10 +227,7 @@ function CommitChart() {
           {/* Subtle faint baseline bars mirroring the calm empty-state aesthetic */}
           <div aria-hidden="true" className="mt-1 flex items-end gap-1.5">
             {Array.from({ length: 7 }, (_, i) => (
-              <span
-                key={i}
-                className="bg-secondary/90 h-1.5 w-6 rounded-sm"
-              />
+              <span key={i} className="bg-secondary/90 h-1.5 w-6 rounded-sm" />
             ))}
           </div>
           {formattedLastCommit && (
@@ -287,7 +275,9 @@ function CommitChart() {
                         onClick={() => triggerSync(repo.id)}
                         className="text-foreground hover:bg-secondary focus-visible:ring-ring flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors duration-150 focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50"
                       >
-                        <span className="min-w-0 truncate">{repo.projectName}</span>
+                        <span className="min-w-0 truncate">
+                          {repo.projectName}
+                        </span>
                         {syncingId === repo.id && (
                           <RefreshCw
                             className="h-3 w-3 shrink-0 animate-spin"
@@ -303,51 +293,12 @@ function CommitChart() {
           )}
         </div>
       ) : (
-        <ChartContainer config={chartConfig} className="aspect-auto h-40 w-full">
-          <BarChart
-            data={chartData}
-            margin={{ top: 8, right: 6, left: 0, bottom: 0 }}
-          >
-            <CartesianGrid vertical={false} strokeDasharray="3 3" strokeOpacity={0.5} />
-            <XAxis
-              dataKey="date"
-              tickLine={false}
-              axisLine={false}
-              tickMargin={8}
-              minTickGap={days === 7 ? 8 : 24}
-              tickFormatter={(value: string) => formatUtcAxisLabel(value, days)}
-            />
-            <YAxis
-              tickLine={false}
-              axisLine={false}
-              allowDecimals={false}
-              tickMargin={6}
-              width={yAxisWidth}
-              tickFormatter={(value: number) => value.toLocaleString("en-US")}
-            />
-            <ChartTooltip
-              cursor={{ fill: "rgb(59 130 246 / 0.1)" }}
-              content={
-                <ChartTooltipContent
-                  indicator="line"
-                  labelFormatter={(label) =>
-                    formatUtcFullDate(
-                      typeof label === "string" ? parseUtcDay(label) : null,
-                    ) ?? String(label ?? "")
-                  }
-                />
-              }
-            />
-            <Bar
-              dataKey="commits"
-              fill="var(--color-commits)"
-              radius={[5, 5, 0, 0]}
-              maxBarSize={days === 7 ? 28 : 16}
-              isAnimationActive={!reduced}
-              animationDuration={220}
-            />
-          </BarChart>
-        </ChartContainer>
+        <CommitChartPlot
+          chartData={chartData}
+          days={days}
+          reduced={!!reduced}
+          yAxisWidth={yAxisWidth}
+        />
       )}
     </section>
   );

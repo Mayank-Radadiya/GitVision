@@ -23,7 +23,7 @@ function ProjectError({ message, onRetry, pending, code }: ProjectErrorProps) {
   const isNotFound = code === "NOT_FOUND";
 
   return (
-    <div className="project-workspace bg-background min-h-screen p-4 pt-16 md:p-8">
+    <div className="project-workspace bg-background min-h-(--app-viewport-height) p-4 md:p-8">
       {/* Back Button */}
       <Button
         variant="ghost"
@@ -42,7 +42,9 @@ function ProjectError({ message, onRetry, pending, code }: ProjectErrorProps) {
         </div>
 
         <h1 className="text-foreground mb-3 text-xl font-semibold tracking-tight">
-          {isNotFound ? "Couldn’t find this project" : "Couldn’t load this project"}
+          {isNotFound
+            ? "Couldn’t find this project"
+            : "Couldn’t load this project"}
         </h1>
 
         <p className="text-muted-foreground mb-8 text-sm leading-relaxed">
@@ -60,7 +62,9 @@ function ProjectError({ message, onRetry, pending, code }: ProjectErrorProps) {
               disabled={pending}
               className="cursor-pointer gap-2"
             >
-              <RefreshCw className={`h-4 w-4 ${pending ? "animate-spin" : ""}`} />
+              <RefreshCw
+                className={`h-4 w-4 ${pending ? "animate-spin" : ""}`}
+              />
               {pending ? "Retrying…" : "Try again"}
             </Button>
           )}

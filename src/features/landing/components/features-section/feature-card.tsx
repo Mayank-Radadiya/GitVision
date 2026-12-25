@@ -1,5 +1,4 @@
 import { motion } from "framer-motion";
-import { ArrowRightIcon } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import type { Feature } from "./constants";
 import { itemVariants } from "./variants";
@@ -33,10 +32,9 @@ export function FeatureCard({ feature }: FeatureCardProps) {
           <feature.icon className={cn("h-5 w-5", feature.accent)} />
         </div>
 
-        {/* Title + arrow */}
+        {/* Feature cards describe capabilities; navigation uses explicit links. */}
         <div className="mb-3 flex items-center gap-2">
           <h3 className="text-lg font-semibold">{feature.name}</h3>
-          <ArrowRightIcon className="text-muted-foreground/40 h-3.5 w-3.5 -translate-x-1 opacity-0 transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100" />
         </div>
 
         {/* Description */}
