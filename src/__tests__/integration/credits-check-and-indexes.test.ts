@@ -168,7 +168,7 @@ describe.skipIf(!hasTestDatabase)("chat and file-tree indexes exist", () => {
       WHERE tablename = 'project_chats' AND indexname LIKE 'chats_%';
     `);
 
-    // 3 from 0000 (project_id, user_id, type) + 1 added in 0003.
-    expect(chatIndexes).toBe("4");
+    // 3 original indexes + updated_at + the stable updated_at/id cursor index.
+    expect(chatIndexes).toBe("5");
   });
 });

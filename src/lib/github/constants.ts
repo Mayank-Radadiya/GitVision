@@ -49,7 +49,9 @@ export const GITHUB_CONFIG = {
   REQUEST_TIMEOUT: 30000,
   /**
    * Commits to pull via GraphQL during project creation.
-   * Older history can be loaded lazily via a "Load More" button.
+   * Re-sync also upserts this latest-100 window. Older stored commits are kept;
+   * a gap of more than 100 new commits is intentionally not backfilled. The
+   * repository's totalCommits remains GitHub's full count, not the sample size.
    */
   INITIAL_COMMIT_COUNT: 100,
   /**
@@ -159,6 +161,7 @@ export const AI_DIFF_IGNORE_PATTERNS = [
 export const REPO_METADATA_QUERY = `
   query($owner: String!, $repo: String!, $commitCount: Int!) {
     repository(owner: $owner, name: $repo) {
+      description
       stargazerCount
       forkCount
       diskUsage
@@ -178,6 +181,7 @@ export const REPO_METADATA_QUERY = `
         }
       }
       defaultBranchRef {
+        name
         target {
           ... on Commit {
             history(first: $commitCount) {

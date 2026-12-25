@@ -230,7 +230,11 @@ async function streamAndStoreTarball(
         // ── BACKPRESSURE: flush to DB when batch full ──
         if (batch.length >= GITHUB_CONFIG.FILE_BATCH_SIZE) {
           try {
-            await db.insert(projectFiles).values(batch);
+            // A previous attempt may have committed earlier batches before a
+            // dropped stream. Keep those valid rows and finish the import.
+            await db.insert(projectFiles).values(batch).onConflictDoNothing({
+              target: [projectFiles.projectId, projectFiles.fileName],
+            });
             totalStored += batch.length;
             logger.info( `Flushed ${batch.length} files to DB`, {
               totalStored,
@@ -248,7 +252,9 @@ async function streamAndStoreTarball(
     extract.on("finish", async () => {
       try {
         if (batch.length > 0) {
-          await db.insert(projectFiles).values(batch);
+          await db.insert(projectFiles).values(batch).onConflictDoNothing({
+            target: [projectFiles.projectId, projectFiles.fileName],
+          });
           totalStored += batch.length;
         }
         if (skippedCount > 0) {
@@ -294,6 +300,7 @@ async function streamAndStoreTarball(
       ),
     );
 
+    stream.on("error", reject);
     stream.pipe(gunzip).pipe(extract);
   });
 }

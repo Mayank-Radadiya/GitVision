@@ -26,7 +26,7 @@
 //     not, pruning would delete every filtered-out file in the project.
 
 import { db } from "@/db";
-import { projectFiles } from "@/db/schema";
+import { codeEmbeddings, projectFiles } from "@/db/schema";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import * as tar from "tar-stream";
 import { createGunzip } from "zlib";
@@ -85,7 +85,16 @@ export async function resyncRepositoryFiles(
   // One query for the whole existing set, not one per file. The map is
   // path -> row so the diff in the stream handler is a lookup, not a scan.
   const existing = await db
-    .select({ id: projectFiles.id, fileName: projectFiles.fileName, hash: projectFiles.hash })
+    .select({
+      id: projectFiles.id,
+      fileName: projectFiles.fileName,
+      hash: projectFiles.hash,
+      // A partial initial import can have matching source hashes but no index.
+      // Reconcile those files too so an unchanged tarball can repair the run.
+      needsEmbedding: sql<boolean>`btrim(${projectFiles.code}) <> '' AND NOT EXISTS (
+        SELECT 1 FROM ${codeEmbeddings} WHERE ${codeEmbeddings.fileId} = ${projectFiles.id}
+      )`,
+    })
     .from(projectFiles)
     .where(eq(projectFiles.projectId, projectId));
 
@@ -243,7 +252,7 @@ interface DiffState {
 function diffTarball(
   stream: NodeJS.ReadableStream,
   projectId: string,
-  known: Map<string, { id: string; hash: string | null }>,
+  known: Map<string, { id: string; hash: string | null; needsEmbedding?: boolean }>,
 ): Promise<DiffState> {
   return new Promise((resolve, reject) => {
     const extract = tar.extract();
@@ -280,6 +289,9 @@ function diffTarball(
       }
 
       if (header.type !== "file" || !cleanPath || isIgnoredPath(cleanPath)) {
+        // A filtered path still exists upstream. Preserve a previous valid row
+        // rather than interpreting a newly excluded/binary file as deletion.
+        if (cleanPath) state.seen.add(cleanPath);
         entryStream.resume();
         return next();
       }
@@ -293,6 +305,8 @@ function diffTarball(
       }
 
       if ((header.size ?? 0) > GITHUB_CONFIG.MAX_FILE_BYTES) {
+        state.seen.add(cleanPath);
+        state.truncated = true;
         state.skippedCount++;
         entryStream.resume();
         return next();
@@ -308,6 +322,8 @@ function diffTarball(
           overflowed = true;
           chunks.length = 0;
           state.skippedCount++;
+          state.seen.add(cleanPath);
+          state.truncated = true;
         } else {
           chunks.push(chunk);
         }
@@ -317,12 +333,14 @@ function diffTarball(
         if (overflowed) return next();
 
         const content = Buffer.concat(chunks).toString("utf-8");
-        // Binary content is skipped here exactly as at import, so it never
-        // reaches `seen` — and therefore never causes a prune of a row that a
-        // previous run stored. A repo that gains a binary where text used to be
-        // keeps its old row; the stale text is a far smaller problem than
-        // deleting files on an incomplete view.
-        if (content.includes("\0")) return next();
+        // Binary content is skipped as at import. Flag the incomplete pass and
+        // preserve old rows when a path that used to contain source now holds
+        // binary data instead.
+        if (content.includes("\0")) {
+          state.seen.add(cleanPath);
+          state.truncated = true;
+          return next();
+        }
 
         state.totalSeen++;
         state.seen.add(cleanPath);
@@ -330,7 +348,7 @@ function diffTarball(
         const hash = computeHash(content);
         const previous = known.get(cleanPath);
         // The whole point: an unchanged file is neither written nor re-embedded.
-        if (previous && previous.hash === hash) return next();
+        if (previous && previous.hash === hash && !previous.needsEmbedding) return next();
 
         state.changedPaths.push(cleanPath);
         state.upserts.push({
@@ -372,6 +390,7 @@ function diffTarball(
       ),
     );
 
+    stream.on("error", reject);
     stream.pipe(gunzip).pipe(extract);
   });
 }

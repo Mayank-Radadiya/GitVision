@@ -21,7 +21,9 @@ function parseProgressMessage(raw: string): IndexingProgressEvent | null {
     if (typeof obj.status !== "string") return null;
     return {
       status: obj.status,
-      phase: (typeof obj.phase === "string" ? obj.phase : "queued") as IndexingProgressEvent["phase"],
+      phase: (typeof obj.phase === "string"
+        ? obj.phase
+        : "queued") as IndexingProgressEvent["phase"],
       percentage: typeof obj.percentage === "number" ? obj.percentage : 0,
       indexedFileCount:
         typeof obj.indexedFileCount === "number" ? obj.indexedFileCount : 0,
@@ -39,6 +41,8 @@ function parseProgressMessage(raw: string): IndexingProgressEvent | null {
  * simultaneously-indexing repos cannot exhaust the 30/min `embeddingsRead` limit.
  */
 const MAX_CONCURRENT_PROGRESS_STREAMS = 3;
+const RECONNECT_BASE_MS = 1_000;
+const RECONNECT_MAX_MS = 30_000;
 
 export function useIndexingProgressStreams(
   projects: { id: string; embeddingStatus: string }[],
@@ -48,9 +52,9 @@ export function useIndexingProgressStreams(
   useEffect(() => {
     utilsRef.current = utils;
   });
-  const [liveById, setLiveById] = useState<Record<string, LiveIndexingProgress>>(
-    {},
-  );
+  const [liveById, setLiveById] = useState<
+    Record<string, LiveIndexingProgress>
+  >({});
   const invalidatedIdsRef = useRef<Set<string>>(new Set());
 
   const activeIdsKey = projects
@@ -61,7 +65,9 @@ export function useIndexingProgressStreams(
     .join(",");
 
   useEffect(() => {
-    const activeIds = activeIdsKey ? activeIdsKey.split(",").filter(Boolean) : [];
+    const activeIds = activeIdsKey
+      ? activeIdsKey.split(",").filter(Boolean)
+      : [];
     const activeSet = new Set(activeIds);
 
     // Prune live overrides and invalidation locks once a project returns to a
@@ -87,48 +93,77 @@ export function useIndexingProgressStreams(
 
     if (activeIds.length === 0) return;
 
-    const sources: EventSource[] = [];
+    const cleanups: (() => void)[] = [];
 
     for (const projectId of activeIds) {
       invalidatedIdsRef.current.delete(projectId);
-      const es = new EventSource(
-        `/api/embeddings/progress?projectId=${encodeURIComponent(projectId)}`,
-      );
-      sources.push(es);
+      let stopped = false;
+      let attempts = 0;
+      let source: EventSource | undefined;
+      let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-      es.onmessage = (event) => {
-        const parsed = parseProgressMessage(String(event.data));
-        if (!parsed) return;
+      const connect = () => {
+        if (stopped) return;
+        const es = new EventSource(
+          `/api/embeddings/progress?projectId=${encodeURIComponent(projectId)}`,
+        );
+        source = es;
 
-        setLiveById((prev) => ({
-          ...prev,
-          [projectId]: {
-            status: parsed.status,
-            percentage: parsed.percentage,
-            indexedFileCount: parsed.indexedFileCount,
-            totalFileCount: parsed.totalFileCount,
-            error: parsed.error,
-          },
-        }));
+        es.onmessage = (event) => {
+          if (stopped || source !== es) return;
+          const parsed = parseProgressMessage(String(event.data));
+          if (!parsed) return;
+          // A valid payload proves the connection recovered. Opening a socket
+          // alone does not, since a failing endpoint can open then close it.
+          attempts = 0;
 
-        if (isTerminalIndexingStatus(parsed.status)) {
-          es.close();
-          if (!invalidatedIdsRef.current.has(projectId)) {
-            invalidatedIdsRef.current.add(projectId);
-            void utilsRef.current.project.getDashboardData.invalidate();
+          setLiveById((prev) => ({
+            ...prev,
+            [projectId]: {
+              status: parsed.status,
+              percentage: parsed.percentage,
+              indexedFileCount: parsed.indexedFileCount,
+              totalFileCount: parsed.totalFileCount,
+              error: parsed.error,
+            },
+          }));
+
+          if (isTerminalIndexingStatus(parsed.status)) {
+            stopped = true;
+            es.close();
+            if (!invalidatedIdsRef.current.has(projectId)) {
+              invalidatedIdsRef.current.add(projectId);
+              void utilsRef.current.project.getDashboardData.invalidate();
+            }
           }
-        }
+        };
+
+        es.onerror = () => {
+          es.close();
+          if (stopped || source !== es || retryTimer !== undefined) return;
+          // This covers network errors and the server's five-minute expiry.
+          // Keep retrying while active, but cap the delay and concurrent sockets.
+          const delay = Math.min(
+            RECONNECT_BASE_MS * 2 ** Math.min(attempts++, 5),
+            RECONNECT_MAX_MS,
+          );
+          retryTimer = setTimeout(() => {
+            retryTimer = undefined;
+            connect();
+          }, delay);
+        };
       };
 
-      es.onerror = () => {
-        es.close();
-      };
+      connect();
+      cleanups.push(() => {
+        stopped = true;
+        if (retryTimer !== undefined) clearTimeout(retryTimer);
+        source?.close();
+      });
     }
 
     return () => {
-      for (const es of sources) {
-        es.close();
-      }
+      for (const cleanup of cleanups) cleanup();
     };
   }, [activeIdsKey]);
 

@@ -99,6 +99,10 @@ vi.mock("@/src/lib/inngest/client", () => ({
 
 let resyncResult: Record<string, unknown>;
 
+vi.mock("@/src/lib/github/services/project", () => ({
+  refreshRepositoryMetadata: vi.fn(async () => undefined),
+}));
+
 vi.mock("@/src/lib/github", () => ({
   getRepositoryFiles: vi.fn(),
   syncIssuesAndComments: vi.fn(),

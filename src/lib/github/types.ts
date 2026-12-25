@@ -56,6 +56,7 @@ export interface LanguageEdge {
  */
 export interface GraphQLRepoData {
   repository: {
+    description?: string | null;
     stargazerCount: number;
     forkCount: number;
     /** Size of the repository on disk, in kilobytes. Null when GitHub cannot report it. */
@@ -67,6 +68,7 @@ export interface GraphQLRepoData {
       edges: LanguageEdge[];
     };
     defaultBranchRef: {
+      name?: string;
       target: {
         history: {
           totalCount: number;

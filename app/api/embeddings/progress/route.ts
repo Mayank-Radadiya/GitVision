@@ -77,12 +77,14 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 
+  let closeStream: (() => void) | undefined;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       const encoder = new TextEncoder();
       let lastPayload: string | null = null;
       let ticksSincePing = 0;
       let closed = false;
+      let reading = false;
       // Declared before `close` so the cleanup path can cancel it; an
       // uncleared timer keeps the Node event loop alive and, on serverless,
       // holds the invocation open past the last byte written.
@@ -108,9 +110,11 @@ export async function GET(req: Request) {
           // Already closed by the runtime — nothing to do.
         }
       };
+      closeStream = close;
 
       const tick = async () => {
-        if (closed) return;
+        if (closed || reading) return;
+        reading = true;
         try {
           const rows = await db
             .select({
@@ -124,6 +128,8 @@ export async function GET(req: Request) {
             .where(eq(projectTables.id, projectId))
             .limit(1);
 
+          if (closed) return;
+
           const row = rows[0];
           if (!row) {
             // The project was deleted mid-stream. Stop rather than spin.
@@ -133,11 +139,11 @@ export async function GET(req: Request) {
 
           const event = toProgressEvent(row, row.error);
           const payload = JSON.stringify(event);
-          ticksSincePing = 0;
 
           if (payload !== lastPayload) {
-            lastPayload = payload;
             controller.enqueue(encoder.encode(sseFrame(event)));
+            lastPayload = payload;
+            ticksSincePing = 0;
           }
 
           if (isTerminalStatus(event.status)) close();
@@ -148,15 +154,17 @@ export async function GET(req: Request) {
             error: error instanceof Error ? error.message : String(error),
           });
           close();
+        } finally {
+          reading = false;
         }
       };
 
       timer = setInterval(() => {
         if (closed) return;
         if (++ticksSincePing * TICK_MS >= PING_EVERY_MS) {
-          ticksSincePing = 0;
           try {
             controller.enqueue(encoder.encode(": ping\n\n"));
+            ticksSincePing = 0;
           } catch {
             close();
             return;
@@ -171,7 +179,9 @@ export async function GET(req: Request) {
 
       maxDurationTimer = setTimeout(close, MAX_STREAM_MS);
       req.signal.addEventListener("abort", onAbort, { once: true });
+      if (req.signal.aborted) close();
     },
+    cancel() { closeStream?.(); },
   });
 
   return new Response(stream, {
