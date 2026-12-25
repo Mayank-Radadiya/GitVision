@@ -7,7 +7,7 @@ import {
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { auth } from "@clerk/nextjs/server";
 import { db } from "@/db";
-import { projectChats, chatMessages, projectTables, projectFiles } from "@/db/schema";
+import { projectChats, chatMessages, projectFiles } from "@/db/schema";
 import { eq, and, desc, inArray } from "drizzle-orm";
 import { assertProjectOwnership, ProjectAccessError } from "@/src/lib/guards";
 import { enforceLimits } from "@/src/lib/rate-limit";
@@ -22,7 +22,7 @@ import {
   fenceContext,
   UNTRUSTED_DATA_DELIMITER,
 } from "@/src/lib/llm/context-fence";
-import { categorizeModelError } from "@/src/shared/lib/chat-errors";
+import { categorizeModelError, CHAT_ERROR_META } from "@/src/shared/lib/chat-errors";
 import {
   searchSimilarCode,
   searchSimilarCodeInFile,
@@ -470,6 +470,18 @@ export async function POST(req: Request) {
       initialChatTitle = chat.title ?? null;
     }
 
+    // Recheck after both ownership checks. A re-index can start between
+    // opening the chat and sending a question, even with a cached ready state.
+    if (projectInfo && !isSearchableIndexingStatus(projectInfo.embeddingStatus)) {
+      return Response.json(
+        {
+          code: "project_not_ready",
+          error: CHAT_ERROR_META.project_not_ready.message,
+        },
+        { status: 409, headers: { "x-request-id": requestId } },
+      );
+    }
+
     // Enforce the credit budget BEFORE inserting the user message so an
     // out-of-credits 402 never leaves an orphaned user turn in the history.
     const charge = await openCharge(userId, CHAT_TURN_COST, "chat_turn");
@@ -588,155 +600,143 @@ export async function POST(req: Request) {
 
         if (mode === "project" && projectId && projectInfo) {
           try {
-            // "partial" means the cap cut the file set short, not that the index
-            // is missing — retrieval over the indexed files still works.
-            if (!isSearchableIndexingStatus(projectInfo.embeddingStatus)) {
-              activeRetrievalPath = "not-indexed";
-              systemPrompt = `You are GitVision AI. The project "${
-                projectInfo.projectName
-              }" has not been fully indexed yet (status: ${
-                projectInfo.embeddingStatus ?? "unknown"
-              }). Please let the user know that embeddings need to be generated before codebase-aware chat can work. You can still answer general programming questions.`;
-            } else {
-              const isPartial = projectInfo.embeddingStatus === "partial";
+            const isPartial = projectInfo.embeddingStatus === "partial";
 
-              if (isSmallProject(projectInfo.estimatedTokens)) {
-                writer.write({
-                  type: "data-status",
-                  data: { type: "status", value: "searching" },
-                  transient: true,
-                });
+            if (isSmallProject(projectInfo.estimatedTokens)) {
+              writer.write({
+                type: "data-status",
+                data: { type: "status", value: "searching" },
+                transient: true,
+              });
 
-                const dump = await tracer.timeStage("small_dump", () =>
-                  getAllProjectFilesWithSources(projectId, budget.context),
+              const dump = await tracer.timeStage("small_dump", () =>
+                getAllProjectFilesWithSources(projectId, budget.context),
+              );
+              // If the full dump overflowed `budget.context` (e.g. a repo
+              // between 32K and 150K tokens), fall through to hybrid RAG so
+              // larger core source files are never silently dropped.
+              if (!dump.truncated) {
+                activeRetrievalPath = "small-dump";
+                relatedFiles = rankDumpCitations(
+                  dump.relatedFiles,
+                  userMessage,
+                  12,
                 );
-                // If the full dump overflowed `budget.context` (e.g. a repo
-                // between 32K and 150K tokens), fall through to hybrid RAG so
-                // larger core source files are never silently dropped.
-                if (!dump.truncated) {
-                  activeRetrievalPath = "small-dump";
-                  relatedFiles = rankDumpCitations(
-                    dump.relatedFiles,
-                    userMessage,
-                    12,
-                  );
-                  systemPrompt = buildSmallProjectSystemPrompt(
-                    projectInfo.projectName,
-                    dump.context,
-                    priorConversationHistory,
-                    { isPartial, includeHistoryInPrompt },
-                  );
-                } else {
-                  logger.info(
-                    `[RAG] Small-project dump truncated at token budget for ${projectId}; falling back to hybrid RAG`,
-                  );
-                }
+                systemPrompt = buildSmallProjectSystemPrompt(
+                  projectInfo.projectName,
+                  dump.context,
+                  priorConversationHistory,
+                  { isPartial, includeHistoryInPrompt },
+                );
+              } else {
+                logger.info(
+                  `[RAG] Small-project dump truncated at token budget for ${projectId}; falling back to hybrid RAG`,
+                );
               }
+            }
 
-              if (activeRetrievalPath !== "small-dump") {
-                activeRetrievalPath = "rag";
-                writer.write({
-                  type: "data-status",
-                  data: { type: "status", value: "rewriting" },
-                  transient: true,
-                });
+            if (activeRetrievalPath !== "small-dump") {
+              activeRetrievalPath = "rag";
+              writer.write({
+                type: "data-status",
+                data: { type: "status", value: "rewriting" },
+                transient: true,
+              });
 
-                const standaloneQuery = await tracer.timeStage(
-                  "rewrite",
-                  () =>
-                    rewriteQueryForRetrieval(
-                      userMessage,
-                      priorConversationHistory,
-                      chatId,
-                      req.signal,
-                    ),
-                );
+              const standaloneQuery = await tracer.timeStage(
+                "rewrite",
+                () =>
+                  rewriteQueryForRetrieval(
+                    userMessage,
+                    priorConversationHistory,
+                    chatId,
+                    req.signal,
+                  ),
+              );
 
-                writer.write({
-                  type: "data-status",
-                  data: { type: "status", value: "searching" },
-                  transient: true,
-                });
+              writer.write({
+                type: "data-status",
+                data: { type: "status", value: "searching" },
+                transient: true,
+              });
 
-                const { context, relatedFiles: files } = await tracer.timeStage(
-                  "retrieve",
-                  () =>
+              const [{ context, relatedFiles: files }, projectStats] =
+                await Promise.all([
+                  tracer.timeStage("retrieve", () =>
                     retrieveContext(
                       projectId,
                       userMessage,
                       standaloneQuery,
                       budget.context,
                     ),
-                );
-                relatedFiles = files;
+                  ),
+                  tracer.timeStage("project_stats", () =>
+                    getProjectContext(projectId),
+                  ),
+                ]);
+              relatedFiles = files;
 
-                writer.write({
-                  type: "data-status",
-                  data: { type: "status", value: "ranking" },
-                  transient: true,
-                });
+              writer.write({
+                type: "data-status",
+                data: { type: "status", value: "ranking" },
+                transient: true,
+              });
 
-                const projectStats = await tracer.timeStage(
-                  "project_stats",
-                  () => getProjectContext(projectId),
-                );
+              systemPrompt = buildRagSystemPrompt(
+                projectInfo.projectName,
+                context,
+                projectStats,
+                priorConversationHistory,
+                { isPartial, includeHistoryInPrompt },
+              );
+            }
 
-                systemPrompt = buildRagSystemPrompt(
-                  projectInfo.projectName,
-                  context,
-                  projectStats,
-                  priorConversationHistory,
-                  { isPartial, includeHistoryInPrompt },
-                );
-              }
+            // If the request comes from the code viewer with a focused file
+            // (or selected line range), attach that exact slice inside the
+            // untrusted data fence so answers stay anchored to what is on
+            // screen without changing retrieval for general chat turns.
+            if (filePath) {
+              const trimmedPath = filePath.trim().replace(/^\/+/, "");
+              if (trimmedPath) {
+                const candidateNames = [trimmedPath, `/${trimmedPath}`];
+                const [focusedFile] = await db
+                  .select({
+                    fileName: projectFiles.fileName,
+                    code: projectFiles.code,
+                  })
+                  .from(projectFiles)
+                  .where(
+                    and(
+                      eq(projectFiles.projectId, projectId),
+                      inArray(projectFiles.fileName, candidateNames),
+                    ),
+                  )
+                  .limit(1);
 
-              // If the request comes from the code viewer with a focused file
-              // (or selected line range), attach that exact slice inside the
-              // untrusted data fence so answers stay anchored to what is on
-              // screen without changing retrieval for general chat turns.
-              if (filePath) {
-                const trimmedPath = filePath.trim().replace(/^\/+/, "");
-                if (trimmedPath) {
-                  const candidateNames = [trimmedPath, `/${trimmedPath}`];
-                  const [focusedFile] = await db
-                    .select({
-                      fileName: projectFiles.fileName,
-                      code: projectFiles.code,
-                    })
-                    .from(projectFiles)
-                    .where(
-                      and(
-                        eq(projectFiles.projectId, projectId),
-                        inArray(projectFiles.fileName, candidateNames),
-                      ),
-                    )
-                    .limit(1);
-
-                  if (focusedFile) {
-                    const allLines = focusedFile.code.split("\n");
-                    const start = lineRange
-                      ? Math.max(1, Math.min(lineRange.start, allLines.length))
-                      : 1;
-                    const end = lineRange
-                      ? Math.max(start, Math.min(lineRange.end, allLines.length))
-                      : allLines.length;
-                    const slice = allLines
-                      .slice(start - 1, end)
-                      .map((line, i) => `${start + i}: ${line}`)
-                      .join("\n")
-                      .slice(0, 12_000);
-                    const safeFileName = focusedFile.fileName.replace(
-                      /[\r\n\u0000-\u001f]+/g,
-                      " ",
-                    );
-                    const rangeLabel = lineRange
-                      ? `${safeFileName}:${start}-${end}`
-                      : safeFileName;
-                    const focusedBlock = `FOCUSED CODE (${rangeLabel}):\n${slice}`;
-                    systemPrompt += `\n\nWhen citing focused code, prefer exact \`path:line\` format.\n${fenceContext(focusedBlock)}${UNTRUSTED_DATA_DELIMITER}`;
-                    if (!relatedFiles.includes(focusedFile.fileName)) {
-                      relatedFiles = [focusedFile.fileName, ...relatedFiles];
-                    }
+                if (focusedFile) {
+                  const allLines = focusedFile.code.split("\n");
+                  const start = lineRange
+                    ? Math.max(1, Math.min(lineRange.start, allLines.length))
+                    : 1;
+                  const end = lineRange
+                    ? Math.max(start, Math.min(lineRange.end, allLines.length))
+                    : allLines.length;
+                  const slice = allLines
+                    .slice(start - 1, end)
+                    .map((line, i) => `${start + i}: ${line}`)
+                    .join("\n")
+                    .slice(0, 12_000);
+                  const safeFileName = focusedFile.fileName.replace(
+                    /[\r\n\u0000-\u001f]+/g,
+                    " ",
+                  );
+                  const rangeLabel = lineRange
+                    ? `${safeFileName}:${start}-${end}`
+                    : safeFileName;
+                  const focusedBlock = `FOCUSED CODE (${rangeLabel}):\n${slice}`;
+                  systemPrompt += `\n\nWhen citing focused code, prefer exact \`path:line\` format.\n${fenceContext(focusedBlock)}${UNTRUSTED_DATA_DELIMITER}`;
+                  if (!relatedFiles.includes(focusedFile.fileName)) {
+                    relatedFiles = [focusedFile.fileName, ...relatedFiles];
                   }
                 }
               }

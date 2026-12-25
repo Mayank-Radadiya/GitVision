@@ -26,6 +26,7 @@ interface IndexingStatusBannerProps {
   state: IndexingStateInfo;
   onGenerate: () => void;
   onCancel?: () => void;
+  busy?: boolean;
   compact?: boolean;
   className?: string;
 }
@@ -35,11 +36,17 @@ export function IndexingStatusBanner({
   state,
   onGenerate,
   onCancel,
+  busy = false,
   compact = false,
   className,
 }: IndexingStatusBannerProps) {
-  const { status, progress, error, indexedFileCount = 0, totalFileCount = 0 } =
-    state;
+  const {
+    status,
+    progress,
+    error,
+    indexedFileCount = 0,
+    totalFileCount = 0,
+  } = state;
   const label = projectName ?? "this project";
 
   if (status === "processing") {
@@ -54,9 +61,10 @@ export function IndexingStatusBanner({
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2 text-xs sm:text-sm">
-            <Loader2 className="text-primary h-3.5 w-3.5 shrink-0 animate-spin" />
+            <Loader2 className="text-primary h-3.5 w-3.5 shrink-0 motion-safe:animate-spin" />
             <span className="text-muted-foreground truncate">
-              Indexing <span className="text-foreground font-medium">{label}</span>
+              Indexing{" "}
+              <span className="text-foreground font-medium">{label}</span>
             </span>
             <span className="text-foreground shrink-0 font-mono text-xs tabular-nums">
               {Math.max(0, Math.min(100, progress))}%
@@ -64,6 +72,7 @@ export function IndexingStatusBanner({
           </div>
           {onCancel && (
             <Button
+              disabled={busy}
               onClick={onCancel}
               size="sm"
               variant="ghost"
@@ -82,7 +91,7 @@ export function IndexingStatusBanner({
         </div>
         {totalFileCount > 0 && (
           <p className="text-muted-foreground font-mono text-[11px] tabular-nums">
-            {indexedFileCount} of {totalFileCount} files embedded
+            {indexedFileCount} of {totalFileCount} files indexed
           </p>
         )}
       </div>
@@ -93,7 +102,7 @@ export function IndexingStatusBanner({
     return (
       <div
         className={cn(
-          "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.06]",
+          "flex flex-wrap items-center justify-between gap-2",
           compact ? "px-3 py-2" : "px-3.5 py-2.5",
           className,
         )}
@@ -102,12 +111,13 @@ export function IndexingStatusBanner({
           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">Ready for codebase chat</span>
           {totalFileCount > 0 && (
-            <span className="text-muted-foreground hidden font-mono text-[11px] sm:inline">
+            <span className="text-muted-foreground hidden text-xs sm:inline">
               ({indexedFileCount || totalFileCount} files indexed)
             </span>
           )}
         </div>
         <Button
+          disabled={busy}
           onClick={onGenerate}
           size="sm"
           variant="ghost"
@@ -133,13 +143,14 @@ export function IndexingStatusBanner({
         <div className="flex min-w-0 items-start gap-2 text-xs text-amber-800 sm:text-sm dark:text-amber-300">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0">
-            Partial index — codebase chat works on indexed files.{" "}
+            Partial index. Answers cover indexed files only.{" "}
             {error && (
               <span className="text-muted-foreground text-xs">{error}</span>
             )}
           </span>
         </div>
         <Button
+          disabled={busy}
           onClick={onGenerate}
           size="sm"
           variant="ghost"
@@ -169,6 +180,7 @@ export function IndexingStatusBanner({
           </span>
         </div>
         <Button
+          disabled={busy}
           onClick={onGenerate}
           size="sm"
           variant="outline"
@@ -197,13 +209,14 @@ export function IndexingStatusBanner({
         </span>
       </div>
       <Button
+        disabled={busy}
         onClick={onGenerate}
         size="sm"
         variant="default"
         className="h-7 shrink-0 cursor-pointer gap-1.5 px-2.5 text-xs"
       >
         <Zap className="h-3 w-3" />
-        Generate Index
+        Generate index
       </Button>
     </div>
   );

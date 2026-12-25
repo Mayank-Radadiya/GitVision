@@ -33,6 +33,7 @@ const ERROR_ICONS: Partial<Record<ChatErrorInfo["code"], LucideIcon>> = {
 interface ChatErrorCardProps {
   error: ChatErrorInfo;
   onRetry: () => void;
+  retryDisabled?: boolean;
   onDismiss?: () => void;
 }
 
@@ -43,6 +44,7 @@ interface ChatErrorCardProps {
 export function ChatErrorCard({
   error,
   onRetry,
+  retryDisabled,
   onDismiss,
 }: ChatErrorCardProps) {
   const Icon = ERROR_ICONS[error.code] ?? AlertTriangle;
@@ -81,6 +83,7 @@ export function ChatErrorCard({
           {error.retryable && (
             <Button
               type="button"
+              disabled={retryDisabled}
               onClick={onRetry}
               size="sm"
               variant="outline"

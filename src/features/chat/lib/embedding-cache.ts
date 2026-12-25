@@ -91,6 +91,7 @@ export async function fetchEmbeddingStatus(
       typeof raw.totalFileCount === "number" ? raw.totalFileCount : 0,
   };
 
+  if (options?.signal?.aborted) return null;
   setCachedEmbeddingStatus(projectId, snapshot);
   return snapshot;
 }

@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import ReactMarkdown, { type Components } from "react-markdown";
-import { User, Bot, Copy, Check, FileText, ChevronDown } from "lucide-react";
-import { createContext, memo, useContext, useState } from "react";
+import { Copy, Check, FileText, ChevronDown } from "lucide-react";
+import { createContext, memo, useContext, useMemo, useState } from "react";
 import { cn } from "@/shared/lib/utils";
+import { ChatMark } from "./chat-identity";
 import { CodeBlock } from "./code-block";
 import { Badge } from "@/src/shared/components/ui/badge";
 import {
@@ -19,6 +20,7 @@ interface ChatMessageProps {
   content: string;
   relatedFiles?: string[];
   isStreaming?: boolean;
+  pendingLabel?: string;
   /** Project the cited files belong to. Absent for general chats. */
   projectId?: string | null;
 }
@@ -181,28 +183,22 @@ function isSafeHref(href: string | undefined): href is string {
   }
 }
 
-function ThinkingIndicator() {
-  return (
-    <div className="flex items-center gap-3 py-1">
-      <div className="flex items-center gap-1.5">
-        <span
-          className="bg-primary/70 h-1.5 w-1.5 animate-bounce rounded-full"
-          style={{ animationDelay: "0ms", animationDuration: "1.2s" }}
-        />
-        <span
-          className="bg-primary/70 h-1.5 w-1.5 animate-bounce rounded-full"
-          style={{ animationDelay: "150ms", animationDuration: "1.2s" }}
-        />
-        <span
-          className="bg-primary/70 h-1.5 w-1.5 animate-bounce rounded-full"
-          style={{ animationDelay: "300ms", animationDuration: "1.2s" }}
-        />
-      </div>
-      <span className="text-muted-foreground animate-pulse text-xs">
-        Thinking...
-      </span>
-    </div>
-  );
+// Show the path for ambiguous basenames, including collisions with sources
+// behind "Show more". Keep the original path for the code viewer.
+function labelSources(files: string[] = []) {
+  const paths = [
+    ...new Set(files.filter((file) => typeof file === "string" && file)),
+  ];
+  const names = new Map<string, number>();
+  const sources = paths.map((file) => {
+    const name = file.slice(file.lastIndexOf("/") + 1);
+    names.set(name, (names.get(name) ?? 0) + 1);
+    return { file, name };
+  });
+  return sources.map(({ file, name }) => ({
+    file,
+    label: names.get(name) === 1 ? name : file.replace(/^\/+/, ""),
+  }));
 }
 
 /**
@@ -211,23 +207,25 @@ function ThinkingIndicator() {
  */
 function CitationBadge({
   file,
+  label,
   projectId,
 }: {
   file: string;
+  label: string;
   projectId?: string | null;
 }) {
   const badge = (
     <Badge
       variant="outline"
       className={cn(
-        "border-border bg-muted/40 text-muted-foreground gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-normal transition-colors",
+        "border-border bg-muted/40 text-foreground/80 max-w-full gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors",
         projectId
-          ? "hover:border-primary/40 hover:bg-primary/5 hover:text-foreground cursor-pointer"
+          ? "hover:text-foreground cursor-pointer hover:border-indigo-400/50 hover:bg-indigo-500/5"
           : "cursor-default",
       )}
     >
       <FileText className="h-3 w-3 shrink-0" />
-      <span className="max-w-[180px] truncate">{file.split("/").pop()}</span>
+      <span className="max-w-64 truncate">{label}</span>
     </Badge>
   );
 
@@ -237,6 +235,7 @@ function CitationBadge({
         {projectId ? (
           <Link
             href={`/code-viewer/${projectId}?file=${encodeURIComponent(file)}`}
+            className="inline-flex max-w-full min-w-0 rounded-lg focus-visible:ring-2 focus-visible:ring-indigo-500"
             aria-label={`View ${file} in code viewer`}
           >
             {badge}
@@ -246,7 +245,7 @@ function CitationBadge({
         )}
       </TooltipTrigger>
       <TooltipContent side="bottom">
-        <p className="font-mono text-xs">{file}</p>
+        <p className="max-w-[80vw] font-mono text-xs break-all">{file}</p>
       </TooltipContent>
     </Tooltip>
   );
@@ -257,11 +256,13 @@ export const ChatMessage = memo(function ChatMessage({
   content,
   relatedFiles,
   isStreaming,
+  pendingLabel,
   projectId,
 }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
   const [showAllCitations, setShowAllCitations] = useState(false);
   const isUser = role === "user";
+  const sources = useMemo(() => labelSources(relatedFiles), [relatedFiles]);
 
   const handleCopy = async () => {
     try {
@@ -277,54 +278,23 @@ export const ChatMessage = memo(function ChatMessage({
     return null;
   }
 
-  if (!isUser && isStreaming && !content) {
-    return (
-      <div className="group flex gap-3 px-4 py-5">
-        <div className="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
-          <Bot className="h-4 w-4" />
-        </div>
-        <div className="flex max-w-[88%] flex-col items-start gap-2 sm:max-w-[85%]">
-          <span className="text-muted-foreground text-xs font-medium">
-            GitVision AI
-          </span>
-          <div className="border-border bg-card rounded-2xl rounded-tl-sm border px-4 py-3 shadow-xs">
-            <ThinkingIndicator />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const dedupedFiles = relatedFiles ? [...new Set(relatedFiles)] : [];
   const visibleFiles = showAllCitations
-    ? dedupedFiles
-    : dedupedFiles.slice(0, INITIAL_VISIBLE_CITATIONS);
-  const hiddenCount = dedupedFiles.length - visibleFiles.length;
+    ? sources
+    : sources.slice(0, INITIAL_VISIBLE_CITATIONS);
+  const hiddenCount = sources.length - visibleFiles.length;
 
   return (
     <div
       className={cn(
-        "group flex gap-3 px-4 py-4 sm:py-5",
+        "group flex gap-3 px-4 py-5 sm:py-6",
         isUser && "flex-row-reverse",
       )}
     >
-      {/* Avatar */}
-      <div
-        className={cn(
-          "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border",
-          isUser
-            ? "border-border bg-muted text-foreground"
-            : "border-primary/20 bg-primary/10 text-primary",
-        )}
-      >
-        {isUser ? <User className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
-      </div>
-
       {/* Content */}
       <div
         className={cn(
-          "flex min-w-0 max-w-[88%] flex-col gap-1.5 sm:max-w-[85%]",
-          isUser ? "items-end" : "items-start flex-1",
+          "flex min-w-0 flex-col gap-2",
+          isUser ? "max-w-[90%] items-end" : "w-full items-start",
         )}
       >
         <div
@@ -334,7 +304,14 @@ export const ChatMessage = memo(function ChatMessage({
           )}
         >
           <span className="text-muted-foreground text-xs font-medium">
-            {isUser ? "You" : "GitVision AI"}
+            {isUser ? (
+              "You"
+            ) : (
+              <span className="font-gv-display text-foreground inline-flex items-center gap-2 text-base font-semibold tracking-tight">
+                <ChatMark className="w-7" />
+                GitVision AI
+              </span>
+            )}
           </span>
           {content && (
             <button
@@ -343,7 +320,7 @@ export const ChatMessage = memo(function ChatMessage({
               aria-label={
                 copied ? "Message copied to clipboard" : "Copy message content"
               }
-              className="text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+              className="text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] opacity-100 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 pointer-fine:opacity-0"
             >
               {copied ? (
                 <>
@@ -361,13 +338,24 @@ export const ChatMessage = memo(function ChatMessage({
 
         <div
           className={cn(
-            "relative min-w-0 rounded-2xl px-4 py-3 text-sm",
+            "relative max-w-full min-w-0 text-[15px] leading-7 [overflow-wrap:anywhere]",
             isUser
-              ? "bg-blue-600 text-white rounded-tr-sm shadow-xs dark:bg-blue-600/90"
-              : "border-border bg-card text-card-foreground w-full rounded-tl-sm border shadow-xs dark:border-white/[0.07] dark:bg-[#15151a]",
+              ? "rounded-[20px] rounded-tr-md bg-[#e9ebff] px-5 py-3 text-indigo-950 dark:bg-[#262644] dark:text-indigo-50"
+              : "text-foreground w-full",
           )}
         >
-          {isUser ? (
+          {!content && isStreaming ? (
+            <span
+              role="status"
+              className="text-muted-foreground inline-flex items-center gap-2 text-sm"
+            >
+              <span
+                aria-hidden
+                className="size-2 rounded-full bg-indigo-500 motion-safe:animate-pulse"
+              />
+              {pendingLabel ?? "Preparing the answer…"}
+            </span>
+          ) : isUser ? (
             <p className="leading-relaxed break-words whitespace-pre-wrap">
               {content}
             </p>
@@ -380,7 +368,7 @@ export const ChatMessage = memo(function ChatMessage({
                 {isStreaming && (
                   <span
                     aria-hidden="true"
-                    className="bg-primary ml-0.5 inline-block h-4 w-0.5 animate-pulse rounded-full align-middle"
+                    className="ml-0.5 inline-block h-4 w-0.5 rounded-full bg-indigo-500 align-middle motion-safe:animate-pulse"
                   />
                 )}
               </div>
@@ -389,22 +377,31 @@ export const ChatMessage = memo(function ChatMessage({
         </div>
 
         {/* Sources */}
-        {dedupedFiles.length > 0 && (
+        {sources.length > 0 && (
           <TooltipProvider>
-            <div className="flex flex-wrap items-center gap-1.5 px-1 pt-0.5">
-              <span className="text-muted-foreground text-[11px] font-medium">
-                Sources:
+            <div className="border-border/70 mt-2 flex w-full flex-wrap items-center gap-2 border-t pt-3">
+              <span className="text-muted-foreground mr-1 text-xs font-medium">
+                Sources
               </span>
-              {visibleFiles.map((file) => (
-                <CitationBadge key={file} file={file} projectId={projectId} />
+              {visibleFiles.map(({ file, label }) => (
+                <CitationBadge
+                  key={file}
+                  file={file}
+                  label={label}
+                  projectId={projectId}
+                />
               ))}
-              {hiddenCount > 0 && (
+              {sources.length > INITIAL_VISIBLE_CITATIONS && (
                 <button
                   type="button"
-                  onClick={() => setShowAllCitations(true)}
+                  aria-expanded={showAllCitations}
+                  onClick={() => setShowAllCitations(!showAllCitations)}
                   className="text-muted-foreground hover:text-foreground inline-flex cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] transition-colors"
                 >
-                  <ChevronDown className="h-3 w-3" />+{hiddenCount} more
+                  <ChevronDown
+                    className={cn("h-3 w-3", showAllCitations && "rotate-180")}
+                  />
+                  {showAllCitations ? "Show fewer" : `+${hiddenCount} more`}
                 </button>
               )}
             </div>

@@ -226,6 +226,41 @@ export const chatRouter = createTRPCRouter({
       };
     }),
 
+  // Fetch just the distinct paths for long conversations. Opening the
+  // sources panel should not load every page of Markdown into the client.
+  getSources: protectedProcedure
+    .input(z.object({ chatId: z.uuid() }))
+    .query(async ({ ctx, input }) => {
+      const [chat] = await db
+        .select({
+          paths: sql<string[]>`(
+            SELECT coalesce(jsonb_agg(DISTINCT source.path), '[]'::jsonb)
+            FROM ${chatMessages}
+            CROSS JOIN LATERAL jsonb_array_elements_text(
+              CASE WHEN jsonb_typeof(${chatMessages.relatedFiles}) = 'array'
+                THEN ${chatMessages.relatedFiles} ELSE '[]'::jsonb END
+            ) AS source(path)
+            WHERE ${chatMessages.chatId} = ${input.chatId}
+              AND ${chatMessages.role} = 'assistant'
+              AND source.path IS NOT NULL
+          )`,
+        })
+        .from(projectChats)
+        .where(
+          and(
+            eq(projectChats.id, input.chatId),
+            eq(projectChats.userId, ctx.userId),
+            eq(projectChats.type, "project"),
+          ),
+        )
+        .limit(1);
+
+      if (!chat) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Chat not found" });
+      }
+      return chat.paths;
+    }),
+
   getTitle: protectedProcedure
     .input(z.object({ chatId: z.uuid() }))
     .query(async ({ input, ctx }) => {

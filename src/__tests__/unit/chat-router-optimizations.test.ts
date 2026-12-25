@@ -8,6 +8,7 @@ const USER_ID = "user_1";
 
 interface RecordedQuery {
   fields: Record<string, unknown> | undefined;
+  where?: SQL;
   leftJoins: unknown[];
   from: unknown;
 }
@@ -32,7 +33,10 @@ function makeChain(fields?: Record<string, unknown>) {
       entry.leftJoins.push(target);
       return chain;
     },
-    where: () => chain,
+    where: (condition: SQL) => {
+      entry.where = condition;
+      return chain;
+    },
     orderBy: () => chain,
     limit: () => Promise.resolve(rows),
   };
@@ -111,6 +115,28 @@ describe("chat router backend optimizations", () => {
     expect(item).not.toHaveProperty("userId");
     expect(item).not.toHaveProperty("createdAt");
     expect(item).not.toHaveProperty("embeddingStatus");
+  });
+
+  it("chat.getSources restricts paths to the caller's project chat and excludes message bodies", async () => {
+    mockResponses = [[{ paths: ["src/index.ts", "package.json"] }]];
+    expect(await caller.getSources({ chatId: CHAT_ID })).toEqual([
+      "src/index.ts",
+      "package.json",
+    ]);
+    expect(queries).toHaveLength(1);
+    const dialect = new PgDialect();
+    const scope = dialect.sqlToQuery(queries[0].where!);
+    expect(scope.params).toEqual([CHAT_ID, USER_ID, "project"]);
+    const paths = dialect.sqlToQuery(queries[0].fields?.paths as SQL);
+    expect(paths.sql).toContain("jsonb_agg(DISTINCT");
+    expect(paths.sql).toContain("'assistant'");
+    expect(paths.sql).not.toContain("content");
+    expect(paths.params).toEqual([CHAT_ID]);
+
+    mockResponses = [[]];
+    await expect(caller.getSources({ chatId: CHAT_ID })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
   });
 
   it("chat.getTitle returns only { id, title } and throws NOT_FOUND when missing", async () => {

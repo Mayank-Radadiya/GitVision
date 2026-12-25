@@ -9,20 +9,34 @@
 const PENDING_PROMPT_PREFIX = "gitvision:pending-chat-prompt:";
 const LAST_PROJECT_KEY = "gitvision:last-chat-project-id";
 
-export function stashPendingChatPrompt(chatId: string, prompt: string): boolean {
+// Preserve a full prompt across client-side navigation if tab storage is
+// blocked or full. Never put repository code in the URL or server logs.
+let fallback: { chatId: string; prompt: string } | null = null;
+
+export function stashPendingChatPrompt(
+  chatId: string,
+  prompt: string,
+): boolean {
   if (typeof window === "undefined") return false;
   const trimmed = prompt.trim();
   if (!trimmed) return false;
   try {
+    fallback = null;
     window.sessionStorage.setItem(`${PENDING_PROMPT_PREFIX}${chatId}`, trimmed);
     return true;
   } catch {
-    return false;
+    fallback = { chatId, prompt: trimmed };
+    return true;
   }
 }
 
 export function consumePendingChatPrompt(chatId: string): string | null {
   if (typeof window === "undefined") return null;
+  if (fallback?.chatId === chatId) {
+    const { prompt } = fallback;
+    fallback = null;
+    return prompt;
+  }
   const key = `${PENDING_PROMPT_PREFIX}${chatId}`;
   try {
     const value = window.sessionStorage.getItem(key);

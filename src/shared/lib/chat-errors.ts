@@ -16,6 +16,7 @@ export type ChatErrorCode =
   | "rate_limited"
   | "out_of_credits"
   | "project_not_found"
+  | "project_not_ready"
   | "chat_not_found"
   | "timeout"
   | "model_error"
@@ -57,6 +58,11 @@ export const CHAT_ERROR_META: Record<
     title: "Out of credits",
     message: "You're out of credits. Please top up to continue chatting.",
     retryable: false,
+  },
+  project_not_ready: {
+    title: "Repository not ready",
+    message: "Try again once indexing finishes. No credit was used.",
+    retryable: true,
   },
   project_not_found: {
     title: "Project unavailable",

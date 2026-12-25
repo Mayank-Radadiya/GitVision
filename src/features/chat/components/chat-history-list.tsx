@@ -9,14 +9,15 @@ import {
   MessageSquare,
   RotateCcw,
   Search,
-  Sparkles,
+  MessagesSquare,
+  ListFilter,
   X,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { trpc } from "@/src/lib/trpc/client";
 import { Input } from "@/src/shared/components/ui/input";
 import { Button } from "@/src/shared/components/ui/button";
-import { Badge } from "@/src/shared/components/ui/badge";
+
 import { Skeleton } from "@/src/shared/components/ui/skeleton";
 import { cn } from "@/shared/lib/utils";
 import { ChatActionsMenu } from "./chat-actions-menu";
@@ -37,7 +38,7 @@ export interface HistoryChatItem {
   updatedAt: Date | string;
 }
 
-interface ChatHistoryListProps {
+export interface ChatHistoryListProps {
   activeChatId?: string;
   initialChats?: HistoryChatItem[];
   initialNextCursor?: string | null;
@@ -335,11 +336,7 @@ export const ChatHistoryList = memo(function ChatHistoryList({
           onChange={(e) => setSearchInput(e.target.value)}
           onFocus={() => setSearchFocused(true)}
           onBlur={() => setSearchFocused(false)}
-          placeholder={
-            compact
-              ? "Search chats or messages..."
-              : "Search titles, projects, or messages..."
-          }
+          placeholder="Search conversations"
           aria-label="Search conversations"
           className="h-9 rounded-lg pr-8 pl-8 text-xs transition-colors sm:text-sm dark:border-white/[0.08] dark:bg-[#1e1e24]/80 dark:placeholder:text-zinc-500"
         />
@@ -369,7 +366,7 @@ export const ChatHistoryList = memo(function ChatHistoryList({
         <div
           role="group"
           aria-label="Filter conversations by mode"
-          className="bg-muted/60 inline-flex items-center rounded-lg p-0.5 dark:bg-[#1e1e24]/90"
+          className="bg-muted flex flex-1 items-center justify-between rounded-lg p-0.5 dark:bg-[#1e1e24]/90"
         >
           {(
             [
@@ -387,9 +384,9 @@ export const ChatHistoryList = memo(function ChatHistoryList({
                 if (tab.id === "general") setProjectFilter("all");
               }}
               className={cn(
-                "cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors duration-150 ease-out",
+                "cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium transition-colors duration-150 ease-out",
                 typeFilter === tab.id
-                  ? "bg-background text-foreground shadow-2xs dark:bg-blue-500/15 dark:text-blue-300"
+                  ? "bg-background text-foreground shadow-2xs dark:bg-indigo-500/15 dark:text-indigo-300"
                   : "text-muted-foreground hover:text-foreground dark:text-zinc-400 dark:hover:text-zinc-200",
               )}
             >
@@ -399,19 +396,43 @@ export const ChatHistoryList = memo(function ChatHistoryList({
         </div>
 
         {projects.length > 0 && typeFilter !== "general" && (
-          <select
-            value={projectFilter}
-            onChange={(e) => setProjectFilter(e.target.value)}
-            aria-label="Filter by project"
-            className="border-border bg-card text-foreground ml-auto h-7 max-w-[148px] min-w-0 truncate rounded-lg border px-2 text-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30 dark:border-white/[0.08] dark:bg-[#1e1e24] dark:text-zinc-200"
+          <div className="relative">
+            <ListFilter
+              aria-hidden
+              className={cn(
+                "pointer-events-none absolute top-2 left-2 size-4",
+                projectFilter !== "all" && "text-indigo-500",
+              )}
+            />
+            <select
+              value={projectFilter}
+              onChange={(e) => setProjectFilter(e.target.value)}
+              aria-label="Filter by project"
+              title="Filter by project"
+              className="[&>option]:bg-card [&>option]:text-foreground size-8 cursor-pointer appearance-none rounded-lg border bg-transparent text-transparent outline-none hover:border-indigo-400 focus-visible:ring-2 focus-visible:ring-indigo-500"
+            >
+              <option value="all">All projects</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {projectFilter !== "all" && (
+          <button
+            type="button"
+            aria-label="Remove project filter"
+            onClick={() => setProjectFilter("all")}
+            className="flex max-w-full items-center gap-2 rounded-lg bg-indigo-500/10 px-2 py-1 text-xs text-indigo-700 dark:text-indigo-300"
           >
-            <option value="all">All projects</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+            <span className="truncate">
+              {projects.find((p) => p.id === projectFilter)?.name ??
+                "Selected project"}
+            </span>
+            <X className="size-3.5 shrink-0" />
+          </button>
         )}
       </div>
 
@@ -448,7 +469,7 @@ export const ChatHistoryList = memo(function ChatHistoryList({
             </Button>
           </div>
         ) : items.length === 0 ? (
-          <div className="border-border bg-muted/20 flex flex-col items-center gap-1.5 rounded-xl border border-dashed px-4 py-8 text-center dark:border-white/[0.08] dark:bg-[#1e1e24]/25">
+          <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
             <MessageSquare className="text-muted-foreground/50 h-5 w-5" />
             <p className="text-foreground text-xs font-medium">
               {hasFilters ? "No matching conversations" : "No chats yet"}
@@ -456,7 +477,7 @@ export const ChatHistoryList = memo(function ChatHistoryList({
             <p className="text-muted-foreground text-[11px]">
               {hasFilters
                 ? "Try clearing your search or filters."
-                : "Start a codebase or general chat to see it here."}
+                : "Your first conversation will appear here."}
             </p>
             {hasFilters && (
               <Button
@@ -468,7 +489,7 @@ export const ChatHistoryList = memo(function ChatHistoryList({
                   setTypeFilter("all");
                   setProjectFilter("all");
                 }}
-                className="mt-1 h-7 cursor-pointer text-xs text-blue-500 hover:text-blue-400"
+                className="mt-1 h-7 cursor-pointer text-xs text-indigo-500 hover:text-indigo-400"
               >
                 Clear filters
               </Button>
@@ -483,7 +504,7 @@ export const ChatHistoryList = memo(function ChatHistoryList({
             >
               <h3
                 suppressHydrationWarning
-                className="text-muted-foreground px-2 pt-1 pb-0.5 text-[10px] font-semibold tracking-wider uppercase dark:text-zinc-500"
+                className="text-muted-foreground px-2 pt-1 pb-0.5 text-xs font-medium dark:text-zinc-400"
               >
                 {group.label}
               </h3>
@@ -503,11 +524,11 @@ export const ChatHistoryList = memo(function ChatHistoryList({
                     key={chat.id}
                     aria-busy={pendingDeleteIds.has(chat.id) || undefined}
                     className={cn(
-                      "group flex items-start gap-1 rounded-xl border px-2 py-2 transition-[background-color,border-color,opacity] duration-150 ease-out",
+                      "group flex items-start gap-1 rounded-xl border px-1.5 py-2.5 transition-[background-color,border-color,opacity] duration-150 ease-out",
                       pendingDeleteIds.has(chat.id) && "opacity-50",
                       isActive
-                        ? "border-blue-500/25 bg-blue-500/[0.08] dark:border-blue-400/25 dark:bg-blue-500/[0.1]"
-                        : "hover:bg-muted/60 border-transparent dark:hover:bg-[#1e1e24]/80",
+                        ? "border-transparent bg-indigo-100/80 dark:bg-indigo-400/15"
+                        : "border-transparent hover:bg-white dark:hover:bg-[#1e1e24]/80",
                     )}
                   >
                     <Link
@@ -515,25 +536,25 @@ export const ChatHistoryList = memo(function ChatHistoryList({
                       aria-label={`Open chat ${chat.title}`}
                       aria-current={isActive ? "page" : undefined}
                       onClick={() => onNavigate?.()}
-                      className="flex min-w-0 flex-1 items-start gap-2.5 rounded-lg px-1 py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                      className="flex min-w-0 flex-1 items-start gap-2.5 rounded-lg px-1 py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
                     >
                       <div
                         className={cn(
-                          "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
+                          "mt-0.5 flex size-4 shrink-0 items-center justify-center",
                           chat.type === "project"
-                            ? "bg-blue-500/10 text-blue-500 dark:text-blue-400"
-                            : "bg-muted text-muted-foreground dark:bg-white/[0.06] dark:text-zinc-400",
+                            ? "text-indigo-500 dark:text-indigo-400"
+                            : "text-muted-foreground dark:text-zinc-400",
                         )}
                       >
                         {chat.type === "project" ? (
                           <FolderGit2 className="h-3.5 w-3.5" />
                         ) : (
-                          <Sparkles className="h-3.5 w-3.5" />
+                          <MessagesSquare className="h-3.5 w-3.5" />
                         )}
                       </div>
 
                       <div className="min-w-0 flex-1 space-y-1">
-                        <p className="text-foreground truncate text-xs font-medium sm:text-[13px]">
+                        <p className="text-foreground line-clamp-2 text-[13px] leading-5 font-medium [overflow-wrap:anywhere]">
                           {chat.title}
                         </p>
 
@@ -543,30 +564,25 @@ export const ChatHistoryList = memo(function ChatHistoryList({
                           </p>
                         )}
 
-                        <div className="text-muted-foreground flex flex-wrap items-center gap-1.5 text-[11px] dark:text-zinc-500">
-                          {resolvedProjectName && (
-                            <Badge
-                              variant="outline"
-                              className="border-border max-w-[132px] truncate rounded-md px-1.5 py-0 font-mono text-[10px] font-normal dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-zinc-400"
-                            >
-                              {resolvedProjectName}
-                            </Badge>
-                          )}
-                          {typeof chat.messageCount === "number" &&
-                            chat.messageCount > 0 && (
-                              <span className="tabular-nums">
-                                {chat.messageCount}{" "}
-                                {chat.messageCount === 1 ? "msg" : "msgs"}
-                              </span>
-                            )}
+                        <div className="text-muted-foreground flex min-w-0 items-center gap-2 pt-0.5 text-[11px]">
                           <span
+                            className="truncate"
+                            title={resolvedProjectName ?? undefined}
+                          >
+                            {resolvedProjectName ||
+                              (chat.messageCount
+                                ? `${chat.messageCount} ${chat.messageCount === 1 ? "message" : "messages"}`
+                                : "General")}
+                          </span>
+                          <time
                             suppressHydrationWarning
-                            className="ml-auto shrink-0 text-[10px] tabular-nums"
+                            dateTime={new Date(chat.updatedAt).toISOString()}
+                            className="ml-auto shrink-0 tabular-nums"
                           >
                             {formatDistanceToNow(new Date(chat.updatedAt), {
                               addSuffix: true,
                             })}
-                          </span>
+                          </time>
                         </div>
                       </div>
                     </Link>
@@ -649,7 +665,10 @@ export const ChatHistoryList = memo(function ChatHistoryList({
         )}
 
         {loadingMore && (
-          <div className="space-y-1.5 pt-1" aria-label="Loading more conversations">
+          <div
+            className="space-y-1.5 pt-1"
+            aria-label="Loading more conversations"
+          >
             {[1, 2].map((i) => (
               <Skeleton
                 key={i}

@@ -37,7 +37,13 @@ let executeStream:
 
 const WRITER = { write: () => {}, merge: () => {} };
 
-const ownedProject = { id: "p1", ownerId: "user_1", projectName: "proj" };
+const ownedProject = {
+  id: "p1",
+  ownerId: "user_1",
+  projectName: "proj",
+  embeddingStatus: "completed",
+  estimatedTokens: 1200,
+};
 
 // `project_chats.id` and `projects.id` are uuid columns, so the fixtures have
 // to be real uuids for the request to get past /api/chat's schema validation
@@ -192,8 +198,12 @@ vi.mock("@/src/features/rag/services/vector-search", () => ({
   formatRetrievedContext: () => "",
   getProjectContext: async () => ({ context: "", relatedFiles: [] }),
   reRankResults: () => [],
-  isSmallProject: () => false,
-  getAllProjectFilesForContext: async () => [],
+  isSmallProject: () => true,
+  getAllProjectFilesWithSources: async () => ({
+    context: "export const value = 1;",
+    relatedFiles: ["src/index.ts"],
+    truncated: false,
+  }),
 }));
 
 vi.mock("@/src/features/rag/services/rag/query-classifier", () => ({

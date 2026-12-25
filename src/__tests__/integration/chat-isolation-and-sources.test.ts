@@ -273,6 +273,27 @@ describe("/api/chat isolation, credit ordering, and small-project sources", () =
     expect(calls).not.toContain("insert-message");
   });
 
+  it.each(["pending", "processing", "failed"])(
+    "does not spend a credit or write a turn for a %s index",
+    async (status) => {
+      mockEmbeddingStatus = status;
+      const res = await POST(
+        new Request("http://localhost/api/chat", {
+          method: "POST",
+          body: JSON.stringify({
+            mode: "project",
+            projectId: PROJECT_A,
+            chatId: CHAT_ID,
+            messages: [{ role: "user", content: "Where is the router?" }],
+          }),
+        }),
+      );
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: "project_not_ready" });
+      expect(calls).toEqual([]);
+    },
+  );
+
   it("returns 402 without inserting an orphaned user message when out of credits", async () => {
     mockCreditAvailable = false;
 
@@ -391,7 +412,8 @@ describe("/api/chat isolation, credit ordering, and small-project sources", () =
     expect(calls).toContain("refund");
   });
 
-  it("emits data-sources on the small-project full-context dump path", async () => {
+  it.each(["completed", "partial"])("emits data-sources for a %s small-project index", async (status) => {
+    mockEmbeddingStatus = status;
     const res = await POST(
       new Request("http://localhost/api/chat", {
         method: "POST",
