@@ -9,6 +9,11 @@ import { ChatMark } from "./chat-identity";
 import { CodeBlock } from "./code-block";
 import { Badge } from "@/src/shared/components/ui/badge";
 import {
+  resolveSourceCitation,
+  safeSourcePaths,
+  sourceCitationHref,
+} from "../lib/citations";
+import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -30,6 +35,11 @@ const INITIAL_VISIBLE_CITATIONS = 6;
 // Context lets module-hoisted MARKDOWN_COMPONENTS pass the streaming flag into
 // CodeBlock without changing component identity (no unmount/remount flicker).
 const StreamingMessageContext = createContext(false);
+const CitationContext = createContext<{
+  projectId?: string | null;
+  files: string[];
+}>({ files: [] });
+const InsideMarkdownLinkContext = createContext(false);
 
 function MarkdownCode({
   className,
@@ -37,11 +47,28 @@ function MarkdownCode({
   ...props
 }: React.HTMLAttributes<HTMLElement>) {
   const isStreaming = useContext(StreamingMessageContext);
+  const { projectId, files } = useContext(CitationContext);
+  const insideLink = useContext(InsideMarkdownLinkContext);
   const match = /language-([\w.+#-]+)/.exec(className || "");
   const hasNewline = typeof children === "string" && children.includes("\n");
   const isInline = !match && !className && !hasNewline;
 
   if (isInline) {
+    const citation =
+      !insideLink && projectId && typeof children === "string"
+        ? resolveSourceCitation(children, files)
+        : null;
+    if (citation && projectId) {
+      return (
+        <Link
+          href={sourceCitationHref(projectId, citation)}
+          className="text-primary focus-visible:ring-ring rounded font-mono text-[12.5px] underline underline-offset-2 focus-visible:ring-2"
+          aria-label={`View ${children} in code viewer`}
+        >
+          {children}
+        </Link>
+      );
+    }
     return (
       <code
         className="border-border bg-muted text-foreground rounded-md border px-1.5 py-0.5 font-mono text-[12.5px] dark:border-white/[0.08] dark:bg-[#1e1e24]"
@@ -128,21 +155,7 @@ const MARKDOWN_COMPONENTS: Components = {
       <strong className="text-foreground font-semibold">{children}</strong>
     );
   },
-  a({ children, href }) {
-    if (!isSafeHref(href)) {
-      return <span className="underline">{children}</span>;
-    }
-    return (
-      <a
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="text-primary decoration-primary/40 hover:decoration-primary underline underline-offset-2 transition-colors"
-      >
-        {children}
-      </a>
-    );
-  },
+  a: MarkdownLink,
   hr() {
     return <hr className="border-border my-4" />;
   },
@@ -169,8 +182,38 @@ const MARKDOWN_COMPONENTS: Components = {
   },
 };
 
+function MarkdownLink({ children, href }: React.ComponentProps<"a">) {
+  const { projectId, files } = useContext(CitationContext);
+  const citation =
+    href && projectId ? resolveSourceCitation(href, files) : null;
+  if (citation && projectId)
+    return (
+      <InsideMarkdownLinkContext.Provider value={true}>
+        <Link
+          href={sourceCitationHref(projectId, citation)}
+          className="text-primary focus-visible:ring-ring rounded underline underline-offset-2 focus-visible:ring-2"
+        >
+          {children}
+        </Link>
+      </InsideMarkdownLinkContext.Provider>
+    );
+  if (!isSafeHref(href)) return <span className="underline">{children}</span>;
+  return (
+    <InsideMarkdownLinkContext.Provider value={true}>
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-primary decoration-primary/40 hover:decoration-primary underline underline-offset-2 transition-colors"
+      >
+        {children}
+      </a>
+    </InsideMarkdownLinkContext.Provider>
+  );
+}
+
 function isSafeHref(href: string | undefined): href is string {
-  if (!href) return false;
+  if (!href || !/^(https?:\/\/|mailto:)/i.test(href)) return false;
   try {
     const parsed = new URL(href, "https://example.com");
     return (
@@ -186,9 +229,7 @@ function isSafeHref(href: string | undefined): href is string {
 // Show the path for ambiguous basenames, including collisions with sources
 // behind "Show more". Keep the original path for the code viewer.
 function labelSources(files: string[] = []) {
-  const paths = [
-    ...new Set(files.filter((file) => typeof file === "string" && file)),
-  ];
+  const paths = [...safeSourcePaths(files)];
   const names = new Map<string, number>();
   const sources = paths.map((file) => {
     const name = file.slice(file.lastIndexOf("/") + 1);
@@ -234,7 +275,7 @@ function CitationBadge({
       <TooltipTrigger asChild>
         {projectId ? (
           <Link
-            href={`/code-viewer/${projectId}?file=${encodeURIComponent(file)}`}
+            href={sourceCitationHref(projectId, { file })}
             className="inline-flex max-w-full min-w-0 rounded-lg focus-visible:ring-2 focus-visible:ring-indigo-500"
             aria-label={`View ${file} in code viewer`}
           >
@@ -263,6 +304,10 @@ export const ChatMessage = memo(function ChatMessage({
   const [showAllCitations, setShowAllCitations] = useState(false);
   const isUser = role === "user";
   const sources = useMemo(() => labelSources(relatedFiles), [relatedFiles]);
+  const citationContext = useMemo(
+    () => ({ projectId, files: sources.map((source) => source.file) }),
+    [projectId, sources],
+  );
 
   const handleCopy = async () => {
     try {
@@ -361,17 +406,19 @@ export const ChatMessage = memo(function ChatMessage({
             </p>
           ) : (
             <StreamingMessageContext.Provider value={Boolean(isStreaming)}>
-              <div className="chat-markdown max-w-none min-w-0">
-                <ReactMarkdown components={MARKDOWN_COMPONENTS}>
-                  {content}
-                </ReactMarkdown>
-                {isStreaming && (
-                  <span
-                    aria-hidden="true"
-                    className="ml-0.5 inline-block h-4 w-0.5 rounded-full bg-indigo-500 align-middle motion-safe:animate-pulse"
-                  />
-                )}
-              </div>
+              <CitationContext.Provider value={citationContext}>
+                <div className="chat-markdown max-w-none min-w-0">
+                  <ReactMarkdown components={MARKDOWN_COMPONENTS}>
+                    {content}
+                  </ReactMarkdown>
+                  {isStreaming && (
+                    <span
+                      aria-hidden="true"
+                      className="ml-0.5 inline-block h-4 w-0.5 rounded-full bg-indigo-500 align-middle motion-safe:animate-pulse"
+                    />
+                  )}
+                </div>
+              </CitationContext.Provider>
             </StreamingMessageContext.Provider>
           )}
         </div>

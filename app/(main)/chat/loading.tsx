@@ -5,7 +5,7 @@ export default function Loading() {
     <div
       role="status"
       aria-label="Loading chat"
-      className="bg-background flex h-dvh overflow-hidden dark:bg-[#0f0f12]"
+      className="bg-background flex h-[var(--app-viewport-height,100dvh)] overflow-hidden dark:bg-[#0f0f12]"
     >
       <div className="border-border hidden w-72 shrink-0 flex-col gap-4 border-r bg-[#f5f7fb] p-4 xl:flex dark:border-white/[0.07] dark:bg-[#15151a]">
         <Skeleton className="h-8 w-36 rounded-lg" />

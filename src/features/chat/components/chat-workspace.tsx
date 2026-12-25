@@ -51,7 +51,7 @@ export function ChatWorkspace({
   );
 
   return (
-    <div className="bg-background flex h-dvh min-w-0 overflow-hidden dark:bg-[#0f0f12]">
+    <div className="bg-background flex h-[var(--app-viewport-height,100dvh)] min-w-0 overflow-hidden dark:bg-[#0f0f12]">
       {desktop && expanded && (
         <aside
           aria-label="Conversation history"
@@ -69,7 +69,7 @@ export function ChatWorkspace({
       <div className="flex min-w-0 flex-1 flex-col">
         <header
           className={cn(
-            "flex min-h-15 shrink-0 items-center gap-1.5 px-2 py-2.5 pl-14 sm:gap-2 md:px-5",
+            "flex min-h-15 shrink-0 items-center gap-1.5 px-3 py-2.5 sm:gap-2 md:px-5",
             header && "border-border border-b dark:border-white/[0.07]",
           )}
         >

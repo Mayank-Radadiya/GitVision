@@ -7,7 +7,12 @@ import {
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { auth } from "@clerk/nextjs/server";
 import { db } from "@/db";
-import { projectChats, chatMessages, projectFiles } from "@/db/schema";
+import {
+  projectChats,
+  chatMessages,
+  projectFiles,
+  usersTable,
+} from "@/db/schema";
 import { eq, and, desc, inArray } from "drizzle-orm";
 import { assertProjectOwnership, ProjectAccessError } from "@/src/lib/guards";
 import { enforceLimits } from "@/src/lib/rate-limit";
@@ -22,7 +27,11 @@ import {
   fenceContext,
   UNTRUSTED_DATA_DELIMITER,
 } from "@/src/lib/llm/context-fence";
-import { categorizeModelError, CHAT_ERROR_META } from "@/src/shared/lib/chat-errors";
+import {
+  categorizeModelError,
+  CHAT_ERROR_META,
+  isChatAccountForeignKeyError,
+} from "@/src/shared/lib/chat-errors";
 import {
   searchSimilarCode,
   searchSimilarCodeInFile,
@@ -181,7 +190,10 @@ async function retrieveContext(
           const smallFiles = ctx.files.filter((f) => f.content.length <= 8000);
           const largeFiles = ctx.files.filter((f) => f.content.length > 8000);
           const perFileBudget = maxContextTokens
-            ? Math.max(2000, Math.floor(maxContextTokens / Math.max(1, ctx.files.length)))
+            ? Math.max(
+                2000,
+                Math.floor(maxContextTokens / Math.max(1, ctx.files.length)),
+              )
             : undefined;
 
           const sections: string[] = [];
@@ -305,6 +317,8 @@ function rankDumpCitations(
 export const maxDuration = 300;
 
 export async function POST(req: Request) {
+  let activeCharge: Awaited<ReturnType<typeof openCharge>> = null;
+  let removeAbortListener = () => {};
   const requestId = req.headers.get("x-request-id") ?? crypto.randomUUID();
   const tracer = new RequestTracer(requestId);
   const budget = computeBudget(
@@ -388,7 +402,8 @@ export async function POST(req: Request) {
       );
     }
 
-    const { messages, chatId, projectId, mode, trigger, filePath, lineRange } = parsed.data;
+    const { messages, chatId, projectId, mode, trigger, filePath, lineRange } =
+      parsed.data;
     const isRegenerate = trigger === "regenerate-message";
     const normalizedMessages = normalizeMessagesForModel(messages);
     const includeHistoryInPrompt = normalizedMessages.length <= 1;
@@ -445,8 +460,7 @@ export async function POST(req: Request) {
         .where(eq(projectChats.id, chatId))
         .limit(1);
 
-      const typeMismatch =
-        chat?.type !== undefined && chat.type !== mode;
+      const typeMismatch = chat?.type !== undefined && chat.type !== mode;
       const projectMismatch =
         mode === "project" &&
         chat?.projectId !== undefined &&
@@ -472,7 +486,10 @@ export async function POST(req: Request) {
 
     // Recheck after both ownership checks. A re-index can start between
     // opening the chat and sending a question, even with a cached ready state.
-    if (projectInfo && !isSearchableIndexingStatus(projectInfo.embeddingStatus)) {
+    if (
+      projectInfo &&
+      !isSearchableIndexingStatus(projectInfo.embeddingStatus)
+    ) {
       return Response.json(
         {
           code: "project_not_ready",
@@ -484,11 +501,38 @@ export async function POST(req: Request) {
 
     // Enforce the credit budget BEFORE inserting the user message so an
     // out-of-credits 402 never leaves an orphaned user turn in the history.
+    if (req.signal.aborted) {
+      return Response.json({ code: "aborted" }, { status: 499 });
+    }
     const charge = await openCharge(userId, CHAT_TURN_COST, "chat_turn");
+    activeCharge = charge;
     if (charge === null) {
+      // A missing account and an empty balance both make the atomic charge
+      // return null. Distinguish webhook lag without granting credits here.
+      // An owned chat already proves the account FK exists. Only legacy or
+      // sessionless callers need an additional account lookup.
+      if (!chatId) {
+        const [account] = await db
+          .select({ id: usersTable.id })
+          .from(usersTable)
+          .where(eq(usersTable.id, userId))
+          .limit(1);
+        if (!account) {
+          return Response.json(
+            {
+              code: "account_not_ready",
+              error: CHAT_ERROR_META.account_not_ready.message,
+            },
+            {
+              status: 409,
+              headers: { "x-request-id": requestId, "Retry-After": "3" },
+            },
+          );
+        }
+      }
       return new Response(
         JSON.stringify({
-          error: "You're out of credits. Please top up to continue chatting.",
+          error: CHAT_ERROR_META.out_of_credits.message,
           code: "out_of_credits",
         }),
         {
@@ -501,6 +545,14 @@ export async function POST(req: Request) {
       );
     }
 
+    const onRequestAbort = () => {
+      void charge.refund();
+    };
+    req.signal.addEventListener("abort", onRequestAbort, { once: true });
+    removeAbortListener = () =>
+      req.signal.removeEventListener("abort", onRequestAbort);
+    if (req.signal.aborted) onRequestAbort();
+
     // Load strictly-prior conversation history before persisting the new user
     // turn so turn 1 never triggers a redundant query rewrite and follow-ups
     // never duplicate the current message.
@@ -512,7 +564,9 @@ export async function POST(req: Request) {
             chatId,
             6,
             budget.history,
-            isRegenerate ? { excludeLatestUserContent: userMessage } : undefined,
+            isRegenerate
+              ? { excludeLatestUserContent: userMessage }
+              : undefined,
           ),
         );
       } catch (historyError) {
@@ -572,7 +626,8 @@ export async function POST(req: Request) {
     }
 
     // Project metadata was already read by `assertProjectOwnership` above.
-    let activeRetrievalPath: "rag" | "small-dump" | "not-indexed" = "not-indexed";
+    let activeRetrievalPath: "rag" | "small-dump" | "not-indexed" =
+      "not-indexed";
 
     // The credit is charged before the model runs, so a turn that never
     // produces an answer — provider error, timeout, user navigating away —
@@ -582,6 +637,7 @@ export async function POST(req: Request) {
     // keys it so the guarantee outlives this process.
 
     const handleStreamError = (error: unknown): string => {
+      removeAbortListener();
       if (req.signal.aborted) {
         void charge.refund();
         return JSON.stringify({ code: "aborted", message: "" });
@@ -595,312 +651,380 @@ export async function POST(req: Request) {
     const stream = createUIMessageStream({
       onError: handleStreamError,
       async execute({ writer }) {
-        let systemPrompt = SYSTEM_PROMPT_GENERAL;
-        let relatedFiles: string[] = [];
+        try {
+          let systemPrompt = SYSTEM_PROMPT_GENERAL;
+          let relatedFiles: string[] = [];
 
-        if (mode === "project" && projectId && projectInfo) {
-          try {
-            const isPartial = projectInfo.embeddingStatus === "partial";
+          if (mode === "project" && projectId && projectInfo) {
+            try {
+              const isPartial = projectInfo.embeddingStatus === "partial";
 
-            if (isSmallProject(projectInfo.estimatedTokens)) {
-              writer.write({
-                type: "data-status",
-                data: { type: "status", value: "searching" },
-                transient: true,
-              });
+              if (isSmallProject(projectInfo.estimatedTokens)) {
+                writer.write({
+                  type: "data-status",
+                  data: { type: "status", value: "searching" },
+                  transient: true,
+                });
 
-              const dump = await tracer.timeStage("small_dump", () =>
-                getAllProjectFilesWithSources(projectId, budget.context),
-              );
-              // If the full dump overflowed `budget.context` (e.g. a repo
-              // between 32K and 150K tokens), fall through to hybrid RAG so
-              // larger core source files are never silently dropped.
-              if (!dump.truncated) {
-                activeRetrievalPath = "small-dump";
-                relatedFiles = rankDumpCitations(
-                  dump.relatedFiles,
-                  userMessage,
-                  12,
+                const dump = await tracer.timeStage("small_dump", () =>
+                  getAllProjectFilesWithSources(projectId, budget.context),
                 );
-                systemPrompt = buildSmallProjectSystemPrompt(
-                  projectInfo.projectName,
-                  dump.context,
-                  priorConversationHistory,
-                  { isPartial, includeHistoryInPrompt },
-                );
-              } else {
-                logger.info(
-                  `[RAG] Small-project dump truncated at token budget for ${projectId}; falling back to hybrid RAG`,
-                );
+                // If the full dump overflowed `budget.context` (e.g. a repo
+                // between 32K and 150K tokens), fall through to hybrid RAG so
+                // larger core source files are never silently dropped.
+                if (!dump.truncated) {
+                  activeRetrievalPath = "small-dump";
+                  relatedFiles = rankDumpCitations(
+                    dump.relatedFiles,
+                    userMessage,
+                    12,
+                  );
+                  systemPrompt = buildSmallProjectSystemPrompt(
+                    projectInfo.projectName,
+                    dump.context,
+                    priorConversationHistory,
+                    { isPartial, includeHistoryInPrompt },
+                  );
+                } else {
+                  logger.info(
+                    `[RAG] Small-project dump truncated at token budget for ${projectId}; falling back to hybrid RAG`,
+                  );
+                }
               }
-            }
 
-            if (activeRetrievalPath !== "small-dump") {
-              activeRetrievalPath = "rag";
-              writer.write({
-                type: "data-status",
-                data: { type: "status", value: "rewriting" },
-                transient: true,
-              });
+              if (activeRetrievalPath !== "small-dump") {
+                activeRetrievalPath = "rag";
+                writer.write({
+                  type: "data-status",
+                  data: { type: "status", value: "rewriting" },
+                  transient: true,
+                });
 
-              const standaloneQuery = await tracer.timeStage(
-                "rewrite",
-                () =>
+                const standaloneQuery = await tracer.timeStage("rewrite", () =>
                   rewriteQueryForRetrieval(
                     userMessage,
                     priorConversationHistory,
                     chatId,
                     req.signal,
                   ),
-              );
+                );
 
-              writer.write({
-                type: "data-status",
-                data: { type: "status", value: "searching" },
-                transient: true,
-              });
+                writer.write({
+                  type: "data-status",
+                  data: { type: "status", value: "searching" },
+                  transient: true,
+                });
 
-              const [{ context, relatedFiles: files }, projectStats] =
-                await Promise.all([
-                  tracer.timeStage("retrieve", () =>
-                    retrieveContext(
-                      projectId,
-                      userMessage,
-                      standaloneQuery,
-                      budget.context,
+                const [{ context, relatedFiles: files }, projectStats] =
+                  await Promise.all([
+                    tracer.timeStage("retrieve", () =>
+                      retrieveContext(
+                        projectId,
+                        userMessage,
+                        standaloneQuery,
+                        budget.context,
+                      ),
                     ),
-                  ),
-                  tracer.timeStage("project_stats", () =>
-                    getProjectContext(projectId),
-                  ),
-                ]);
-              relatedFiles = files;
-
-              writer.write({
-                type: "data-status",
-                data: { type: "status", value: "ranking" },
-                transient: true,
-              });
-
-              systemPrompt = buildRagSystemPrompt(
-                projectInfo.projectName,
-                context,
-                projectStats,
-                priorConversationHistory,
-                { isPartial, includeHistoryInPrompt },
-              );
-            }
-
-            // If the request comes from the code viewer with a focused file
-            // (or selected line range), attach that exact slice inside the
-            // untrusted data fence so answers stay anchored to what is on
-            // screen without changing retrieval for general chat turns.
-            if (filePath) {
-              const trimmedPath = filePath.trim().replace(/^\/+/, "");
-              if (trimmedPath) {
-                const candidateNames = [trimmedPath, `/${trimmedPath}`];
-                const [focusedFile] = await db
-                  .select({
-                    fileName: projectFiles.fileName,
-                    code: projectFiles.code,
-                  })
-                  .from(projectFiles)
-                  .where(
-                    and(
-                      eq(projectFiles.projectId, projectId),
-                      inArray(projectFiles.fileName, candidateNames),
+                    tracer.timeStage("project_stats", () =>
+                      getProjectContext(projectId),
                     ),
-                  )
-                  .limit(1);
+                  ]);
+                relatedFiles = files;
 
-                if (focusedFile) {
-                  const allLines = focusedFile.code.split("\n");
-                  const start = lineRange
-                    ? Math.max(1, Math.min(lineRange.start, allLines.length))
-                    : 1;
-                  const end = lineRange
-                    ? Math.max(start, Math.min(lineRange.end, allLines.length))
-                    : allLines.length;
-                  const slice = allLines
-                    .slice(start - 1, end)
-                    .map((line, i) => `${start + i}: ${line}`)
-                    .join("\n")
-                    .slice(0, 12_000);
-                  const safeFileName = focusedFile.fileName.replace(
-                    /[\r\n\u0000-\u001f]+/g,
-                    " ",
-                  );
-                  const rangeLabel = lineRange
-                    ? `${safeFileName}:${start}-${end}`
-                    : safeFileName;
-                  const focusedBlock = `FOCUSED CODE (${rangeLabel}):\n${slice}`;
-                  systemPrompt += `\n\nWhen citing focused code, prefer exact \`path:line\` format.\n${fenceContext(focusedBlock)}${UNTRUSTED_DATA_DELIMITER}`;
-                  if (!relatedFiles.includes(focusedFile.fileName)) {
-                    relatedFiles = [focusedFile.fileName, ...relatedFiles];
+                writer.write({
+                  type: "data-status",
+                  data: { type: "status", value: "ranking" },
+                  transient: true,
+                });
+
+                systemPrompt = buildRagSystemPrompt(
+                  projectInfo.projectName,
+                  context,
+                  projectStats,
+                  priorConversationHistory,
+                  { isPartial, includeHistoryInPrompt },
+                );
+              }
+
+              // If the request comes from the code viewer with a focused file
+              // (or selected line range), attach that exact slice inside the
+              // untrusted data fence so answers stay anchored to what is on
+              // screen without changing retrieval for general chat turns.
+              if (filePath) {
+                const trimmedPath = filePath.trim().replace(/^\/+/, "");
+                if (trimmedPath) {
+                  const candidateNames = [trimmedPath, `/${trimmedPath}`];
+                  const [focusedFile] = await db
+                    .select({
+                      fileName: projectFiles.fileName,
+                      code: projectFiles.code,
+                    })
+                    .from(projectFiles)
+                    .where(
+                      and(
+                        eq(projectFiles.projectId, projectId),
+                        inArray(projectFiles.fileName, candidateNames),
+                      ),
+                    )
+                    .limit(1);
+
+                  if (focusedFile) {
+                    const allLines = focusedFile.code.split("\n");
+                    const start = lineRange
+                      ? Math.max(1, Math.min(lineRange.start, allLines.length))
+                      : 1;
+                    const end = lineRange
+                      ? Math.max(
+                          start,
+                          Math.min(lineRange.end, allLines.length),
+                        )
+                      : allLines.length;
+                    const slice = allLines
+                      .slice(start - 1, end)
+                      .map((line, i) => `${start + i}: ${line}`)
+                      .join("\n")
+                      .slice(0, 12_000);
+                    const safeFileName = focusedFile.fileName.replace(
+                      /[\r\n\u0000-\u001f]+/g,
+                      " ",
+                    );
+                    const rangeLabel = lineRange
+                      ? `${safeFileName}:${start}-${end}`
+                      : safeFileName;
+                    const focusedBlock = `FOCUSED CODE (${rangeLabel}):\n${slice}`;
+                    systemPrompt += `\n\nWhen citing focused code, prefer exact \`path:line\` format.\n${fenceContext(focusedBlock)}${UNTRUSTED_DATA_DELIMITER}`;
+                    if (!relatedFiles.includes(focusedFile.fileName)) {
+                      relatedFiles = [focusedFile.fileName, ...relatedFiles];
+                    }
                   }
                 }
               }
+            } catch (ragError) {
+              // Retrieval failing means we cannot ground the answer in the
+              // project. Answering anyway would look project-scoped while
+              // carrying no project context, so the turn is failed instead:
+              // the rejection is reported to the stream's `onError`, which
+              // latches a single refund via `refundOnce`.
+              logger.error("[RAG] Retrieval error, failing the turn", ragError);
+              throw ragError;
             }
-          } catch (ragError) {
-            // Retrieval failing means we cannot ground the answer in the
-            // project. Answering anyway would look project-scoped while
-            // carrying no project context, so the turn is failed instead:
-            // the rejection is reported to the stream's `onError`, which
-            // latches a single refund via `refundOnce`.
-            logger.error("[RAG] Retrieval error, failing the turn", ragError);
-            throw ragError;
           }
-        }
 
-        if (relatedFiles.length > 0) {
-          writer.write({
-            type: "data-sources",
-            data: { type: "sources", files: relatedFiles },
-          });
-        }
+          if (relatedFiles.length > 0) {
+            writer.write({
+              type: "data-sources",
+              data: { type: "sources", files: relatedFiles },
+            });
+          }
 
-        let serverAbortReason: unknown;
+          let serverAbortReason: unknown;
 
-        const result = streamText({
-          model: google(LLM_SETTINGS.chat.model),
-          maxRetries: LLM_SETTINGS.chat.maxRetries,
-          maxOutputTokens: LLM_SETTINGS.chat.maxOutputTokens,
-          timeout: LLM_SETTINGS.chat.timeout,
-          abortSignal: req.signal,
-          system: systemPrompt,
-          messages: normalizedMessages,
-          onAbort: async (event) => {
-            // AI SDK v7 passes `reason` at runtime even though its d.ts omits it.
-            const reason = (event as { reason?: unknown }).reason;
-            serverAbortReason = reason;
+          // Retrieval can outlive a client disconnect. Do not start a paid model
+          // operation after its charge has already been refunded by the listener.
+          if (req.signal.aborted) {
             await charge.refund();
-            if (!req.signal.aborted) {
-              logger.warn("[Chat] Stream aborted before completion", {
-                chatId,
-                projectId,
-                reason,
-              });
-            }
-          },
-          onFinish: async ({ text, finishReason }) => {
-            // `onFinish` also fires when the stream aborts or errors, in which
-            // case `text` holds a truncated fragment. Persisting that as a
-            // complete answer makes the history permanently wrong, so only
-            // genuinely-completed generations are stored — and only a completed
-            // generation keeps the credit it was charged.
-            if (finishReason !== "stop" && finishReason !== "length") {
+            removeAbortListener();
+            return;
+          }
+
+          const result = streamText({
+            model: google(LLM_SETTINGS.chat.model),
+            maxRetries: LLM_SETTINGS.chat.maxRetries,
+            maxOutputTokens: LLM_SETTINGS.chat.maxOutputTokens,
+            timeout: LLM_SETTINGS.chat.timeout,
+            abortSignal: req.signal,
+            system: systemPrompt,
+            messages: normalizedMessages,
+            onAbort: async (event) => {
+              removeAbortListener();
+              // AI SDK v7 passes `reason` at runtime even though its d.ts omits it.
+              const reason = (event as { reason?: unknown }).reason;
+              serverAbortReason = reason;
               await charge.refund();
-              return;
-            }
-            if (chatId) {
-              try {
-                await Promise.all([
-                  db.insert(chatMessages).values({
+              if (!req.signal.aborted) {
+                logger.warn("[Chat] Stream aborted before completion", {
+                  chatId,
+                  projectId,
+                  reason,
+                });
+              }
+            },
+            onFinish: async ({ text, finishReason }) => {
+              // `onFinish` also fires when the stream aborts or errors, in which
+              // case `text` holds a truncated fragment. Persisting that as a
+              // complete answer makes the history permanently wrong, so only
+              // genuinely-completed generations are stored — and only a completed
+              // generation keeps the credit it was charged.
+              if (finishReason !== "stop" && finishReason !== "length") {
+                await charge.refund();
+                removeAbortListener();
+                return;
+              }
+              if (req.signal.aborted || !text.trim()) {
+                await charge.refund();
+                removeAbortListener();
+                if (!req.signal.aborted)
+                  writer.write({
+                    type: "error",
+                    errorText: JSON.stringify({
+                      code: "model_error",
+                      message:
+                        "The AI returned an empty reply. Please try again.",
+                    }),
+                  });
+                return;
+              }
+              if (chatId) {
+                try {
+                  await db.insert(chatMessages).values({
                     chatId,
                     role: "assistant",
                     content: text,
                     relatedFiles,
                     createdAt: new Date(),
-                  }),
-                  db
+                  });
+                } catch (persistError) {
+                  logger.error(
+                    "[Chat] Failed to persist assistant message",
+                    persistError,
+                  );
+                  await charge.refund();
+                  removeAbortListener();
+                  writer.write({
+                    type: "error",
+                    errorText: JSON.stringify({
+                      code: "save_failed",
+                      message: CHAT_ERROR_META.save_failed.message,
+                    }),
+                  });
+                  return;
+                }
+                // The answer is durable now. Optional title/timestamp work must
+                // not leave a late-disconnect window that refunds this reply.
+                charge.settle();
+                removeAbortListener();
+                // A sidebar timestamp failure must not refund an answer that
+                // is already durable, or invite a duplicate retry.
+                try {
+                  await db
                     .update(projectChats)
                     .set({ updatedAt: new Date() })
-                    .where(eq(projectChats.id, chatId)),
-                ]);
-              } catch (persistError) {
-                logger.error(
-                  "[Chat] Failed to persist assistant message",
-                  persistError,
-                );
-                await charge.refund();
-                return;
-              }
-
-              try {
-                // Only the placeholders this app actually writes. `chat.create`
-                // (src/features/chat/server/router/chat.ts:58) supplies one of
-                // these two whenever the caller supplies no title, and it is the
-                // only insert into `project_chats` — so they identify "never
-                // named" exactly. Matching the `"New Chat"` column default as
-                // well was a false positive: it is unreachable from any code
-                // path, and a user who deliberately named their chat "New Chat"
-                // had it overwritten on their first turn. A row that somehow
-                // arrives on the column default simply keeps that title.
-                // Reuses `initialChatTitle` captured during the ownership check,
-                // while the guarded WHERE keeps concurrent renames safe.
-                if (
-                  initialChatTitle === "General Chat" ||
-                  initialChatTitle === "Project Chat"
-                ) {
-                  const autoTitle = userMessage
-                    .replace(/\s+/g, " ")
-                    .trim()
-                    .slice(0, 80);
-                  if (autoTitle) {
-                    await db
-                      .update(projectChats)
-                      .set({ title: autoTitle })
-                      .where(
-                        and(
-                          eq(projectChats.id, chatId),
-                          eq(projectChats.userId, userId),
-                          inArray(projectChats.title, [
-                            "General Chat",
-                            "Project Chat",
-                          ]),
-                        ),
-                      );
-                  }
+                    .where(eq(projectChats.id, chatId));
+                } catch (touchError) {
+                  logger.warn(
+                    "[Chat] Could not update conversation timestamp",
+                    { error: touchError },
+                  );
                 }
-              } catch (titleError) {
-                logger.warn("[Chat] Auto-rename failed after persist", {
-                  chatId,
-                  error: titleError,
-                });
+
+                try {
+                  // Only the placeholders this app actually writes. `chat.create`
+                  // (src/features/chat/server/router/chat.ts:58) supplies one of
+                  // these two whenever the caller supplies no title, and it is the
+                  // only insert into `project_chats` — so they identify "never
+                  // named" exactly. Matching the `"New Chat"` column default as
+                  // well was a false positive: it is unreachable from any code
+                  // path, and a user who deliberately named their chat "New Chat"
+                  // had it overwritten on their first turn. A row that somehow
+                  // arrives on the column default simply keeps that title.
+                  // Reuses `initialChatTitle` captured during the ownership check,
+                  // while the guarded WHERE keeps concurrent renames safe.
+                  if (
+                    initialChatTitle === "General Chat" ||
+                    initialChatTitle === "Project Chat"
+                  ) {
+                    const autoTitle = userMessage
+                      .replace(/\s+/g, " ")
+                      .trim()
+                      .slice(0, 80);
+                    if (autoTitle) {
+                      await db
+                        .update(projectChats)
+                        .set({ title: autoTitle })
+                        .where(
+                          and(
+                            eq(projectChats.id, chatId),
+                            eq(projectChats.userId, userId),
+                            inArray(projectChats.title, [
+                              "General Chat",
+                              "Project Chat",
+                            ]),
+                          ),
+                        );
+                    }
+                  }
+                } catch (titleError) {
+                  logger.warn("[Chat] Auto-rename failed after persist", {
+                    chatId,
+                    error: titleError,
+                  });
+                }
               }
-            }
 
-            tracer.logTurnSummary({
-              chatId,
-              projectId,
-              retrievalPath: activeRetrievalPath,
-              hitCount: relatedFiles.length,
-            });
+              tracer.logTurnSummary({
+                chatId,
+                projectId,
+                retrievalPath: activeRetrievalPath,
+                hitCount: relatedFiles.length,
+              });
 
-            // Last, and only on the fully-successful path. The answer is already
-            // delivered and the history is already written, so from here on this
-            // charge is earned — including against an abort the SDK reports
-            // after the stream completed.
-            charge.settle();
-          },
-        });
+              // Last, and only on the fully-successful path. The answer is already
+              // delivered and the history is already written, so from here on this
+              // charge is earned — including against an abort the SDK reports
+              // after the stream completed.
+              charge.settle();
+              removeAbortListener();
+            },
+          });
 
-        // Guard `result.stream` so server-side aborts (e.g. chunk/firstChunk/
-        // total timeouts) and abrupt EOFs await `charge.refund()` and surface
-        // as structured `{ code, message }` errors instead of silently freezing
-        // partial text.
-        const guardedStream = guardModelStream(result.stream, {
-          requestSignal: req.signal,
-          onRefund: () => charge.refund(),
-          getAbortReason: () => serverAbortReason,
-        });
+          // Guard `result.stream` so server-side aborts (e.g. chunk/firstChunk/
+          // total timeouts) and abrupt EOFs await `charge.refund()` and surface
+          // as structured `{ code, message }` errors instead of silently freezing
+          // partial text.
+          const guardedStream = guardModelStream(result.stream, {
+            requestSignal: req.signal,
+            onRefund: () => charge.refund(),
+            getAbortReason: () => serverAbortReason,
+          });
 
-        // Forward the shared error handler so provider errors emitted inside
-        // `result.stream` refund the credit AND reach the client as structured
-        // `{ code, message }` JSON instead of AI SDK's default "An error occurred.".
-        writer.merge(
-          toUIMessageStream({
-            stream: guardedStream as typeof result.stream,
-            onError: handleStreamError,
-          }),
-        );
+          // Forward the shared error handler so provider errors emitted inside
+          // `result.stream` refund the credit AND reach the client as structured
+          // `{ code, message }` JSON instead of AI SDK's default "An error occurred.".
+          writer.merge(
+            toUIMessageStream({
+              stream: guardedStream as typeof result.stream,
+              onError: handleStreamError,
+            }),
+          );
+        } catch (error) {
+          // The synchronous error formatter cannot await compensation. Finish
+          // refunding retrieval/setup failures before it sends the error UI.
+          await charge.refund();
+          removeAbortListener();
+          throw error;
+        }
       },
     });
 
-    const response = createUIMessageStreamResponse({ stream });
-    response.headers.set("x-request-id", requestId);
-    return response;
+    return createUIMessageStreamResponse({
+      stream,
+      headers: { "x-request-id": requestId },
+    });
   } catch (error) {
+    removeAbortListener();
+    await activeCharge?.refund();
+    if (isChatAccountForeignKeyError(error)) {
+      return Response.json(
+        {
+          code: "account_not_ready",
+          error: CHAT_ERROR_META.account_not_ready.message,
+        },
+        {
+          status: 409,
+          headers: { "x-request-id": requestId, "Retry-After": "3" },
+        },
+      );
+    }
     if (error instanceof ProjectAccessError) {
       return new Response(
         JSON.stringify({

@@ -33,7 +33,7 @@ export function guardModelStream<T extends GuardedStreamPart>(
 ): ReadableStream<T | { type: "error"; error: unknown }> {
   let sawTerminalEvent = false;
 
-  return stream.pipeThrough(
+  const guarded = stream.pipeThrough(
     new TransformStream<T, T | { type: "error"; error: unknown }>({
       async transform(part, controller) {
         if (part.type === "finish") {
@@ -87,4 +87,30 @@ export function guardModelStream<T extends GuardedStreamPart>(
       },
     }),
   );
+
+  // TransformStream.flush is skipped when the source rejects or the reader
+  // cancels. Cover both terminal paths as well as ordinary EOF above.
+  const reader = guarded.getReader();
+  let cancelled = false;
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        const next = await reader.read();
+        if (cancelled) return;
+        if (next.done) controller.close();
+        else controller.enqueue(next.value);
+      } catch (error) {
+        await onRefund();
+        if (cancelled) return;
+        if (!requestSignal.aborted)
+          controller.enqueue({ type: "error", error });
+        controller.close();
+      }
+    },
+    async cancel(reason) {
+      cancelled = true;
+      await onRefund();
+      await reader.cancel(reason);
+    },
+  });
 }

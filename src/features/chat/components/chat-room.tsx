@@ -32,47 +32,12 @@ import {
 } from "@/src/shared/lib/chat-errors";
 import { getStarterChips } from "@/src/features/chat/lib/starter-chips";
 import { extractMessageText } from "@/src/shared/lib/message-extractor";
-import {
-  MAX_CHAT_INPUT_CHARS,
-  MAX_CHAT_MESSAGE_CHARS,
-} from "@/src/lib/validation/schemas";
+import { MAX_CHAT_MESSAGE_CHARS } from "@/src/lib/validation/schemas";
 import { trpc } from "@/src/lib/trpc/client";
 import { consumePendingChatPrompt } from "../lib/pending-prompt";
+import { trimMessagesForRequest } from "../lib/request-messages";
 
-const MAX_WIRE_MESSAGES = 40;
-const MAX_WIRE_CHARS = Math.floor(MAX_CHAT_INPUT_CHARS * 0.85);
 const EMPTY_FILES: string[] = [];
-
-/**
- * Keep the trailing window of messages sent to `/api/chat` inside the route's
- * validation caps so conversations with 100+ messages (or after clicking
- * "Load earlier messages") never fail with HTTP 400 "Too many messages".
- */
-function trimMessagesForRequest<T>(messages: T[]): T[] {
-  if (messages.length === 0) return messages;
-  const kept: T[] = [];
-  let usedChars = 0;
-
-  for (
-    let i = messages.length - 1;
-    i >= 0 && kept.length < MAX_WIRE_MESSAGES;
-    i--
-  ) {
-    const msg = messages[i];
-    const len = extractMessageText(msg).length;
-    // Generated replies may exceed the request schema's per-message cap.
-    // Keep the most recent valid turn rather than breaking every follow-up.
-    if (
-      kept.length > 0 &&
-      (len > MAX_CHAT_MESSAGE_CHARS || usedChars + len > MAX_WIRE_CHARS)
-    )
-      break;
-    kept.push(msg);
-    usedChars += len;
-  }
-
-  return kept.reverse();
-}
 
 interface ChatRoomProps {
   chatId: string;
@@ -332,6 +297,8 @@ export function ChatRoom({
         if (error?.code === "project_not_ready") index.refresh();
         pendingSourcesRef.current = [];
         setLiveSources([]);
+        void utils.project.getCredits.invalidate();
+        void utils.chat.getAll.invalidate();
       },
       onFinish({ message, isAbort, isError, isDisconnect, finishReason }) {
         const finishedSources = [...pendingSourcesRef.current];
@@ -822,6 +789,7 @@ export function ChatRoom({
       {chatError && (
         <ChatErrorCard
           error={chatError}
+          projectId={projectId}
           onRetry={() => submit()}
           retryDisabled={!ready || isLoading}
           onDismiss={() => setChatError(null)}

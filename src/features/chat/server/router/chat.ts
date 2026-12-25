@@ -15,6 +15,10 @@ import { eq, and, desc, lt, like, or, sql } from "drizzle-orm";
 import { assertProjectOwnership } from "@/src/lib/guards";
 import { parsePackageJsonDeps } from "@/src/features/chat/lib/starter-chips";
 import { formatChatPreview } from "@/src/features/chat/lib/preview";
+import {
+  CHAT_ERROR_META,
+  isChatAccountForeignKeyError,
+} from "@/src/shared/lib/chat-errors";
 
 const DEFAULT_CHAT_LIMIT = 30;
 const MAX_CHAT_LIMIT = 100;
@@ -89,21 +93,31 @@ export const chatRouter = createTRPCRouter({
         }
       }
 
-      const [chat] = await db
-        .insert(projectChats)
-        .values({
-          projectId: input.type === "project" ? input.projectId! : null,
-          userId: ctx.userId,
-          type: input.type,
-          title:
-            input.title ??
-            (input.type === "general" ? "General Chat" : "Project Chat"),
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .returning();
+      try {
+        const [chat] = await db
+          .insert(projectChats)
+          .values({
+            projectId: input.type === "project" ? input.projectId! : null,
+            userId: ctx.userId,
+            type: input.type,
+            title:
+              input.title ??
+              (input.type === "general" ? "General Chat" : "Project Chat"),
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .returning();
 
-      return chat;
+        return chat;
+      } catch (error) {
+        if (isChatAccountForeignKeyError(error)) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: CHAT_ERROR_META.account_not_ready.message,
+          });
+        }
+        throw error;
+      }
     }),
 
   getAll: protectedProcedure
@@ -113,7 +127,12 @@ export const chatRouter = createTRPCRouter({
           type: z.enum(["project", "general", "all"]).optional().default("all"),
           projectId: z.uuid().optional(),
           search: z.string().trim().max(120).optional(),
-          limit: z.number().int().min(1).max(MAX_CHAT_LIMIT).default(DEFAULT_CHAT_LIMIT),
+          limit: z
+            .number()
+            .int()
+            .min(1)
+            .max(MAX_CHAT_LIMIT)
+            .default(DEFAULT_CHAT_LIMIT),
           // Keyset cursor: updatedAt (+ optional id tie-breaker) of the last row.
           cursor: z.iso.datetime().optional(),
           cursorId: z.uuid().optional(),
@@ -219,10 +238,8 @@ export const chatRouter = createTRPCRouter({
 
       return {
         items,
-        nextCursor:
-          hasMore && last ? last.updatedAt.toISOString() : null,
-        nextCursorId:
-          hasMore && last ? last.id : null,
+        nextCursor: hasMore && last ? last.updatedAt.toISOString() : null,
+        nextCursorId: hasMore && last ? last.id : null,
       };
     }),
 
