@@ -3,6 +3,50 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* The main route group owns one mobile navigation row. Full-height workspaces
+   consume the remaining viewport; ordinary pages keep their own page spacing. */
+.app-workspace {
+  --app-mobile-header-height: 4rem;
+  --app-mobile-header-clearance: 4rem;
+  --app-viewport-height: calc(100dvh - var(--app-mobile-header-height));
+}
+
+@media (min-width: 48rem) {
+  .app-workspace {
+    --app-mobile-header-height: 0px;
+  }
+}
+
+@layer base {
+  :where(
+    a,
+    button,
+    input,
+    select,
+    textarea,
+    summary,
+    [tabindex]
+  ):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+  }
+
+  html {
+    scroll-padding-top: 5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 body {
   transition:
     background-color 0.15s ease,

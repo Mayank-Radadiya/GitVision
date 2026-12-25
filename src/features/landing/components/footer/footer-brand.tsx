@@ -30,18 +30,20 @@ export function FooterBrand() {
       </p>
 
       {/* Social links */}
-      <div className="flex items-center gap-4">
-        {SOCIAL_LINKS.map((social) => (
-          <Link
-            key={social.label}
-            href={social.href}
-            aria-label={social.label}
-            className="text-muted-foreground hover:text-primary transition-colors duration-200"
-          >
-            <social.icon className="h-4.5 w-4.5" />
-          </Link>
-        ))}
-      </div>
+      {SOCIAL_LINKS.length > 0 && (
+        <div className="flex items-center gap-4">
+          {SOCIAL_LINKS.map((social) => (
+            <Link
+              key={social.label}
+              href={social.href}
+              aria-label={social.label}
+              className="text-muted-foreground hover:text-primary transition-colors duration-200"
+            >
+              <social.icon className="h-4.5 w-4.5" />
+            </Link>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

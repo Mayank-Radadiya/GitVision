@@ -13,7 +13,7 @@
 
 import { useEffect, useMemo } from "react";
 import toast from "react-hot-toast";
-import { motion, type Variants } from "framer-motion";
+import { motion, useReducedMotion, type Variants } from "framer-motion";
 import { isSearchableIndexingStatus } from "@/src/lib/indexing-status";
 import {
   useDashboardData,
@@ -47,6 +47,7 @@ const staggerItem: Variants = {
 };
 
 export default function DashboardPage() {
+  const reduced = useReducedMotion();
   const { data: dashboard, isLoading, isError, refetch } = useDashboardData();
   const { data: stats } = useDashboardInfo();
 
@@ -75,9 +76,9 @@ export default function DashboardPage() {
 
   return (
     <motion.div
-      className="mx-auto min-h-screen max-w-350 space-y-6 px-5 pt-16 pb-8 md:p-6 lg:p-8"
+      className="mx-auto min-h-(--app-viewport-height) max-w-350 space-y-6 px-5 pt-6 pb-8 md:p-6 lg:p-8"
       variants={staggerContainer}
-      initial="hidden"
+      initial={reduced ? false : "hidden"}
       animate="visible"
     >
       {/* 1. Header */}
@@ -91,7 +92,7 @@ export default function DashboardPage() {
           role="alert"
           className="border-status-bad/30 bg-status-bad-bg flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm"
         >
-          <p className="text-foreground text-xs font-medium leading-relaxed">
+          <p className="text-foreground text-xs leading-relaxed font-medium">
             Couldn&apos;t load your dashboard data. Showing cached or empty
             sections until the connection recovers.
           </p>
@@ -110,7 +111,9 @@ export default function DashboardPage() {
         <StatsSection
           stats={stats}
           readyCount={readyCount}
-          indexedFilesCount={dashboard?.projects ? indexedFilesCount : undefined}
+          indexedFilesCount={
+            dashboard?.projects ? indexedFilesCount : undefined
+          }
           isLoading={isLoading}
           isError={isError}
         />

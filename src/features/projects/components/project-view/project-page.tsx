@@ -281,8 +281,8 @@ export default function ProjectPage({ seed }: { seed: WorkspaceSeed }) {
         <div
           className={
             isFiles
-              ? "project-workspace bg-background text-foreground flex h-[100dvh] min-h-[520px] flex-col overflow-hidden"
-              : "project-workspace bg-background text-foreground min-h-screen"
+              ? "project-workspace bg-background text-foreground flex h-(--app-viewport-height) min-h-[520px] flex-col overflow-hidden"
+              : "project-workspace bg-background text-foreground min-h-(--app-viewport-height)"
           }
           data-project-shortcuts
         >

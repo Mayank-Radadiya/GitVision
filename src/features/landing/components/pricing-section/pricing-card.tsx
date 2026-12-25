@@ -33,7 +33,7 @@ export function PricingCard({ plan }: PricingCardProps) {
         )}
       >
         {/* Popular badge */}
-        {plan.popular && (
+        {plan.popular && !plan.comingSoon && (
           <div className="bg-primary text-primary-foreground absolute top-4 right-4 z-30 rounded-full px-2.5 py-1 text-xs font-semibold">
             Most Popular
           </div>
@@ -46,6 +46,11 @@ export function PricingCard({ plan }: PricingCardProps) {
           </div>
 
           <CardTitle className="text-xl">{plan.name}</CardTitle>
+          {plan.comingSoon && (
+            <p className="border-border bg-muted text-foreground rounded-full border px-2.5 py-1 text-xs font-medium">
+              Planned · Not available yet
+            </p>
+          )}
           <p className="text-muted-foreground text-sm">{plan.description}</p>
 
           {/* Price */}
@@ -89,7 +94,7 @@ export function PricingCard({ plan }: PricingCardProps) {
                 plan.popular && "shadow-primary/20 shadow-md",
               )}
             >
-              {plan.cta}
+              {plan.name} · Coming soon
             </Button>
           ) : (
             <Button

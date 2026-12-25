@@ -2,15 +2,19 @@ import { Skeleton } from "@/shared/components/ui/skeleton";
 
 export default function Loading() {
   return (
-    <div className="code-view-surface antialiased min-h-[100dvh]">
+    <div
+      aria-busy="true"
+      aria-label="Loading repositories"
+      className="code-view-surface min-h-(--app-viewport-height) antialiased"
+    >
       <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6 sm:py-10">
         {/* Header skeleton */}
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <Skeleton className="h-10 w-10 rounded-xl" />
-            <div className="space-y-1.5">
-              <Skeleton className="h-6 w-36" />
-              <Skeleton className="h-4 w-56" />
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <Skeleton className="h-10 w-10 shrink-0 rounded-xl" />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <Skeleton className="h-6 w-full max-w-36" />
+              <Skeleton className="h-4 w-full max-w-56" />
             </div>
           </div>
           <Skeleton className="h-8 w-24 rounded-md" />
@@ -29,8 +33,8 @@ export default function Loading() {
             <div key={i} className="flex items-center gap-3.5 px-4 py-3.5">
               <Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
               <div className="min-w-0 flex-1 space-y-1.5">
-                <Skeleton className="h-4 w-44" />
-                <Skeleton className="h-3 w-72" />
+                <Skeleton className="h-4 w-full max-w-44" />
+                <Skeleton className="h-3 w-full max-w-72" />
               </div>
               <Skeleton className="hidden h-4 w-24 sm:block" />
             </div>

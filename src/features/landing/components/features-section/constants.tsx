@@ -34,7 +34,7 @@ export const FEATURES: Feature[] = [
   {
     name: "ChatGit Interface",
     description:
-      "Ask questions about any repository and get instant, AI-powered answers about code changes and patterns.",
+      "Ask questions about repositories you have indexed and explore AI answers with source-code references.",
     icon: MessageSquareIcon,
     accent: "text-purple-500",
     accentBg: "bg-purple-500/10",
@@ -54,7 +54,7 @@ export const FEATURES: Feature[] = [
   {
     name: "Smart Code Search",
     description:
-      "Find and understand specific code changes across repository history with AI assistance.",
+      "Search indexed source files and ask AI to explain how the code in your repository works.",
     icon: SearchIcon,
     accent: "text-rose-500",
     accentBg: "bg-rose-500/10",

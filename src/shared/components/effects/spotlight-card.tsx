@@ -1,6 +1,6 @@
 "use client";
 import React, { useRef, useState } from "react";
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 
 interface Position {
   x: number;
@@ -21,8 +21,9 @@ const SpotlightCard: React.FC<SpotlightCardProps> = ({
   spotlightColor = "rgba(255, 255, 255, 0.25)",
   borderGlow = false,
   hoverScale = 1.02,
-  borderRadius = "rounded-3xl",
+  borderRadius = "rounded-2xl",
 }) => {
+  const reduced = useReducedMotion();
   const divRef = useRef<HTMLDivElement>(null);
   const [isFocused, setIsFocused] = useState<boolean>(false);
   const [position, setPosition] = useState<Position>({ x: 0, y: 0 });
@@ -35,7 +36,7 @@ const SpotlightCard: React.FC<SpotlightCardProps> = ({
 
   // Handle mouse movement for spotlight effect
   const handleMouseMove: React.MouseEventHandler<HTMLDivElement> = (e) => {
-    if (!divRef.current || isFocused) return;
+    if (!divRef.current || isFocused || reduced) return;
 
     const rect = divRef.current.getBoundingClientRect();
     setPosition({ x: e.clientX - rect.left, y: e.clientY - rect.top });
@@ -93,22 +94,26 @@ const SpotlightCard: React.FC<SpotlightCardProps> = ({
       onBlur={handleBlur}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      initial={{ opacity: 0, y: 20 }}
+      initial={reduced ? false : { opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4 }}
-      whileHover={{ scale: hoverScale }}
+      transition={{ duration: reduced ? 0 : 0.4 }}
+      whileHover={reduced ? undefined : { scale: hoverScale }}
       style={{
-        transform: isHovered
-          ? `perspective(1000px) rotateX(${mousePosition.y * 5}deg) rotateY(${
-              mousePosition.x * -5
-            }deg)`
-          : "perspective(1000px) rotateX(0deg) rotateY(0deg)",
-        transition: isHovered
-          ? "transform 0.1s ease-out"
-          : "transform 0.5s ease-out",
+        transform: reduced
+          ? undefined
+          : isHovered
+            ? `perspective(1000px) rotateX(${mousePosition.y * 5}deg) rotateY(${
+                mousePosition.x * -5
+              }deg)`
+            : "perspective(1000px) rotateX(0deg) rotateY(0deg)",
+        transition: reduced
+          ? "none"
+          : isHovered
+            ? "transform 0.1s ease-out"
+            : "transform 0.5s ease-out",
         ...getBorderGlowStyles(),
       }}
-      className={`relative ${borderRadius} bg-card overflow-hidden from-neutral-950/70 to-neutral-900/70 p-8 backdrop-blur-md transition-all duration-300 dark:bg-linear-to-br ${className}`}
+      className={`relative ${borderRadius} bg-card text-card-foreground overflow-hidden p-5 transition-colors duration-200 sm:p-6 ${className}`}
     >
       {/* Spotlight effect */}
       <div
@@ -137,7 +142,9 @@ const SpotlightCard: React.FC<SpotlightCardProps> = ({
       )}
 
       {/* Content container with its own z-index to appear above effects */}
-      <div className="relative z-20">{children}</div>
+      <div className="relative z-20 flex min-w-0 flex-1 flex-col">
+        {children}
+      </div>
     </motion.div>
   );
 };

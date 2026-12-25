@@ -60,7 +60,7 @@ export default function CodeViewerDetailShell({
 
   if (error) {
     return (
-      <div className="code-view-surface flex h-[100dvh] items-center justify-center px-6">
+      <div className="code-view-surface flex h-(--app-viewport-height) items-center justify-center px-6">
         <div className="border-border bg-card max-w-md rounded-xl border p-6 text-center">
           <AlertTriangle
             className="text-destructive mx-auto mb-3 h-6 w-6"
@@ -97,7 +97,7 @@ export default function CodeViewerDetailShell({
   }
 
   return (
-    <div className="code-view-surface antialiased flex h-[100dvh] flex-col overflow-hidden">
+    <div className="code-view-surface flex h-(--app-viewport-height) flex-col overflow-hidden antialiased">
       <header className="border-border bg-card flex h-12 shrink-0 items-center gap-2.5 border-b px-3">
         <Button
           variant="ghost"
@@ -114,7 +114,9 @@ export default function CodeViewerDetailShell({
           aria-hidden="true"
           className="bg-muted border-border text-foreground flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-xs font-semibold"
         >
-          {isLoading ? "…" : project?.projectName?.charAt(0).toUpperCase() || "R"}
+          {isLoading
+            ? "…"
+            : project?.projectName?.charAt(0).toUpperCase() || "R"}
         </span>
 
         <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -143,10 +145,13 @@ export default function CodeViewerDetailShell({
             <Link
               href={`/dashboard/user-project/${projectId}`}
               className={cn(
-                "text-muted-foreground hover:text-foreground hover:bg-accent hidden h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-1 focus-visible:ring-ring md:inline-flex",
+                "text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:ring-ring hidden h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-1 md:inline-flex",
               )}
             >
-              <LayoutDashboard className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <LayoutDashboard
+                className="h-3.5 w-3.5 shrink-0"
+                aria-hidden="true"
+              />
               Overview
             </Link>
           )}
@@ -156,7 +161,7 @@ export default function CodeViewerDetailShell({
               href={safeGithubUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-muted-foreground hover:text-foreground hover:bg-accent hidden h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-1 focus-visible:ring-ring sm:inline-flex"
+              className="text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:ring-ring hidden h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-1 sm:inline-flex"
             >
               <FolderGit2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="max-w-56 truncate font-mono">{repoPath}</span>

@@ -12,7 +12,7 @@ export default function ProjectRouteError({
   return (
     <div
       role="alert"
-      className="project-workspace bg-background text-foreground min-h-screen px-6 py-24"
+      className="project-workspace bg-background text-foreground min-h-(--app-viewport-height) px-6 py-24"
     >
       <div className="mx-auto max-w-md space-y-4">
         <h1 className="text-xl font-semibold">Couldn’t load this project</h1>

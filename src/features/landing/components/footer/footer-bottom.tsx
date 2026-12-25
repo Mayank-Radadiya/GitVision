@@ -6,7 +6,7 @@ export function FooterBottom() {
       <p className="text-muted-foreground text-xs">
         &copy; {year} GitVision. All rights reserved.
       </p>
-      <p className="text-muted-foreground/60 text-xs">
+      <p className="text-muted-foreground text-xs">
         Built with ❤️ for developers
       </p>
     </div>

@@ -38,7 +38,7 @@ export function MobileMenuButton({ onClick }: MobileMenuButtonProps) {
       size="icon"
       onClick={onClick}
       aria-label="Open navigation menu"
-      className="bg-sidebar/95 border-sidebar-border fixed top-3.5 left-3.5 z-50 h-9 w-9 rounded-lg border shadow-sm backdrop-blur-sm md:hidden"
+      className="bg-sidebar text-sidebar-foreground border-sidebar-border fixed top-2.5 left-2.5 z-50 h-11 w-11 rounded-lg border shadow-sm md:hidden"
     >
       <Menu className="h-4.5 w-4.5" aria-hidden="true" />
     </Button>

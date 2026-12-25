@@ -7,5 +7,9 @@ export default async function DashboardLayout({
   children: React.ReactNode;
 }) {
   await auth.protect();
-  return <DashboardShell>{children}</DashboardShell>;
+  return (
+    <div className="app-workspace">
+      <DashboardShell>{children}</DashboardShell>
+    </div>
+  );
 }

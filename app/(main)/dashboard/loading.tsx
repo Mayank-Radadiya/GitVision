@@ -9,7 +9,7 @@ export default function Loading() {
     <div
       aria-busy="true"
       aria-label="Loading dashboard"
-      className="mx-auto min-h-screen max-w-350 space-y-6 px-5 pt-16 pb-8 md:p-6 lg:p-8"
+      className="mx-auto min-h-(--app-viewport-height) max-w-350 space-y-6 px-5 pt-6 pb-8 md:p-6 lg:p-8"
     >
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
