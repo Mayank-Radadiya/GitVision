@@ -9,6 +9,7 @@ import {
   issueCommentsTable,
   projectChats,
   usersTable,
+  creditTransactions,
   type LanguageEntry,
   type RepoBriefing,
 } from "@/db/schema";
@@ -35,6 +36,8 @@ import {
   PROJECT_CREATION_COST,
   COMMIT_SUMMARY_COST,
   RISK_ANALYSIS_COST,
+  grantCredits,
+  SIGNUP_CREDIT_GRANT,
 } from "@/src/lib/credits";
 import {
   analyzeRepoRisks,
@@ -427,20 +430,40 @@ export function createProjectService() {
               .filter(Boolean)
               .join(" ") || "unknown";
 
-          currentCredits = 100;
-
           await db
             .insert(usersTable)
             .values({
               id: userId,
               email,
               name,
-              credits: currentCredits,
+              credits: 0,
             })
             .onConflictDoNothing();
-        } else {
-          currentCredits = userExists[0].credits;
         }
+
+        // A webhook can arrive after this fallback, or either path can fail
+        // between insertion and grant. Replay the same ledger key on existing
+        // users too, then re-read the real balance after conflicts/replays.
+        const [priorSignupGrant] = await db
+          .select({ id: creditTransactions.id })
+          .from(creditTransactions)
+          .where(and(
+            eq(creditTransactions.userId, userId),
+            eq(creditTransactions.reason, "signup_grant"),
+          ))
+          .limit(1);
+        if (!priorSignupGrant) {
+          // Coordinator integration: replace this guard + call with W2's
+          // grantSignupCredits(userId), which also reconciles legacy grants
+          // atomically. Keep the shared signup:<userId> key in this lane.
+          await grantCredits(userId, SIGNUP_CREDIT_GRANT, "signup_grant", `signup:${userId}`);
+        }
+        const [balance] = await db
+          .select({ credits: usersTable.credits })
+          .from(usersTable)
+          .where(eq(usersTable.id, userId))
+          .limit(1);
+        currentCredits = balance?.credits ?? 0;
 
         if (currentCredits < 10) {
           throw new TRPCError({

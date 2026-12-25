@@ -12,6 +12,7 @@ import {
   resyncRepositoryFiles,
 } from "../github";
 import { parseGitHubUrl } from "../github/utils";
+import { refreshRepositoryMetadata } from "../github/services/project";
 import { inngest } from "./client";
 import pLimit from "p-limit";
 import { computeHash } from "@/src/features/rag/services/code-chunker";
@@ -171,9 +172,19 @@ export const generateEmbeddings = inngest.createFunction(
         failedProjectId,
         `Embedding job failed after all retries: ${error.message}`,
       );
+      // onFailure is a separate invocation. Fence it using the failed run's ID,
+      // never the failure handler's own run ID or the current project's status.
+      if (event.data.run_id) {
+        await failIndexing(
+          failedProjectId,
+          `Embedding job failed after all retries: ${error.message}`,
+          undefined,
+          event.data.run_id,
+        );
+      }
     },
   },
-  async ({ event, step }) => {
+  async ({ event, step, runId }) => {
     const { projectId } = event.data;
 
     // Step 1: Claim the pipeline and load files.
@@ -182,13 +193,14 @@ export const generateEmbeddings = inngest.createFunction(
     // embeddings/generate events can't both pass an old check-then-set race
     // (TOCTOU) — the loser gets `false` and returns without touching anything.
     const prepared = await step.run("Prepare", async () => {
-      const claimed = await claimIndexing(projectId);
+      const claimId = runId ?? crypto.randomUUID();
+      const claimed = await claimIndexing(projectId, claimId);
 
       if (!claimed) {
         logger.info(
           `[Inngest] Embeddings already processing for ${projectId}, skipping`,
         );
-        return { claimed: false, files: [], total: 0 };
+        return { claimed: false, files: [], total: 0, claimId };
       }
 
       // We own the pipeline — load the files, bounded. This result is
@@ -235,9 +247,9 @@ export const generateEmbeddings = inngest.createFunction(
       // the batches are still running. `totalFileCount` is the uncapped
       // project file count — the same number Finalize uses to decide whether
       // the run was capped.
-      await publishIndexingScope(projectId, total);
+      await publishIndexingScope(projectId, total, claimId);
 
-      return { claimed: true, files: allFiles, total };
+      return { claimed: true, files: allFiles, total, claimId };
     });
 
     if (!prepared.claimed) {
@@ -251,6 +263,8 @@ export const generateEmbeddings = inngest.createFunction(
         await failIndexing(
           projectId,
           "No source files found. Ensure the project has been synced from GitHub.",
+          undefined,
+          prepared.claimId,
         );
       });
 
@@ -320,7 +334,7 @@ export const generateEmbeddings = inngest.createFunction(
           );
           const indexed = Math.max(0, attempted - errors.length);
 
-          await publishIndexingProgress(projectId, { percent: progress, indexedFileCount: indexed });
+          await publishIndexingProgress(projectId, { percent: progress, indexedFileCount: indexed }, prepared.claimId);
 
           logger.info(
             `[Inngest] Batch ${batchIndex + 1}: ${attempted}/${files.length} files (${progress}%)`,
@@ -355,7 +369,7 @@ export const generateEmbeddings = inngest.createFunction(
           progress: 0,
           indexedFileCount: 0,
           estimatedTokens: 0,
-        });
+        }, prepared.claimId);
 
         return { success: false, error: errorMsg, truncated: false };
       }
@@ -381,7 +395,7 @@ export const generateEmbeddings = inngest.createFunction(
           progress: 100,
           indexedFileCount: indexedFiles,
           estimatedTokens,
-        });
+        }, prepared.claimId);
 
         logger.error(`[Inngest] ⚠️ Embeddings incomplete for ${projectId}: ${errors.length} file error(s)`);
 
@@ -403,6 +417,7 @@ export const generateEmbeddings = inngest.createFunction(
           projectId,
           { indexedFileCount: indexedFiles, estimatedTokens },
           truncatedMsg,
+          prepared.claimId,
         );
 
         logger.warn(
@@ -416,7 +431,7 @@ export const generateEmbeddings = inngest.createFunction(
       await completeIndexing(projectId, {
         indexedFileCount: indexedFiles,
         estimatedTokens,
-      });
+      }, prepared.claimId);
 
       logger.info(
         `[Inngest] ✅ Embeddings complete for ${projectId}: ${actualCount} embeddings, ${totalChunks} chunks`,
@@ -480,7 +495,10 @@ export const generateEmbeddings = inngest.createFunction(
           briefingCommitSha: meta?.lastSyncedCommitSha ?? null,
           updatedAt: new Date(),
         })
-        .where(eq(projectTables.id, projectId));
+        .where(and(
+          eq(projectTables.id, projectId),
+          eq(projectTables.embeddingClaimId, prepared.claimId),
+        ));
 
       logger.info(
         `[Inngest] ✅ Briefing generated for ${projectId}: ${result.techStack.length} tech entries, ${result.keyComponents.length} components`,
@@ -686,6 +704,12 @@ export const resyncProject = inngest.createFunction(
 
     const { owner, repo } = parseGitHubUrl(project.githubUrl);
 
+    // Metadata/history refresh is mandatory even when the tarball has no code
+    // changes. Failure stops Finalize from advertising stale analytics as fresh.
+    await step.run("Refresh Metadata and Commits", async () => {
+      await refreshRepositoryMetadata(project.githubUrl, projectId);
+    });
+
     const diff = await step.run("Diff Files", async () => {
       logger.info(`[Inngest] Re-syncing ${owner}/${repo} for ${projectId}`);
       return resyncRepositoryFiles(owner, repo, projectId);
@@ -882,9 +906,14 @@ export const resyncProject = inngest.createFunction(
       await db
         .update(projectTables)
         .set({
-          lastSyncedAt: new Date(),
-          syncStatus: "ready",
-          lastSyncError: null,
+          ...(errors.length > 0 ? {
+            syncStatus: "failed",
+            lastSyncError: `Failed to index ${errors.length} file(s): ${errors.slice(0, 3).join("; ")}`.slice(0, 1000),
+          } : {
+            lastSyncedAt: new Date(),
+            syncStatus: "ready",
+            lastSyncError: null,
+          }),
           ...(syncedCommitSha ? { lastSyncedCommitSha: syncedCommitSha } : {}),
           // The tarball pass is authoritative for how many files the repo has,
           // same as the initial import writes it.
@@ -916,7 +945,7 @@ export const resyncProject = inngest.createFunction(
               : {}),
           updatedAt: new Date(),
         })
-        .where(eq(projectTables.id, projectId));
+        .where(and(eq(projectTables.id, projectId), ne(projectTables.embeddingStatus, "processing")));
 
       return { nextEmbeddingStatus };
     });
@@ -947,7 +976,7 @@ export const resyncProject = inngest.createFunction(
               briefingCommitSha: syncedCommitSha,
               updatedAt: new Date(),
             })
-            .where(eq(projectTables.id, projectId));
+            .where(and(eq(projectTables.id, projectId), ne(projectTables.embeddingStatus, "processing")));
           return { generated: true };
         },
       );
@@ -955,10 +984,9 @@ export const resyncProject = inngest.createFunction(
     }
 
     if (errors.length > 0) {
-      // Stamped anyway: the file reconciliation succeeded and the files are
-      // indexed as far as they were before. Re-polling the whole tarball
-      // nightly over a handful of files the embedding provider choked on
-      // would be a poor trade against the shared GitHub pool.
+      // Keep the old freshness stamp and explicit failure state. The stored
+      // file hashes are advanced only on success, so the next sync repairs
+      // these files while preserving existing valid chunks.
       logger.error(
         `[Inngest] Re-sync completed for ${projectId} with ${errors.length} file error(s): ${errors
           .slice(0, 3)
@@ -971,7 +999,7 @@ export const resyncProject = inngest.createFunction(
     );
 
     return {
-      success: true,
+      success: errors.length === 0,
       projectId,
       changed: diff.changedFileIds.length,
       added: diff.added,

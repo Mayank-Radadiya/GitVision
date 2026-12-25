@@ -82,6 +82,9 @@ export const projectTables = pgTable(
       .defaultRandom(),
     projectName: varchar("name", { length: 255 }).notNull().default("project"),
     githubUrl: varchar("github_url", { length: 255 }).notNull(),
+    /** GitHub repository metadata, refreshed on every successful sync. */
+    description: text("description"),
+    defaultBranch: varchar("default_branch", { length: 255 }),
     ownerId: varchar("owner_id", { length: 255 })
       .notNull()
       .references(() => usersTable.id, { onDelete: "cascade" }),
@@ -132,6 +135,8 @@ export const projectTables = pgTable(
     indexedFileCount: integer("indexed_file_count").notNull().default(0),
     totalFileCount: integer("total_file_count").notNull().default(0),
     lastEmbeddingAttempt: timestamp("last_embedding_attempt"), // Track when last attempted
+    /** Inngest run ID fencing progress/settles across cancel → retry. */
+    embeddingClaimId: varchar("embedding_claim_id", { length: 255 }),
     /**
      * When this project was last re-synchronised with GitHub (F-14).
      *

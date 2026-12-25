@@ -6,7 +6,7 @@
 // to enforce strict encapsulation.
 
 // ── Services ──
-export { createNewProject } from "./services/project";
+export { createNewProject, refreshRepositoryMetadata } from "./services/project";
 export { getRepositoryFiles } from "./services/files";
 export { resyncRepositoryFiles } from "./services/resync";
 export type { ResyncResult } from "./services/resync";

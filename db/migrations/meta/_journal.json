@@ -134,6 +134,13 @@
       "when": 1798099200000,
       "tag": "0018_project_sync_status_and_risk_report",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798156800000,
+      "tag": "0019_repository_metadata_and_indexing_claim",
+      "breakpoints": true
     }
   ]
 }

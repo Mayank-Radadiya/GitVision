@@ -11,7 +11,9 @@
  *
  * `claimIndexing` is the only way to enter `processing`. It is a single
  * conditional UPDATE, so two concurrent runs cannot both win. From the moment it
- * returns true, the caller owns the row until it settles.
+ * returns true, the caller owns the row until it settles. The caller supplies a
+ * stable per-run `claimId` (the Inngest run ID), and every later write compares
+ * that ID as well as the status. A cancelled run can never match a new claim.
  *
  * Every subsequent write a run makes goes through the `*Indexing` functions
  * below, and each of those is guarded on still holding the claim. That guard is
@@ -58,15 +60,21 @@ function now(): Date {
  * Take the claim, or report that someone else holds it.
  *
  * Returns `true` if this call won the row and the caller now owns indexing for
- * it; `false` if a run is already in flight. The counters are zeroed as part of
+ * it; `false` if a different run is already in flight. Retrying the same run's
+ * Prepare step can take its own claim again after a failed file read. The
+ * counters are zeroed as part of
  * the claim so a re-run never shows the previous run's counts while it is still
  * discovering its files.
  */
-export async function claimIndexing(projectId: string): Promise<boolean> {
+export async function claimIndexing(
+  projectId: string,
+  claimId: string = crypto.randomUUID(),
+): Promise<boolean> {
   const [claimed] = await db
     .update(projectTables)
     .set({
       embeddingStatus: "processing",
+      embeddingClaimId: claimId,
       embeddingProgress: 0,
       embeddingError: null,
       indexedFileCount: 0,
@@ -74,7 +82,15 @@ export async function claimIndexing(projectId: string): Promise<boolean> {
       lastEmbeddingAttempt: now(),
       updatedAt: now(),
     })
-    .where(and(eq(projectTables.id, projectId), ne(projectTables.embeddingStatus, "processing")))
+    .where(
+      and(
+        eq(projectTables.id, projectId),
+        or(
+          ne(projectTables.embeddingStatus, "processing"),
+          eq(projectTables.embeddingClaimId, claimId),
+        ),
+      ),
+    )
     .returning({ id: projectTables.id });
 
   return claimed !== undefined;
@@ -87,11 +103,15 @@ export async function claimIndexing(projectId: string): Promise<boolean> {
  * Guarded on the claim: a cancelled run must not overwrite the scope its
  * replacement already published.
  */
-export async function publishIndexingScope(projectId: string, totalFileCount: number): Promise<void> {
+export async function publishIndexingScope(
+  projectId: string,
+  totalFileCount: number,
+  claimId?: string,
+): Promise<void> {
   await db
     .update(projectTables)
     .set({ totalFileCount, updatedAt: now() })
-    .where(and(eq(projectTables.id, projectId), eq(projectTables.embeddingStatus, "processing")));
+    .where(heldClaim(projectId, claimId));
 }
 
 /**
@@ -103,6 +123,7 @@ export async function publishIndexingScope(projectId: string, totalFileCount: nu
 export async function publishIndexingProgress(
   projectId: string,
   progress: { percent: number; indexedFileCount: number },
+  claimId?: string,
 ): Promise<void> {
   await db
     .update(projectTables)
@@ -111,7 +132,7 @@ export async function publishIndexingProgress(
       indexedFileCount: progress.indexedFileCount,
       updatedAt: now(),
     })
-    .where(and(eq(projectTables.id, projectId), eq(projectTables.embeddingStatus, "processing")));
+    .where(heldClaim(projectId, claimId));
 }
 
 /**
@@ -120,8 +141,12 @@ export async function publishIndexingProgress(
  * Only call this when nothing was left out. The promise is coverage of every
  * file, so a run that skipped any file uses `partiallyCompleteIndexing`.
  */
-export async function completeIndexing(projectId: string, outcome: IndexingOutcome): Promise<void> {
-  await settleIndexing(projectId, "completed", outcome, null);
+export async function completeIndexing(
+  projectId: string,
+  outcome: IndexingOutcome,
+  claimId?: string,
+): Promise<void> {
+  await settleIndexing(projectId, "completed", outcome, null, claimId);
 }
 
 /**
@@ -134,8 +159,9 @@ export async function partiallyCompleteIndexing(
   projectId: string,
   outcome: IndexingOutcome,
   reason: string,
+  claimId?: string,
 ): Promise<void> {
-  await settleIndexing(projectId, "partial", outcome, reason);
+  await settleIndexing(projectId, "partial", outcome, reason, claimId);
 }
 
 /**
@@ -154,6 +180,7 @@ export async function failIndexing(
     indexedFileCount?: number;
     estimatedTokens?: number;
   },
+  claimId?: string,
 ): Promise<void> {
   await db
     .update(projectTables)
@@ -165,7 +192,7 @@ export async function failIndexing(
       estimatedTokens: options?.estimatedTokens,
       updatedAt: now(),
     })
-    .where(and(eq(projectTables.id, projectId), eq(projectTables.embeddingStatus, "processing")));
+    .where(heldClaim(projectId, claimId));
 }
 
 /**
@@ -173,14 +200,17 @@ export async function failIndexing(
  *
  * The recovery path for a run that died before or during its claim: an exhausted
  * retry, a claim step that threw, or a pipeline that was cancelled outright.
- * Guarded on *not* being in `processing` so it cannot mark a healthy concurrent
- * run as failed.
+ * Guarded on an unclaimed `pending` row so it cannot mark a healthy concurrent
+ * run, or a newer completed index, as failed.
  *
  * This is the one write that can move a row out of `pending` without a claim, so
  * it is also the one place the pipeline can strand a project at `failed` for
  * reasons the user never caused.
  */
-export async function failAbandonedIndexing(projectId: string, error: string): Promise<void> {
+export async function failAbandonedIndexing(
+  projectId: string,
+  error: string,
+): Promise<void> {
   await db
     .update(projectTables)
     .set({
@@ -189,7 +219,14 @@ export async function failAbandonedIndexing(projectId: string, error: string): P
       lastEmbeddingAttempt: now(),
       updatedAt: now(),
     })
-    .where(and(eq(projectTables.id, projectId), ne(projectTables.embeddingStatus, "processing")));
+    .where(
+      and(
+        eq(projectTables.id, projectId),
+        ne(projectTables.embeddingStatus, "processing"),
+        eq(projectTables.embeddingStatus, "pending"),
+        isNull(projectTables.embeddingClaimId),
+      ),
+    );
 }
 
 /**
@@ -204,6 +241,7 @@ export async function resetIndexing(projectId: string): Promise<void> {
     .update(projectTables)
     .set({
       embeddingStatus: "pending",
+      embeddingClaimId: null,
       embeddingProgress: 0,
       embeddingError: null,
       updatedAt: now(),
@@ -243,7 +281,9 @@ export async function repairEmptyIndex(projectId: string): Promise<boolean> {
 export async function findAbandonedClaims(
   staleBefore: Date,
   limit: number,
-): Promise<Array<{ id: string; embeddingStatus: string; updatedAt: Date | null }>> {
+): Promise<
+  Array<{ id: string; embeddingStatus: string; updatedAt: Date | null }>
+> {
   return db
     .select({
       id: projectTables.id,
@@ -254,18 +294,24 @@ export async function findAbandonedClaims(
     .where(
       and(
         eq(projectTables.embeddingStatus, "processing"),
-        or(lt(projectTables.updatedAt, staleBefore), isNull(projectTables.updatedAt)),
+        or(
+          lt(projectTables.updatedAt, staleBefore),
+          isNull(projectTables.updatedAt),
+        ),
       ),
     )
     .limit(limit);
 }
 
 /** Reset every abandoned claim back to `pending` in one statement. */
-export async function resetAbandonedClaims(staleBefore: Date): Promise<Array<{ id: string; projectName: string }>> {
+export async function resetAbandonedClaims(
+  staleBefore: Date,
+): Promise<Array<{ id: string; projectName: string }>> {
   return db
     .update(projectTables)
     .set({
       embeddingStatus: "pending",
+      embeddingClaimId: null,
       embeddingProgress: 0,
       embeddingError: null,
       updatedAt: now(),
@@ -273,10 +319,16 @@ export async function resetAbandonedClaims(staleBefore: Date): Promise<Array<{ i
     .where(
       and(
         eq(projectTables.embeddingStatus, "processing"),
-        or(lt(projectTables.updatedAt, staleBefore), isNull(projectTables.updatedAt)),
+        or(
+          lt(projectTables.updatedAt, staleBefore),
+          isNull(projectTables.updatedAt),
+        ),
       ),
     )
-    .returning({ id: projectTables.id, projectName: projectTables.projectName });
+    .returning({
+      id: projectTables.id,
+      projectName: projectTables.projectName,
+    });
 }
 
 /** Shared tail of every terminal settle. */
@@ -285,6 +337,7 @@ async function settleIndexing(
   status: TerminalIndexingStatus,
   outcome: IndexingOutcome,
   error: string | null,
+  claimId?: string,
 ): Promise<void> {
   await db
     .update(projectTables)
@@ -296,5 +349,14 @@ async function settleIndexing(
       estimatedTokens: outcome.estimatedTokens,
       updatedAt: now(),
     })
-    .where(and(eq(projectTables.id, projectId), eq(projectTables.embeddingStatus, "processing")));
+    .where(heldClaim(projectId, claimId));
+}
+
+/** Missing tokens fail closed, including legacy runs started before migration. */
+function heldClaim(projectId: string, claimId?: string) {
+  return and(
+    eq(projectTables.id, projectId),
+    eq(projectTables.embeddingStatus, "processing"),
+    eq(projectTables.embeddingClaimId, claimId ?? ""),
+  );
 }

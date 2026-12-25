@@ -275,7 +275,11 @@ describe("GET /api/embeddings/progress — stream", () => {
 
     currentRow = processingRow({ percentage: 60, indexedFileCount: 30 });
     await vi.advanceTimersByTimeAsync(TICK_MS);
-    const second = decoder.decode((await reader.read()).value);
+    // Idle heartbeats are SSE comments, not duplicate progress events.
+    let second = decoder.decode((await reader.read()).value);
+    while (second.startsWith(":")) {
+      second = decoder.decode((await reader.read()).value);
+    }
     await reader.cancel();
 
     expect(parseEvent(first.split("\n\n")[0])).toMatchObject({

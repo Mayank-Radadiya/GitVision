@@ -21,6 +21,103 @@ import { getOctokit } from "../client";
 import { parseGitHubUrl } from "../utils";
 import { logger } from "@/src/lib/logger";
 import { INITIAL_INDEXING_STATUS } from "@/src/lib/indexing-status";
+import { eq } from "drizzle-orm";
+
+type Repository = GraphQLRepoData["repository"];
+type CommitNode = NonNullable<
+  Repository["defaultBranchRef"]
+>["target"]["history"]["nodes"][number];
+
+function repositoryMetadata(repoData: Repository) {
+  const edges = repoData.languages?.edges ?? [];
+  const totalBytes = edges.reduce((sum, edge) => sum + edge.size, 0);
+  const languages: LanguageEntry[] = edges.map((edge) => ({
+    name: edge.node.name,
+    color: edge.node.color ?? null,
+    size: edge.size,
+    percentage:
+      totalBytes > 0 ? Math.round((edge.size / totalBytes) * 1000) / 10 : 0,
+  }));
+  return {
+    star: repoData.stargazerCount,
+    forks: repoData.forkCount,
+    totalBranches: repoData.refs.totalCount,
+    totalContributors: repoData.mentionableUsers.totalCount,
+    totalCommits: repoData.defaultBranchRef?.target?.history?.totalCount ?? 0,
+    description: repoData.description,
+    defaultBranch: repoData.defaultBranchRef?.name ?? null,
+    languages,
+  };
+}
+
+async function storeRecentCommits(projectId: string, nodes: CommitNode[]) {
+  for (let i = 0; i < nodes.length; i += GITHUB_CONFIG.COMMIT_BATCH_SIZE) {
+    const rows = nodes
+      .slice(i, i + GITHUB_CONFIG.COMMIT_BATCH_SIZE)
+      .map((node) => ({
+        commitHash: node.oid,
+        commitMessage: node.message || node.messageHeadline || "",
+        authorName: (node.author?.name || DEFAULTS.NAME).substring(0, 255),
+        authorAvatar: (node.author?.avatarUrl || DEFAULTS.AVATAR).substring(
+          0,
+          255,
+        ),
+        authorEmail: (node.author?.email || DEFAULTS.EMAIL).substring(0, 255),
+        authorDate: new Date(node.authoredDate),
+        committerName: (node.committer?.name || DEFAULTS.NAME).substring(
+          0,
+          255,
+        ),
+        committerEmail: (node.committer?.email || DEFAULTS.EMAIL).substring(
+          0,
+          255,
+        ),
+        committerDate: new Date(node.committedDate),
+        projectId,
+      }));
+    // A failed batch is safely replayable. Never replace valid history or AI
+    // summaries, including commits outside the current bounded GitHub window.
+    await db
+      .insert(commitsTable)
+      .values(rows)
+      .onConflictDoNothing({
+        target: [commitsTable.commitHash, commitsTable.projectId],
+      });
+  }
+}
+
+/**
+ * Refresh metadata and upsert the latest 100 default-branch commits. This is a
+ * bounded history sample, not a complete mirror: gaps over 100 new commits are
+ * not backfilled and older stored history is retained. totalCommits is GitHub's
+ * full count. A failed read writes nothing; failed inserts retain valid batches
+ * for a retry. Metadata is published only once every commit batch succeeds.
+ */
+export async function refreshRepositoryMetadata(
+  url: string,
+  projectId: string,
+): Promise<void> {
+  const { owner, repo } = parseGitHubUrl(url);
+  const { repository } = await getOctokit().graphql<GraphQLRepoData>(
+    REPO_METADATA_QUERY,
+    {
+      owner,
+      repo,
+      commitCount: GITHUB_CONFIG.INITIAL_COMMIT_COUNT,
+    },
+  );
+  await storeRecentCommits(
+    projectId,
+    repository.defaultBranchRef?.target?.history?.nodes ?? [],
+  );
+  await db
+    .update(projectTables)
+    .set({
+      ...repositoryMetadata(repository),
+      updatedAt: new Date(),
+    })
+    .where(eq(projectTables.id, projectId));
+}
 
 /**
  * Creates a new project in the database with GitHub repository information.
@@ -63,7 +160,7 @@ export async function createNewProject(
     }
 
     const { owner, repo } = parseGitHubUrl(url);
-    logger.info( "Creating new project (GraphQL)", {
+    logger.info("Creating new project (GraphQL)", {
       owner,
       repo,
       projectName,
@@ -98,19 +195,6 @@ export async function createNewProject(
       );
     }
 
-    // ── Map language edges → LanguageEntry[] with computed percentages ──
-    const languageEdges = repoData.languages?.edges ?? [];
-    const totalBytes = languageEdges.reduce((sum, e) => sum + e.size, 0);
-    const languages: LanguageEntry[] = languageEdges.map((edge) => ({
-      name: edge.node.name,
-      color: edge.node.color ?? null,
-      size: edge.size,
-      percentage:
-        totalBytes > 0
-          ? Math.round((edge.size / totalBytes) * 1000) / 10 // round to 1 dp
-          : 0,
-    }));
-
     // ── Insert project row ──
     // NOTE: neon-http driver does NOT support db.transaction().
     // Inserts are sequential — if a commit batch fails, the project row
@@ -121,12 +205,7 @@ export async function createNewProject(
         projectName: (projectName.trim() || repo).substring(0, 255),
         githubUrl: url.substring(0, 255),
         ownerId: userId,
-        star: repoData.stargazerCount || 0,
-        forks: repoData.forkCount || 0,
-        totalBranches: repoData.refs.totalCount || 0,
-        totalContributors: repoData.mentionableUsers.totalCount || 0,
-        totalCommits: history?.totalCount || 0,
-        languages, // ← tech stack breakdown
+        ...repositoryMetadata(repoData),
         // totalFiles: 0 is the column default; updated by getRepositoryFiles()
         //
         // A new row starts un-claimed. `projectCreated` does not write this
@@ -146,40 +225,12 @@ export async function createNewProject(
 
     // ── Batch-insert the commits returned by GraphQL ──
     if (history?.nodes?.length) {
-      const batchSize = GITHUB_CONFIG.COMMIT_BATCH_SIZE;
+      await storeRecentCommits(newProject.id, history.nodes);
 
-      for (let i = 0; i < history.nodes.length; i += batchSize) {
-        const batch = history.nodes.slice(i, i + batchSize);
-
-        const commitRows = batch.map((node) => ({
-          commitHash: node.oid,
-          commitMessage: node.message || node.messageHeadline || "",
-          authorName: (node.author?.name || DEFAULTS.NAME).substring(0, 255),
-          authorAvatar: (node.author?.avatarUrl || DEFAULTS.AVATAR).substring(
-            0,
-            255,
-          ),
-          authorEmail: (node.author?.email || DEFAULTS.EMAIL).substring(0, 255),
-          authorDate: new Date(node.authoredDate),
-          committerName: (node.committer?.name || DEFAULTS.NAME).substring(
-            0,
-            255,
-          ),
-          committerEmail: (node.committer?.email || DEFAULTS.EMAIL).substring(
-            0,
-            255,
-          ),
-          committerDate: new Date(node.committedDate),
-          projectId: newProject.id,
-        }));
-
-        await db.insert(commitsTable).values(commitRows);
-      }
-
-      logger.info( `Stored ${history.nodes.length} commits via GraphQL`);
+      logger.info(`Stored ${history.nodes.length} commits via GraphQL`);
     }
 
-    logger.info( "Project created successfully", {
+    logger.info("Project created successfully", {
       projectId: newProject.id,
       stats: {
         stars: newProject.star,
@@ -214,7 +265,7 @@ export async function createNewProject(
       );
     }
 
-    logger.error( "Error creating project", {
+    logger.error("Error creating project", {
       url,
       projectName,
       userId,
