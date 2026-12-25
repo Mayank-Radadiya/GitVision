@@ -35,6 +35,7 @@ interface ChatErrorCardProps {
   onRetry: () => void;
   retryDisabled?: boolean;
   onDismiss?: () => void;
+  projectId?: string | null;
 }
 
 /**
@@ -46,6 +47,7 @@ export function ChatErrorCard({
   onRetry,
   retryDisabled,
   onDismiss,
+  projectId,
 }: ChatErrorCardProps) {
   const Icon = ERROR_ICONS[error.code] ?? AlertTriangle;
 
@@ -67,7 +69,19 @@ export function ChatErrorCard({
               variant="outline"
               className="h-7 px-2.5 text-xs"
             >
-              <Link href="/dashboard">Claim credits</Link>
+              <Link href="/settings">View credits</Link>
+            </Button>
+          )}
+          {error.code === "project_not_ready" && projectId && (
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              className="h-7 px-2.5 text-xs"
+            >
+              <Link href={`/dashboard/user-project/${projectId}`}>
+                View index status
+              </Link>
             </Button>
           )}
           {error.code === "unauthorized" && (

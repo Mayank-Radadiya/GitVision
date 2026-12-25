@@ -11,6 +11,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
+import Link from "next/link";
 import ReactMarkdown, { type Components } from "react-markdown";
 import {
   AlertTriangle,
@@ -41,6 +42,13 @@ import { CHAT_TURN_COST } from "@/src/lib/credits-constants";
 import { describeAskContext } from "./ask-context";
 import { extractOutline, type SymbolKind } from "./outline";
 import type { LineRange } from "./code-surface";
+import { ChatErrorCard } from "@/src/features/chat/components/chat-error";
+import {
+  parseChatError,
+  type ChatErrorInfo,
+} from "@/src/shared/lib/chat-errors";
+import { MAX_CHAT_MESSAGE_CHARS } from "@/src/lib/validation/schemas";
+import { trimMessagesForRequest } from "@/src/features/chat/lib/request-messages";
 
 export type RightPanelTab = "ask" | "outline";
 
@@ -136,7 +144,13 @@ function extractCitations(
   while ((match = CITATION_REGEX.exec(text)) !== null) {
     const rawPath = match[1];
     const line = Number(match[2]);
-    if (!rawPath || !Number.isFinite(line) || line < 1) continue;
+    if (
+      !rawPath ||
+      !Number.isSafeInteger(line) ||
+      line < 1 ||
+      line > 2147483647
+    )
+      continue;
     const normalized = normalizeCandidate(rawPath);
     if (!availablePaths.has(normalized)) continue;
     const key = `${normalized}:${line}`;
@@ -163,14 +177,28 @@ function symbolIcon(kind: SymbolKind) {
   const cls = "h-3.5 w-3.5 shrink-0";
   switch (kind) {
     case "class":
-      return <Box className={cn(cls, "text-[var(--cv-cited)]")} aria-hidden="true" />;
+      return (
+        <Box className={cn(cls, "text-[var(--cv-cited)]")} aria-hidden="true" />
+      );
     case "interface":
     case "type":
-      return <Type className={cn(cls, "text-foreground/80")} aria-hidden="true" />;
+      return (
+        <Type className={cn(cls, "text-foreground/80")} aria-hidden="true" />
+      );
     case "enum":
-      return <Braces className={cn(cls, "text-muted-foreground")} aria-hidden="true" />;
+      return (
+        <Braces
+          className={cn(cls, "text-muted-foreground")}
+          aria-hidden="true"
+        />
+      );
     default:
-      return <Code2 className={cn(cls, "text-muted-foreground")} aria-hidden="true" />;
+      return (
+        <Code2
+          className={cn(cls, "text-muted-foreground")}
+          aria-hidden="true"
+        />
+      );
   }
 }
 
@@ -193,12 +221,23 @@ function AskOutlinePanel({
   onPendingQuestionHandled,
 }: AskOutlinePanelProps) {
   const [input, setInput] = useState("");
-  const [chatError, setChatError] = useState<string | null>(null);
+  const [chatError, setChatError] = useState<ChatErrorInfo | null>(null);
+  const [savedChatId, setSavedChatId] = useState<string | null>(null);
+  const chatIdRef = useRef<string | null>(null);
+  const sendingRef = useRef(false);
+  const [opening, setOpening] = useState(false);
+  const [stopped, setStopped] = useState(false);
+  const utils = trpc.useUtils();
+  const createChat = trpc.chat.create.useMutation();
   const scrollRef = useRef<HTMLDivElement>(null);
 
   // Refs keep the transport stable while always sending current file/range.
   const filePathRef = useRef<string | null>(activeFilePath);
   const rangeRef = useRef<LineRange | null>(selectedRange);
+  const requestContextRef = useRef<{
+    filePath: string | null;
+    range: LineRange | null;
+  }>({ filePath: activeFilePath, range: selectedRange });
   filePathRef.current = activeFilePath;
   rangeRef.current = selectedRange;
 
@@ -231,41 +270,124 @@ function AskOutlinePanel({
           credentials,
           body: {
             ...body,
-            messages: reqMessages.slice(-16),
+            chatId: chatIdRef.current,
+            messages: trimMessagesForRequest(reqMessages).map((message) => ({
+              role: message.role,
+              content: getMessageText(message),
+            })),
             trigger,
             messageId,
-            filePath: filePathRef.current ?? undefined,
-            lineRange: rangeRef.current ?? undefined,
+            filePath: requestContextRef.current.filePath ?? undefined,
+            lineRange: requestContextRef.current.range ?? undefined,
           },
         }),
       }),
     [projectId],
   );
 
-  const { messages, sendMessage, stop, status, setMessages } = useChat({
-    id: `code-viewer-ask-${projectId}`,
-    transport,
-    onError(err) {
-      setChatError(err.message || "Could not get an answer right now.");
-    },
-    onFinish() {
-      void creditsQuery.refetch();
-    },
-  });
+  const { messages, sendMessage, regenerate, stop, status, setMessages } =
+    useChat({
+      id: `code-viewer-ask-${projectId}`,
+      transport,
+      onError(err) {
+        setChatError(parseChatError(err));
+        void creditsQuery.refetch();
+      },
+      onFinish({ isAbort, isError, isDisconnect, finishReason }) {
+        void creditsQuery.refetch();
+        void utils.chat.getAll.invalidate();
+        if (isAbort) setStopped(true);
+        else if (
+          !isError &&
+          (isDisconnect ||
+            (finishReason !== "stop" && finishReason !== "length"))
+        ) {
+          setChatError(
+            parseChatError(
+              new Error(
+                "The reply was interrupted before it could be saved. Try again.",
+              ),
+            ),
+          );
+        }
+      },
+    });
 
-  const isBusy = status === "submitted" || status === "streaming";
+  const isBusy = opening || status === "submitted" || status === "streaming";
 
   const submitQuestion = useCallback(
-    (text: string) => {
-      const trimmed = text.trim();
-      if (!trimmed || isBusy || askDisabledReason !== null || outOfCredits) {
+    async (text?: string) => {
+      const trimmed = text?.trim();
+      if (
+        (text !== undefined && !trimmed) ||
+        (trimmed && trimmed.length > MAX_CHAT_MESSAGE_CHARS) ||
+        sendingRef.current ||
+        isBusy ||
+        askDisabledReason !== null ||
+        outOfCredits
+      ) {
         return;
       }
+      const context = trimmed
+        ? { filePath: filePathRef.current, range: rangeRef.current }
+        : requestContextRef.current;
+      const contextLabel = context.filePath
+        ? `${context.filePath}${context.range ? `:${context.range.start}-${context.range.end}` : ""}`
+        : "Entire repository";
+      const question = trimmed
+        ? `${trimmed}\n\nContext: ${contextLabel}`
+        : undefined;
+      if (question && question.length > MAX_CHAT_MESSAGE_CHARS) {
+        setChatError(
+          parseChatError(
+            JSON.stringify({
+              code: "invalid_request",
+              message:
+                "Shorten your question to leave room for the file context.",
+            }),
+          ),
+        );
+        return;
+      }
+      requestContextRef.current = context;
+      sendingRef.current = true;
       setChatError(null);
-      setInput("");
-      void sendMessage({ text: trimmed });
+      setStopped(false);
+      try {
+        if (!chatIdRef.current) {
+          setOpening(true);
+          const chat = await createChat.mutateAsync({
+            type: "project",
+            projectId,
+            title: trimmed?.replace(/\s+/g, " ").slice(0, 80),
+          });
+          chatIdRef.current = chat.id;
+          setSavedChatId(chat.id);
+          void utils.chat.getAll.invalidate();
+        }
+        if (trimmed) {
+          setInput("");
+          await sendMessage({ text: question! });
+        } else await regenerate();
+      } catch (error) {
+        setChatError(parseChatError(error));
+      } finally {
+        sendingRef.current = false;
+        setOpening(false);
+        void creditsQuery.refetch();
+      }
     },
-    [askDisabledReason, isBusy, outOfCredits, sendMessage],
+    [
+      askDisabledReason,
+      isBusy,
+      outOfCredits,
+      sendMessage,
+      regenerate,
+      createChat,
+      projectId,
+      utils,
+      creditsQuery,
+    ],
   );
 
   // Handle "Explain" triggered from line selection in the code surface.
@@ -275,8 +397,17 @@ function AskOutlinePanel({
     if (handledQuestionId.current === pendingQuestion.id) return;
     handledQuestionId.current = pendingQuestion.id;
     onPendingQuestionHandled();
-    submitQuestion(pendingQuestion.text);
-  }, [onPendingQuestionHandled, pendingQuestion, submitQuestion]);
+    if (!isBusy && !outOfCredits && !askDisabledReason)
+      void submitQuestion(pendingQuestion.text);
+    else setInput(pendingQuestion.text);
+  }, [
+    onPendingQuestionHandled,
+    pendingQuestion,
+    submitQuestion,
+    isBusy,
+    outOfCredits,
+    askDisabledReason,
+  ]);
 
   // Keep conversation scrolled to latest message.
   useEffect(() => {
@@ -336,7 +467,7 @@ function AskOutlinePanel({
             type="button"
             onClick={onClose}
             aria-label="Hide Ask and Outline panel"
-            className="text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer rounded p-1 transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:ring-ring cursor-pointer rounded p-1 transition-colors outline-none focus-visible:ring-1"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -379,10 +510,26 @@ function AskOutlinePanel({
                 type="button"
                 onClick={onClearRange}
                 aria-label="Clear selected line range"
-                className="text-muted-foreground hover:text-foreground cursor-pointer rounded p-0.5 transition-colors duration-150 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                className="text-muted-foreground hover:text-foreground focus-visible:ring-ring cursor-pointer rounded p-0.5 transition-colors duration-150 outline-none focus-visible:ring-1"
               >
                 <X className="h-3 w-3" aria-hidden="true" />
               </button>
+            )}
+          </div>
+
+          <div className="border-border text-muted-foreground flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-[11px]">
+            <span>
+              {savedChatId
+                ? "Conversation saved in Chat"
+                : "Questions and replies are saved in Chat"}
+            </span>
+            {savedChatId && !isBusy && (
+              <Link
+                href={`/chat/${savedChatId}`}
+                className="text-foreground focus-visible:ring-ring rounded font-medium underline underline-offset-2 focus-visible:ring-2"
+              >
+                Continue in Chat
+              </Link>
             )}
           </div>
 
@@ -397,10 +544,18 @@ function AskOutlinePanel({
                 aria-hidden="true"
               />
               <div>
-                <p className="text-foreground font-medium">No credits remaining</p>
+                <p className="text-foreground font-medium">
+                  No credits remaining
+                </p>
                 <p className="text-muted-foreground mt-0.5 text-[11px]">
-                  Each question costs {CHAT_TURN_COST} credit. Claim daily
-                  credits from the dashboard to continue asking.
+                  Each question costs {CHAT_TURN_COST} credit. Check your
+                  balance and daily claim to continue asking.{" "}
+                  <Link
+                    href="/settings"
+                    className="underline underline-offset-2"
+                  >
+                    View credits
+                  </Link>
                 </p>
               </div>
             </div>
@@ -409,7 +564,13 @@ function AskOutlinePanel({
           {/* Indexing unavailable notice */}
           {!outOfCredits && askDisabledReason && (
             <div className="border-border bg-muted/30 text-muted-foreground shrink-0 border-b px-3 py-2 text-[11px]">
-              {askDisabledReason}
+              {askDisabledReason}{" "}
+              <Link
+                href={`/dashboard/user-project/${projectId}`}
+                className="underline underline-offset-2"
+              >
+                View index status
+              </Link>
             </div>
           )}
 
@@ -504,17 +665,42 @@ function AskOutlinePanel({
 
             {isBusy && (
               <div className="text-muted-foreground flex items-center gap-1.5 text-[11px]">
-                <Loader2 className="h-3 w-3 motion-safe:animate-spin" aria-hidden="true" />
-                <span>Thinking…</span>
+                <Loader2
+                  className="h-3 w-3 motion-safe:animate-spin"
+                  aria-hidden="true"
+                />
+                <span>{opening ? "Opening conversation…" : "Thinking…"}</span>
               </div>
             )}
 
             {chatError && (
+              <ChatErrorCard
+                error={chatError}
+                projectId={projectId}
+                retryDisabled={!canAsk}
+                onRetry={() => {
+                  void submitQuestion(messages.length ? undefined : input);
+                }}
+                onDismiss={() => setChatError(null)}
+              />
+            )}
+            {stopped && !isBusy && !chatError && (
               <div
-                role="alert"
-                className="text-destructive bg-destructive/10 rounded-md px-2.5 py-2 text-[11px]"
+                role="status"
+                className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs"
               >
-                {chatError}
+                Response stopped. The partial reply is not saved.
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={!canAsk}
+                  onClick={() => {
+                    void submitQuestion();
+                  }}
+                >
+                  Try again
+                </Button>
               </div>
             )}
           </div>
@@ -527,7 +713,10 @@ function AskOutlinePanel({
             }}
             className="border-border shrink-0 border-t p-2.5"
           >
-            <label htmlFor={`code-viewer-ask-input-${projectId}`} className="sr-only">
+            <label
+              htmlFor={`code-viewer-ask-input-${projectId}`}
+              className="sr-only"
+            >
               Ask a question about {askContext.label}
             </label>
             <textarea
@@ -536,12 +725,17 @@ function AskOutlinePanel({
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing
+                ) {
                   e.preventDefault();
                   submitQuestion(input);
                 }
               }}
-              disabled={!canAsk}
+              disabled={askDisabledReason !== null || outOfCredits}
+              maxLength={MAX_CHAT_MESSAGE_CHARS}
               placeholder={
                 outOfCredits
                   ? "No credits remaining"
@@ -549,7 +743,7 @@ function AskOutlinePanel({
                     ? "Indexing required to ask"
                     : askContext.placeholder
               }
-              className="bg-background border-border text-foreground placeholder:text-muted-foreground w-full resize-none rounded-md border px-2.5 py-2 text-xs outline-none focus:ring-1 focus:ring-ring disabled:opacity-50"
+              className="bg-background border-border text-foreground placeholder:text-muted-foreground focus:ring-ring w-full resize-none rounded-md border px-2.5 py-2 text-xs outline-none focus:ring-1 disabled:opacity-50"
             />
             <div className="mt-1.5 flex items-center justify-between gap-2">
               <span className="text-muted-foreground font-mono text-[10px] tabular-nums">
@@ -560,10 +754,16 @@ function AskOutlinePanel({
                 {messages.length > 0 && !isBusy && (
                   <button
                     type="button"
-                    onClick={() => setMessages([])}
+                    onClick={() => {
+                      setMessages([]);
+                      chatIdRef.current = null;
+                      setSavedChatId(null);
+                      setChatError(null);
+                      setStopped(false);
+                    }}
                     className="text-muted-foreground hover:text-foreground cursor-pointer rounded px-1.5 py-1 text-[10px]"
                   >
-                    Clear
+                    New chat
                   </button>
                 )}
                 {isBusy ? (
@@ -572,6 +772,7 @@ function AskOutlinePanel({
                     size="sm"
                     variant="outline"
                     onClick={() => stop()}
+                    disabled={opening}
                     className="h-7 gap-1 px-2 text-xs"
                   >
                     <Square className="h-3 w-3" aria-hidden="true" />
@@ -582,7 +783,7 @@ function AskOutlinePanel({
                     type="submit"
                     size="sm"
                     disabled={!canAsk || !input.trim()}
-                    className="h-7 gap-1 px-2.5 text-xs disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                    className="disabled:bg-muted disabled:text-muted-foreground h-7 gap-1 px-2.5 text-xs disabled:opacity-100"
                   >
                     Ask
                     <CornerDownLeft className="h-3 w-3" aria-hidden="true" />
@@ -605,7 +806,10 @@ function AskOutlinePanel({
           ) : outline.length === 0 ? (
             <p className="text-muted-foreground p-4 text-xs">
               No symbols detected in{" "}
-              <span className="text-foreground font-mono">{activeFileName}</span>.
+              <span className="text-foreground font-mono">
+                {activeFileName}
+              </span>
+              .
             </p>
           ) : (
             <ul className="divide-border/50 divide-y py-1">
@@ -614,7 +818,7 @@ function AskOutlinePanel({
                   <button
                     type="button"
                     onClick={() => onJumpToLine(sym.line)}
-                    className="hover:bg-accent/50 flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+                    className="hover:bg-accent/50 focus-visible:ring-ring flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset"
                   >
                     {symbolIcon(sym.kind)}
                     <span className="text-foreground min-w-0 flex-1 truncate font-mono text-xs">
@@ -634,4 +838,10 @@ function AskOutlinePanel({
   );
 }
 
-export default memo(AskOutlinePanel);
+// Reset the durable conversation if this panel is reused for another project.
+// File and line selection changes within one project retain the conversation.
+export default memo(function ProjectAskOutlinePanel(
+  props: AskOutlinePanelProps,
+) {
+  return <AskOutlinePanel key={props.projectId} {...props} />;
+});

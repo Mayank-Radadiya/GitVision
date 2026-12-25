@@ -15,6 +15,8 @@ export type ChatErrorCode =
   | "invalid_request"
   | "rate_limited"
   | "out_of_credits"
+  | "account_not_ready"
+  | "save_failed"
   | "project_not_found"
   | "project_not_ready"
   | "chat_not_found"
@@ -56,8 +58,21 @@ export const CHAT_ERROR_META: Record<
   },
   out_of_credits: {
     title: "Out of credits",
-    message: "You're out of credits. Please top up to continue chatting.",
+    message:
+      "You're out of credits. Check your balance and daily credit claim to continue.",
     retryable: false,
+  },
+  account_not_ready: {
+    title: "Account setup in progress",
+    message:
+      "Your account is still being set up. Wait a moment and try again. If this continues, sign out and sign in again. No credit was used.",
+    retryable: true,
+  },
+  save_failed: {
+    title: "Reply could not be saved",
+    message:
+      "This reply was not saved to your history. Copy any text you need, then try again. The credit refund was requested.",
+    retryable: true,
   },
   project_not_ready: {
     title: "Repository not ready",
@@ -178,7 +193,7 @@ export function parseChatError(error: unknown): ChatErrorInfo | null {
       : (raw?.message ?? "Something went wrong.");
 
   const name = raw?.name ?? "";
-  if (name === "AbortError" || /aborted|operation was aborted/i.test(message)) {
+  if (name === "AbortError") {
     return null;
   }
 
@@ -188,7 +203,10 @@ export function parseChatError(error: unknown): ChatErrorInfo | null {
   try {
     const parsed = JSON.parse(message);
     if (parsed && typeof parsed === "object") {
-      if (typeof parsed.code === "string" && parsed.code in CHAT_ERROR_META) {
+      if (
+        typeof parsed.code === "string" &&
+        Object.hasOwn(CHAT_ERROR_META, parsed.code)
+      ) {
         code = parsed.code as ChatErrorCode;
       }
       if (typeof parsed.message === "string") serverMessage = parsed.message;
@@ -198,6 +216,12 @@ export function parseChatError(error: unknown): ChatErrorInfo | null {
     }
   } catch {
     // Plain transport error text (e.g. "Failed to fetch") — handled below.
+    if (
+      /^(?:AbortError:\s*)?(?:The )?(?:operation|request) was aborted\.?$/i.test(
+        message,
+      )
+    )
+      return null;
   }
 
   // Status-code fallback for non-JSON transport errors.
@@ -220,4 +244,26 @@ export function parseChatError(error: unknown): ChatErrorInfo | null {
     title: meta.title,
     retryable: meta.retryable,
   };
+}
+
+/** Match only account FKs, including the cause wrapper used by Drizzle. */
+export function isChatAccountForeignKeyError(error: unknown): boolean {
+  let current = error;
+  const seen = new Set<unknown>();
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    const entry = current as {
+      code?: unknown;
+      constraint?: unknown;
+      cause?: unknown;
+    };
+    if (
+      entry.code === "23503" &&
+      (entry.constraint === "project_chats_user_id_users_id_fk" ||
+        entry.constraint === "credit_transactions_user_id_users_id_fk")
+    )
+      return true;
+    current = entry.cause;
+  }
+  return false;
 }

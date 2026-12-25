@@ -13,6 +13,7 @@ import {
   DialogTrigger,
 } from "@/src/shared/components/ui/dialog";
 import type { ExportableMessage } from "../lib/export-markdown";
+import { normalizeSourcePath } from "../lib/citations";
 
 interface ChatSourcesProps {
   chatId: string;
@@ -37,8 +38,7 @@ function SourceList({
   const paths = useMemo(() => {
     const files = new Set<string>();
     const add = (file: string) => {
-      if (typeof file !== "string") return;
-      const path = file.replace(/^\/+/, "");
+      const path = normalizeSourcePath(file);
       if (path) files.add(path);
     };
     for (const m of messages) {
@@ -92,16 +92,17 @@ function SourceList({
             </button>
           </p>
         )}
-        {!matches.length && !(hasMore && older.isLoading) && (
-          <p
-            role="status"
-            className="text-muted-foreground px-3 py-6 text-center text-sm"
-          >
-            {term
-              ? "No matching files. Try a shorter path."
-              : "No files were referenced in these answers."}
-          </p>
-        )}
+        {!matches.length &&
+          !(hasMore && (older.isLoading || older.isError)) && (
+            <p
+              role="status"
+              className="text-muted-foreground px-3 py-6 text-center text-sm"
+            >
+              {term
+                ? "No matching files. Try a shorter path."
+                : "No files were referenced in these answers."}
+            </p>
+          )}
         {matches.map((file) => {
           const split = file.lastIndexOf("/");
           return (
