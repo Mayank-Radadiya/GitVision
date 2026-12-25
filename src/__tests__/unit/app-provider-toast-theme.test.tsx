@@ -27,6 +27,11 @@ vi.mock("react-hot-toast", () => ({
   }) => <div data-testid="toaster" data-color={toastOptions.style.color} />,
 }));
 
+// This suite isolates toast rendering; saved-theme behavior has its own regressions.
+vi.mock("@/src/features/user/components/settings/SavedThemePreference", () => ({
+  default: () => null,
+}));
+
 import Provider from "@/src/shared/providers/app-provider";
 
 describe("app provider toasts", () => {

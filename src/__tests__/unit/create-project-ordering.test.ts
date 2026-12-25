@@ -69,6 +69,8 @@ vi.mock("@/src/lib/inngest/client", () => ({
 vi.mock("@/src/lib/credits", () => ({
   PROJECT_CREATION_COST: 10,
   COMMIT_SUMMARY_COST: 1,
+  // Provisioning is already complete for the existing user in this fixture.
+  grantSignupCredits: vi.fn(async () => null),
   openCharge: vi.fn(async (userId: string, cost: number, reason: string) => {
     calls.push("spendCredits");
     if (dbState.spendThrows) throw new Error("charge failed");

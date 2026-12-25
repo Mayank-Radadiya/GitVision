@@ -151,7 +151,7 @@ describe.sequential("Clerk webhook", () => {
   );
 
   it(
-    "does not hand out credits on an update, only on insert",
+    "keeps profile updates from overwriting credits and provisions new users at zero",
     { timeout: 20000 },
     async () => {
       (globalThis as { __clerkEvent?: unknown }).__clerkEvent = {
@@ -165,9 +165,9 @@ describe.sequential("Clerk webhook", () => {
 
       await invoke();
 
-      // credits must be in the INSERT values only; replaying the webhook
-      // must never refill a user's balance.
-      expect(state.insert.values?.credits).toBe(100);
+      // Insert at zero; the shared idempotent grant writes the welcome ledger.
+      // Profile updates must never overwrite the existing balance.
+      expect(state.insert.values?.credits).toBe(0);
       expect(state.insert.conflict?.set).not.toHaveProperty("credits");
     },
   );

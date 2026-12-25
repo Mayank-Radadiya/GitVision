@@ -1,9 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { creditTransactions, usersTable } from "@/db/schema";
+import { usersTable } from "@/db/schema";
 
 type User = { id: string; credits: number };
 let user: User | undefined;
-let ledger: { id: string; refId: string | null }[];
 let inserted: Record<string, unknown>[];
 const { grant, createRepo } = vi.hoisted(() => ({
   grant: vi.fn(),
@@ -36,9 +35,7 @@ vi.mock("@/db", () => ({
             ? user
               ? [user]
               : []
-            : table === creditTransactions
-              ? ledger
-              : [],
+            : [],
       };
       return query;
     },
@@ -53,11 +50,10 @@ vi.mock("@/db", () => ({
   },
 }));
 vi.mock("@/src/lib/credits", () => ({
-  SIGNUP_CREDIT_GRANT: 100,
   PROJECT_CREATION_COST: 10,
   COMMIT_SUMMARY_COST: 1,
   RISK_ANALYSIS_COST: 1,
-  grantCredits: grant,
+  grantSignupCredits: grant,
   openCharge: async () => ({ settle: vi.fn(), refund: vi.fn() }),
 }));
 vi.mock("@/src/lib/github", () => ({ createNewProject: createRepo }));
@@ -77,27 +73,20 @@ const create = () =>
 
 beforeEach(() => {
   user = undefined;
-  ledger = [];
   inserted = [];
   createRepo.mockReset().mockResolvedValue({ projectId: "p1" });
-  grant.mockReset().mockImplementation(async (_id, amount, _reason, refId) => {
-    user!.credits += amount;
-    ledger.push({ id: "grant", refId });
+  grant.mockReset().mockImplementation(async () => {
+    user!.credits += 100;
     return user!.credits;
   });
 });
 
 describe("lazy user provisioning", () => {
-  it("creates a zero-balance user and grants signup credits through the keyed ledger helper", async () => {
+  it("creates a zero-balance user and delegates the signup grant to the shared ledger helper", async () => {
     await create();
     expect(inserted[0]).toMatchObject({ id: "user1", credits: 0 });
-    expect(grant).toHaveBeenCalledWith(
-      "user1",
-      100,
-      "signup_grant",
-      "signup:user1",
-    );
-    expect(ledger).toEqual([{ id: "grant", refId: "signup:user1" }]);
+    expect(grant).toHaveBeenCalledExactlyOnceWith("user1");
+    expect(user?.credits).toBe(100);
     expect(createRepo).toHaveBeenCalledOnce();
   });
 
@@ -105,17 +94,19 @@ describe("lazy user provisioning", () => {
     grant.mockRejectedValueOnce(new Error("temporary failure"));
     await expect(create()).rejects.toThrow();
     expect(user?.credits).toBe(0);
+    expect(createRepo).not.toHaveBeenCalled();
     await create();
     expect(inserted).toHaveLength(1);
     expect(user?.credits).toBe(100);
-    expect(ledger).toHaveLength(1);
+    expect(grant).toHaveBeenCalledTimes(2);
   });
 
-  it("does not grant again for legacy signup ledger rows without a refId", async () => {
+  it("defers existing-account reconciliation to the helper and re-reads the balance", async () => {
     user = { id: "user1", credits: 90 };
-    ledger = [{ id: "legacy-grant", refId: null }];
+    grant.mockResolvedValueOnce(null);
     await create();
-    expect(grant).not.toHaveBeenCalled();
+    expect(inserted).toHaveLength(0);
+    expect(grant).toHaveBeenCalledExactlyOnceWith("user1");
     expect(user.credits).toBe(90);
   });
 });

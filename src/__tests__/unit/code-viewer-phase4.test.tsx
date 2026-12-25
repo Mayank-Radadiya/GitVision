@@ -82,6 +82,14 @@ vi.mock("ai", () => ({
 
 vi.mock("@/src/lib/trpc/client", () => ({
   trpc: {
+    useUtils: () => ({ chat: { getAll: { invalidate: vi.fn() } } }),
+    chat: {
+      create: {
+        useMutation: () => ({
+          mutateAsync: vi.fn().mockResolvedValue({ id: "inline-chat" }),
+        }),
+      },
+    },
     project: {
       getCredits: {
         useQuery: () => ({ data: h.creditsRemaining, refetch: vi.fn() }),
