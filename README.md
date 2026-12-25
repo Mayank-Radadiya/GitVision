@@ -1,271 +1,206 @@
-<p align="center">
-  <img src="https://img.shields.io/badge/Next.js-15-black?style=for-the-badge&logo=next.js" alt="Next.js 15" />
-  <img src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react" alt="React 19" />
-  <img src="https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?style=for-the-badge&logo=tailwindcss" alt="Tailwind CSS" />
-  <img src="https://img.shields.io/badge/PostgreSQL-Neon-4169E1?style=for-the-badge&logo=postgresql" alt="Neon Postgres" />
-</p>
+# GitVision
 
-# 🔭 GitVision
+GitVision imports GitHub repositories, displays repository analytics and source
+files, and answers questions using repository context. It uses Next.js 15,
+React 19, TypeScript, Tailwind 4, Drizzle, Clerk, and Inngest.
 
-**AI-powered GitHub repository intelligence platform.**
+## Product scope
 
-GitVision syncs your GitHub repositories, generates AI-powered commit summaries, builds vector embeddings of your codebase, and lets you **chat with your code** using RAG (Retrieval-Augmented Generation). Think of it as a smart copilot that deeply understands your project's structure and history.
+- Repository dashboard, syntax-highlighted file browser, issues and pull
+  requests, contributor analytics, and on-demand commit summaries.
+- General and project chat with streaming responses, persistent full-chat
+  history, and source citations. The code viewer's inline Ask is temporary.
+- Gemini `gemini-3.5-flash-lite` for chat, query rewriting/classification, and
+  summaries; OpenRouter `qwen/qwen3-embedding-8b` for 768-dimensional embeddings.
+- Neon PostgreSQL with `vector` and `pg_trgm`; source code is stored in
+  `project_files` until project/account deletion.
+- Custom Clerk password, email verification, password reset, and Google redirect
+  forms. User synchronization uses signed Clerk webhooks.
 
----
+Embedding coverage is capped at 500 files, ingestion skips files larger than
+1 MB, initial history imports at most 100 commits, and issues/PRs are capped at
+2,000 each with ten inline comments per item. Check the Inngest sync job before
+assuming a complete or continuously refreshed Git history mirror.
 
-## ✨ Features
+The landing product preview uses fixtures. Paid plans, checkout, shared team
+tenancy/invitations, per-user GitHub repository authorization, full account
+export, and a soft-delete window are not implemented.
 
-### 🧠 AI-Powered Insights
+## Local setup
 
-- **Commit Summaries** — Gemini-generated plain-English summaries, produced on demand for the 100 most recent commits
-- **RAG Code Chat** — Ask natural-language questions about your codebase; answers are grounded in your actual source code via vector similarity search
+Use Bun **1.4.0** (the `packageManager` pin and CI version) and a supported Node
+runtime for Node-based tooling. The Vite 8 toolchain requires Node 20.19+ or
+22.12+; Node 22.15+ is a suitable baseline. Install the committed dependency set:
 
-### 📊 Repository Dashboard
-
-- **Commit Activity** — Interactive timeline of project commit history
-- **Tech Stack Breakdown** — Language composition with visual percentage bars
-- **Contributors** — Author-level commit analytics
-- **Stats at a Glance** — Stars, forks, branches, files, and total commits
-
-### 🐛 Issues & Pull Requests
-
-- **Live Sync** — Issues and PRs fetched from GitHub with full metadata
-- **Comment Threads** — Inline display of GitHub discussion threads with avatars
-
-### 📂 Code Browser
-
-- **Full File Tree** — Browse the repository file structure in-app
-- **Syntax-Highlighted Viewer** — Read source code with proper language highlighting
-
-### 💬 Chat with Your Code
-
-- **Contextual Conversations** — Multiple chat sessions per project with persistent history
-- **Vector Search** — Queries are matched against 768-dimension embeddings (`qwen/qwen3-embedding-8b` via OpenRouter) using HNSW indexing
-- **Source Citations** — Responses reference specific files from your codebase
-
----
-
-## 🏗️ Tech Stack
-
-| Layer               | Technology                                                                                                                                                                  |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Framework**       | [Next.js 15](https://nextjs.org/) (App Router, Turbopack)                                                                                                                   |
-| **Language**        | TypeScript 5                                                                                                                                                                |
-| **UI**              | React 19, [Tailwind CSS v4](https://tailwindcss.com/), [shadcn/ui](https://ui.shadcn.com/), [Framer Motion](https://motion.dev/)                                            |
-| **Auth**            | [Clerk](https://clerk.com/)                                                                                                                                                 |
-| **Database**        | [Neon](https://neon.tech/) (Serverless PostgreSQL) with [pgvector](https://github.com/pgvector/pgvector)                                                                    |
-| **ORM**             | [Drizzle ORM](https://orm.drizzle.team/)                                                                                                                                    |
-| **API**             | [tRPC](https://trpc.io/) (end-to-end typesafe APIs)                                                                                                                         |
-| **AI**              | [Google Gemini](https://ai.google.dev/) (chat, query rewrite, commit summaries), [OpenRouter](https://openrouter.ai/) (embeddings), [Vercel AI SDK](https://sdk.vercel.ai/) |
-| **Background Jobs** | [Inngest](https://www.inngest.com/) (durable, event-driven functions)                                                                                                       |
-| **GitHub API**      | [Octokit](https://github.com/octokit/octokit.js)                                                                                                                            |
-| **Validation**      | [Zod](https://zod.dev/)                                                                                                                                                     |
-
----
-
-## 📁 Project Structure
-
-```
-├── app/                    # Next.js App Router pages & API routes
-│   ├── (auth)/             # Sign-in / sign-up flows (Clerk)
-│   ├── (main)/             # Authenticated app shell
-│   │   ├── chat/           # RAG chat interface
-│   │   ├── code-viewer/    # Repository file browser
-│   │   ├── create-project/ # New project onboarding
-│   │   └── dashboard/      # Project analytics dashboard
-│   └── api/                # API endpoints (chat, embeddings, inngest, tRPC, webhooks)
-├── db/                     # Drizzle schema & migrations
-├── src/
-│   ├── features/           # Feature-based architecture
-│   │   ├── auth/           # User & auth utilities
-│   │   ├── chat/           # Chat UI components & logic
-│   │   ├── dashboard/      # Dashboard widgets & analytics
-│   │   ├── landing/        # Marketing landing page
-│   │   ├── projects/       # Project management
-│   │   └── rag/            # Embedding generation & vector search
-│   ├── lib/                # Shared libraries (inngest, trpc, AI clients)
-│   └── shared/             # Shared UI components, hooks, utils
+```sh
+bun install --frozen-lockfile
+cp .env.example .env.local
 ```
 
-> **New to the codebase?** Read [`docs/architecture.md`](docs/architecture.md)
-> first. It covers the layering above, the ingestion and chat flows with
-> diagrams, and the three structural tensions worth knowing before you change
-> anything (no transactions, no row-level security, two ownership guards).
->
-> Security engineering is real and mostly invisible; the defences and the tests
-> that pin them are written up in [`docs/SECURITY.md`](docs/SECURITY.md).
+Fill in the empty values in [.env.example](.env.example). Exported environment
+variables take precedence. Bun loads local environment files for scripts;
+Next.js loads `.env.local` for the app. Never commit credentials.
 
----
+| Variables | Required for |
+| --- | --- |
+| `DATABASE_URL` | App startup and build; use Neon PostgreSQL with `vector` and `pg_trgm` |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | App startup and build; both must belong to the same Clerk instance |
+| `CLERK_WEBHOOK_SECRET` | Reliable user synchronization and signup provisioning |
+| `GITHUB_TOKEN` | Imports using the deployment's shared server token |
+| `GEMINI_API_KEY` | Chat, query rewrite, summaries, and repository AI features |
+| `OPENROUTER_API_KEY` | Code and query embeddings |
+| `INNGEST_DEV=1` plus a running dev server | Local background jobs |
+| `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`, `INNGEST_DEV=0` | Production Inngest events and signed job requests |
 
-## 🚀 Getting Started
+`TEST_DATABASE_URL` is optional and must stay **empty** unless it points at a
+disposable database. Sentry, PostHog, backup location, and E2E fixture overrides
+are optional; their names and defaults are documented in the template.
 
-### Prerequisites
+### Clerk configuration
 
-- **Node.js** ≥ 18 (or [Bun](https://bun.sh/))
-- **Neon** database (free tier works)
-- **Clerk** account for authentication
-- **GitHub Personal Access Token** — for repo syncing
-- **Google Gemini API Key** — for chat responses and commit summaries
-- **OpenRouter API Key** — for embedding generation
+1. Create a Clerk development instance and copy its `pk_test_` and `sk_test_`
+   keys. Enable the password/email-code and Google authentication methods used
+   by the custom forms. The Google callback route is `/sso-callback`.
+2. Set sign-in/sign-up URLs to `/sign-in` and `/sign-up`, with `/dashboard`
+   as the fallback destination. The environment names are in the template.
+3. Add `https://<app-host>/api/webhooks/clerk` in Clerk's Webhooks dashboard and
+   subscribe to `user.created`, `user.updated`, and `user.deleted`. Copy that
+   endpoint's signing secret into `CLERK_WEBHOOK_SECRET`.
+4. Locally, expose the webhook route through a public HTTPS tunnel. Verify a
+   successful delivery in Clerk's dashboard and replay failed events. Browser
+   authentication alone does not prove that the local user and credit ledger
+   were provisioned.
 
-### 1. Clone the repository
+### Database and background jobs
 
-```bash
-git clone https://github.com/Mayank-Radadiya/GitVision.git
-cd GitVision
+For a fresh database, enable extensions and apply the committed migrations:
+
+```sh
+bun run db:init
+bun run db:migrate
 ```
 
-### 2. Install dependencies
+`db:init` enables `vector` and `pg_trgm` in an existing database; it does not
+create a database or apply migrations. `db:generate` generates a migration for
+an intentional schema change. `db:push` reconciles schema directly and is for
+disposable local development, not a substitute for shared migrations.
 
-```bash
-bun install
+Start Next and Inngest in separate terminals:
+
+```sh
+bun run dev
 ```
 
-The repository is a bun workspace — it ships a `bun.lock` and no `package-lock.json`
-or `yarn.lock`. Use bun, or the lockfile will drift from what CI installs.
-
-### 3. Configure environment variables
-
-Create a `.env` file in the project root:
-
-```env
-# Clerk Authentication
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_...
-CLERK_SECRET_KEY=sk_...
-NEXT_PUBLIC_CLERK_SIGN_IN_URL=/sign-in
-NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up
-NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL=/dashboard
-NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL=/dashboard
-CLERK_WEBHOOK_SECRET=whsec_...
-
-# Database (Neon Serverless PostgreSQL)
-DATABASE_URL=postgresql://...
-
-# GitHub
-GITHUB_TOKEN=github_pat_...
-
-# AI / LLM
-GEMINI_API_KEY=AIza...
-OPENROUTER_API_KEY=sk-or-...
+```sh
+bun run inngest
 ```
 
-`bun run test:e2e` needs the Clerk keys to point at a **development** instance
-(`pk_test_` / `sk_test_`). `e2e/global-setup.ts` refuses anything else before it
-calls out, so a test run cannot mint a session against a live one. It creates a
-fixture user on first run and writes `e2e/.auth/user.json` — gitignored, because
-that file is a live credential. Every spec loads that state, so the signed-in
-specs cannot start without a session. Override the identity with
-`CLERK_E2E_USER_EMAIL` / `CLERK_E2E_USER_PASSWORD`.
+With `INNGEST_DEV=1`, open the Inngest dev UI at
+<http://localhost:8288> and register <http://localhost:3000/api/inngest> if it
+was not discovered. Adjust the app port if needed. Creation, indexing, re-sync,
+cleanup, and daily credit jobs need this service running.
 
-### 4. Set up the database
+In production, set `INNGEST_DEV=0`, configure both cloud keys from the same
+Inngest environment, and sync `https://<app-host>/api/inngest` in Inngest Cloud.
+Confirm the endpoint is reachable and jobs execute. Development mode disables
+request signature checks and must not be deployed.
 
-```bash
-# Generate migration files
-bun db:generate
+## Verification
 
-# Push schema to Neon
-bun db:push
+```sh
+bun audit --ignore=GHSA-67mh-4wv8-2f99
+bun run typecheck
+bun run lint
+bun run test
+bun run test:coverage
+bun run build
 ```
 
-### 5. Run the development server
+Use `bun run test`, since plain `bun test` invokes Bun's separate test runner.
+Do not run Next dev and build concurrently in one checkout: they share `.next`.
+A compilation-only build can use placeholders:
 
-```bash
-# Start Next.js (Turbopack)
-bun dev
-
-# In a separate terminal — start Inngest dev server
-bun inngest
+```sh
+DATABASE_URL="postgresql://user:pass@localhost:5432/db" NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="pk_test_placeholder" CLERK_SECRET_KEY="sk_test_placeholder" bun run build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) to see the app.
+Placeholders do not provide a working browser demo or verify real services.
+The 25 December 2026 W1 run passed **1,200 tests in 131 files**, with 23 tests
+in two real-database suites skipped because `TEST_DATABASE_URL` was unset.
+Coverage was 62.08% statements, 57.12% branches, 56.77% functions, and 63.10%
+lines; all configured thresholds passed. These are dated measurements.
+Verification details and dependency exceptions are recorded in
+[the tooling report](docs/audit-w1-2026-12-25.md).
 
----
+### Browser tests
 
-## 📜 Available Scripts
-
-| Command               | Description                                        |
-| --------------------- | -------------------------------------------------- |
-| `bun dev`             | Start Next.js dev server with Turbopack            |
-| `bun build`           | Production build                                   |
-| `bun start`           | Start production server                            |
-| `bun lint`            | Run ESLint                                         |
-| `bun typecheck`       | Run `tsc --noEmit`                                 |
-| `bun test`            | Run the Vitest suite once                          |
-| `bun test:watch`      | Vitest in watch mode                               |
-| `bun test:coverage`   | Vitest with a coverage report                      |
-| `bun test:e2e`        | Run the Playwright end-to-end suite                |
-| `bun db:generate`     | Generate Drizzle migration files                   |
-| `bun db:init`         | Create the database and apply migrations           |
-| `bun db:push`         | Init, then push the schema straight to the database |
-| `bun db:migrate`      | Apply the committed migration files                |
-| `bun db:backup`       | Write a verified SQL dump                          |
-| `bun db:studio`       | Open Drizzle Studio (DB GUI)                       |
-| `bun inngest`         | Start Inngest dev server for background jobs       |
-| `bun clean`           | Remove build artifacts and caches                  |
-
-`db:push` and `db:migrate` both change the database. `db:push` reconciles from
-the schema files and is the right choice for local development; `db:migrate`
-replays the committed SQL migrations and is the right choice anywhere shared.
-
----
-
-## 🗄️ Database Schema
-
-The app uses a relational schema with vector extensions:
-
-- **users** — Clerk-synced user profiles with credit system
-- **projects** — GitHub repo metadata, language breakdown, embedding status
-- **project_files** — Full repository file contents with SHA-256 hashing
-- **code_embeddings** — 768-dim `qwen/qwen3-embedding-8b` vectors (OpenRouter) with HNSW cosine similarity index
-- **commits** — Commit history with AI-generated summaries
-- **issues / issue_comments** — GitHub issues & PRs, and their comments
-- **project_chats / chat_messages** — Normalized chat history per project
-
----
-
-## 🔒 Authentication
-
-GitVision uses **Clerk** for authentication with webhook-based user sync:
-
-1. Users sign up / sign in via Clerk's hosted UI
-2. A Clerk webhook syncs user data to the local `users` table
-3. `app/(main)/layout.tsx` calls `auth.protect()` for every page under `/dashboard`, `/chat` and `/code-viewer`; each API route and tRPC procedure checks the session itself (24 of 24 tRPC procedures use `protectedProcedure`)
-
----
-
-## 🤖 How RAG Chat Works
-
-```
-1.  Project files are streamed from GitHub via Octokit tarball API
-2.  Files are chunked and embedded using qwen/qwen3-embedding-8b via OpenRouter (768 dims)
-3.  Embeddings are stored in Neon with pgvector HNSW indexes
-4.  User query → embed → cosine similarity search → top-k chunks
-5.  Top chunks + query are sent to Gemini `gemini-2.0-flash-001` as grounded context
-6.  Streamed AI response with file-path citations
+```sh
+bun run test:e2e
 ```
 
----
+Playwright checks `DATABASE_URL` and both Clerk keys while loading its config,
+before starting the web server. Missing configuration fails immediately with
+variable names and setup instructions. Authenticated tests require real
+development-instance keys (`pk_test_` / `sk_test_`), a disposable application
+database, and successful Clerk webhook provisioning. Setup creates/reuses a
+fixture user and saves its session in gitignored `e2e/.auth/user.json`.
+`CLERK_TESTING_PUBLISHABLE_KEY`, when set, must match the app publishable key;
+empty optional overrides use the documented defaults.
 
-## 🤝 Contributing
+`CLERK_E2E_USER_EMAIL` and `CLERK_E2E_USER_PASSWORD` override the shared fixture
+identity. Current specs share that identity; use distinct instances/databases
+for concurrent runs. Repository ingestion additionally needs GitHub, Inngest,
+and AI provider configuration. Several axe routes and the grounded RAG spec
+remain marked `fixme`. Public hero checks use
+`bunx playwright test --config playwright.hero.config.ts` after a build and
+still need the app's startup environment.
 
-Contributions are welcome! Please follow the standard fork → branch → PR workflow.
+`bun run eval:retrieval` performs a **manual, paid provider evaluation**. It is
+not part of routine verification or CI; run it only with explicit authorization
+and the intended isolated dataset/project.
 
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feat/amazing-feature`
-3. Commit your changes: `git commit -m 'feat: add amazing feature'`
-4. Push to the branch: `git push origin feat/amazing-feature`
-5. Open a Pull Request
+## Architecture and access control
 
----
+```text
+app/                 App Router pages and HTTP handlers
+db/                  Drizzle schema and committed SQL migrations
+src/features/        auth, chat, dashboard, landing, projects, rag, user
+src/lib/             GitHub, Inngest, LLM settings, credits, guards, tRPC
+src/shared/          Shared UI, providers, hooks, and pure helpers
+scripts/             Database operations and manual retrieval evaluation
+e2e/                 Playwright support and browser specs
+```
 
-## 📄 License
+The tRPC surface has **40 procedures: 39 protected and one public** (project
+26, chat 8, user 4, credits 2). The public procedure serves aggregate landing
+statistics. The authenticated layout protects pages; HTTP routes and protected
+procedures also validate sessions. `assertProjectOwnership` is the shared
+project guard and returns the same 404 for missing and foreign projects. Chat
+queries additionally constrain `userId`. PostgreSQL RLS is not enabled.
 
-Not currently licensed. This repository is private and has no LICENSE file, so
-all rights are reserved by default. Add a LICENSE before publishing it anywhere.
+Project chat rejects a non-searchable index with `project_not_ready` (409)
+before charging. A small repository uses a bounded source dump; a truncated
+dump falls through to hybrid retrieval. Larger repositories use rewritten
+queries and ranked code context. Source paths accompany streamed responses.
+Retrieval exceptions fail the turn and trigger compensation instead of
+silently producing an ungrounded project answer. General chat intentionally
+uses no repository retrieval.
 
----
+Read [architecture](docs/architecture.md), [security](docs/SECURITY.md), and
+[architectural decisions](docs/DECISIONS.md) before changing ownership, credit,
+CSP, or ingestion behavior. The `neon-http` driver uses compensating writes for
+multi-step work; it does not provide interactive `db.transaction()` support.
 
-<p align="center">
-  Built with ❤️ using Next.js, Gemini AI, and Neon Postgres
-</p>
+## Other commands
+
+| Command | Purpose |
+| --- | --- |
+| `bun run test:watch` | Watch the Vitest suite |
+| `bun run start` | Serve a completed production build |
+| `bun run db:studio` | Open Drizzle Studio |
+| `bun run db:backup` | Write a verified SQL dump outside the repository |
+| `bun run clean` | Delete local build artifacts, dependencies, and caches |
+
+## License
+
+No LICENSE file is present; this repository has no explicit open-source license.
