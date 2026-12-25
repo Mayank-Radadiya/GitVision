@@ -15,9 +15,11 @@ import {
 import { Input } from "@/shared/components/ui/input";
 import { Label } from "@/shared/components/ui/label";
 import { useForgotPasswordLogic } from "./use-forgotPassword";
+import { authPath } from "../../return-path";
 
 export default function ForgotPassword() {
-  const { emailRef, isLoading, error, handleSubmit } = useForgotPasswordLogic();
+  const { emailRef, isLoading, error, handleSubmit, returnPath } =
+    useForgotPasswordLogic();
 
   return (
     <div className="relative z-10 mt-8 mb-8 flex w-full flex-col items-center justify-center px-4 sm:px-0 md:mt-24">
@@ -77,7 +79,7 @@ export default function ForgotPassword() {
             <div className="text-muted-foreground/80 text-xs font-medium tracking-wide">
               Remember your password?{" "}
               <Link
-                href="/sign-in"
+                href={authPath("/sign-in", returnPath)}
                 className="text-foreground hover:text-primary decoration-border hover:decoration-primary cursor-pointer font-semibold underline underline-offset-4 transition-colors"
               >
                 Sign in

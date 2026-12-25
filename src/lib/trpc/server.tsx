@@ -97,7 +97,6 @@ export const caller = appRouter.createCaller(() => createTRPCContext());
   before hydration, improving load performance and reducing waterfalls.
 */
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function prefetch<T extends ReturnType<TRPCQueryOptions<any>>>(
   queryOptions: T,
 ) {
@@ -105,7 +104,6 @@ export function prefetch<T extends ReturnType<TRPCQueryOptions<any>>>(
 
   // Detect infinite queries by inspecting the query key metadata
   if (queryOptions.queryKey[1]?.type === "infinite") {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return queryClient.prefetchInfiniteQuery(queryOptions as any);
   }
 

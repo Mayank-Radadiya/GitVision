@@ -4,6 +4,7 @@ import AuthLayout from "@/src/features/auth/components/authLayout";
 import { useUser } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { useAuthReturnPath } from "@/src/features/auth/use-auth-return-path";
 
 export default function Layout({
   children,
@@ -11,13 +12,14 @@ export default function Layout({
   children: React.ReactNode;
 }>) {
   const router = useRouter();
+  const returnPath = useAuthReturnPath();
   const { isLoaded, user } = useUser();
 
   useEffect(() => {
     if (isLoaded && user) {
-      router.push("/dashboard");
+      router.replace(returnPath);
     }
-  }, [isLoaded, user, router]);
+  }, [isLoaded, user, router, returnPath]);
 
   if (!isLoaded) return <Loader />; // optional: show a loader
 

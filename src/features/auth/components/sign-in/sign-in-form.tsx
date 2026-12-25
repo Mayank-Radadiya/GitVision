@@ -16,6 +16,8 @@ import {
 import { Input } from "@/shared/components/ui/input";
 import { Label } from "@/shared/components/ui/label";
 import { useSignInLogic } from "@/src/features/auth/components/sign-in/use-signIn";
+import { SignIn } from "@clerk/nextjs";
+import { authPath } from "../../return-path";
 
 export default function SignInForm() {
   const {
@@ -26,6 +28,8 @@ export default function SignInForm() {
     error,
     handleSignIn,
     handleGoogleSignIn,
+    returnPath,
+    needsVerification,
   } = useSignInLogic();
 
   const {
@@ -33,6 +37,22 @@ export default function SignInForm() {
     handleSubmit,
     formState: { errors },
   } = form;
+
+  if (needsVerification) {
+    return (
+      <div className="space-y-4">
+        <p role="status" className="text-muted-foreground text-sm">
+          Complete the additional verification required by your account.
+        </p>
+        <SignIn
+          routing="hash"
+          forceRedirectUrl={returnPath}
+          signUpForceRedirectUrl={returnPath}
+          signUpUrl={authPath("/sign-up", returnPath)}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="relative z-10 flex w-full flex-col px-4 sm:px-0">
@@ -117,7 +137,7 @@ export default function SignInForm() {
                     Password
                   </Label>
                   <Link
-                    href="/forgot-password"
+                    href={authPath("/forgot-password", returnPath)}
                     className="text-muted-foreground/80 hover:text-primary cursor-pointer text-[11px] font-semibold tracking-wide transition-colors duration-200"
                   >
                     Forgot password?
@@ -139,6 +159,9 @@ export default function SignInForm() {
                     size="icon"
                     className="text-muted-foreground hover:text-foreground absolute top-0 right-0 h-12 w-12 cursor-pointer rounded-none bg-transparent hover:bg-transparent"
                     onClick={() => setShowPassword(!showPassword)}
+                    aria-label={
+                      showPassword ? "Hide password" : "Show password"
+                    }
                   >
                     {showPassword ? (
                       <EyeOff className="h-4 w-4" />
@@ -176,7 +199,7 @@ export default function SignInForm() {
             <div className="text-muted-foreground/80 text-xs font-medium tracking-wide">
               Don&apos;t have an account?{" "}
               <Link
-                href="/sign-up"
+                href={authPath("/sign-up", returnPath)}
                 className="text-foreground hover:text-primary decoration-border hover:decoration-primary cursor-pointer font-semibold underline underline-offset-4 transition-colors hover:underline-offset-6"
               >
                 Create account

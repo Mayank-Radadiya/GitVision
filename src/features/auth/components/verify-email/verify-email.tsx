@@ -19,6 +19,8 @@ import {
   InputOTPSlot,
 } from "@/shared/components/ui/input-otp";
 import { ClerkAPIError } from "@clerk/types";
+import { useAuthReturnPath } from "../../use-auth-return-path";
+import { authPath } from "../../return-path";
 
 interface VerifyEmailProps {
   emailCode: string;
@@ -35,6 +37,7 @@ function VerifyEmail({
   isLoading,
   error,
 }: VerifyEmailProps) {
+  const returnPath = useAuthReturnPath();
   return (
     <div className="relative z-10 mt-8 mb-8 flex w-full flex-col items-center justify-center px-4 sm:px-0 md:mt-24">
       <div className="group perspective-1000 relative w-full max-w-md">
@@ -120,7 +123,7 @@ function VerifyEmail({
             </div>
             <div className="text-muted-foreground/80 text-xs font-medium tracking-wide">
               <Link
-                href="/sign-in"
+                href={authPath("/sign-in", returnPath)}
                 className="text-foreground hover:text-primary decoration-border hover:decoration-primary cursor-pointer font-semibold underline underline-offset-4 transition-colors"
               >
                 Back to sign in

@@ -33,19 +33,52 @@ type Violation = {
   lineNumber?: number;
 };
 
-const truncate = (value: string | undefined) =>
-  value === undefined ? undefined : value.slice(0, 512);
+const truncate = (value: unknown) =>
+  typeof value === "string" ? value.slice(0, 512) : undefined;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Stop consuming the stream as soon as its byte budget is exhausted. */
+async function readBoundedBody(request: Request): Promise<string | null> {
+  const declaredLength = request.headers.get("content-length");
+  if (declaredLength && Number(declaredLength) > MAX_REPORT_BYTES) {
+    await request.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!request.body) return "";
+
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      bytes += value.byteLength;
+      if (bytes > MAX_REPORT_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 /** Legacy body: `{ "csp-report": { ... } }`. */
-function readLegacyReport(body: Record<string, unknown>): Violation[] {
-  const report = body["csp-report"] as Record<string, unknown> | undefined;
-  if (!report) return [];
+function readLegacyReport(body: unknown): Violation[] {
+  if (!isRecord(body) || !isRecord(body["csp-report"])) return [];
+  const report = body["csp-report"];
   return [
     {
-      documentUri: truncate(report["document-uri"] as string | undefined),
-      blockedUri: truncate(report["blocked-uri"] as string | undefined),
-      directive: truncate(report["violated-directive"] as string | undefined),
-      sourceFile: truncate(report["source-file"] as string | undefined),
+      documentUri: truncate(report["document-uri"]),
+      blockedUri: truncate(report["blocked-uri"]),
+      directive: truncate(report["violated-directive"]),
+      sourceFile: truncate(report["source-file"]),
     },
   ];
 }
@@ -54,30 +87,44 @@ function readLegacyReport(body: Record<string, unknown>): Violation[] {
 function readReportsApi(body: unknown): Violation[] {
   if (!Array.isArray(body)) return [];
   return body.flatMap((entry) => {
-    if (typeof entry !== "object" || entry === null) return [];
-    const record = entry as Record<string, unknown>;
-    if (record.type !== "csp-violation") return [];
-    const violation = (record.body ?? {}) as Record<string, unknown>;
+    if (
+      !isRecord(entry) ||
+      entry.type !== "csp-violation" ||
+      !isRecord(entry.body)
+    )
+      return [];
+    const violation = entry.body;
     return [
       {
-        documentUri: truncate(violation.documentURL as string | undefined),
-        blockedUri: truncate(violation.blockedURL as string | undefined),
-        directive: truncate(violation.effectiveDirective as string | undefined),
-        sourceFile: truncate(violation.sourceFile as string | undefined),
-        lineNumber: violation.lineNumber as number | undefined,
+        documentUri: truncate(violation.documentURL),
+        blockedUri: truncate(violation.blockedURL),
+        directive: truncate(violation.effectiveDirective),
+        sourceFile: truncate(violation.sourceFile),
+        lineNumber:
+          typeof violation.lineNumber === "number" &&
+          Number.isSafeInteger(violation.lineNumber) &&
+          violation.lineNumber >= 0
+            ? violation.lineNumber
+            : undefined,
       },
     ];
   });
 }
 
 export async function POST(request: Request) {
-  const raw = await request.text();
+  let raw: string | null;
+  try {
+    raw = await readBoundedBody(request);
+  } catch {
+    logger.warn("[CSP] Dropped an unreadable violation report");
+    return new NextResponse(null, { status: 204 });
+  }
 
   // Over budget, or not JSON at all. Either way the caller gets the same
   // answer: a browser only needs a 2xx to stop retrying the report.
-  if (raw.length > MAX_REPORT_BYTES) {
+  if (raw === null) {
     logger.warn(
-      `[CSP] Dropped an oversized violation report (${raw.length} bytes, limit ${MAX_REPORT_BYTES})`,
+      `[CSP] Dropped an oversized violation report (limit ${MAX_REPORT_BYTES} bytes)`,
     );
     return new NextResponse(null, { status: 204 });
   }
@@ -90,10 +137,7 @@ export async function POST(request: Request) {
     return new NextResponse(null, { status: 204 });
   }
 
-  const violations = [
-    ...readLegacyReport((parsed ?? {}) as Record<string, unknown>),
-    ...readReportsApi(parsed),
-  ];
+  const violations = [...readLegacyReport(parsed), ...readReportsApi(parsed)];
 
   for (const violation of violations) {
     logger.warn(
@@ -109,7 +153,9 @@ export async function POST(request: Request) {
   }
 
   if (violations.length === 0) {
-    logger.warn("[CSP] Dropped a violation report with no recognisable violation");
+    logger.warn(
+      "[CSP] Dropped a violation report with no recognisable violation",
+    );
   }
 
   return new NextResponse(null, { status: 204 });

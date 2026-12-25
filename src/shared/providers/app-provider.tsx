@@ -10,6 +10,7 @@ import { trpc } from "@/src/lib/trpc/client";
 import { makeQueryClient } from "@/src/lib/trpc/query-client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { MotionConfig } from "framer-motion";
+import SavedThemePreference from "@/src/features/user/components/settings/SavedThemePreference";
 
 interface ProviderProps {
   children: React.ReactNode;
@@ -94,6 +95,7 @@ const Provider = ({ children, nonce }: ProviderProps) => {
               nonce={nonce}
             >
               <ThemedToaster />
+              <SavedThemePreference />
               {children}
             </ThemeProvider>
           </trpc.Provider>
