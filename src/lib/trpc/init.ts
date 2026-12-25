@@ -34,17 +34,17 @@ type Context = Awaited<ReturnType<typeof createTRPCContext>>;
 const t = initTRPC.context<Context>().create({
   transformer: superjson, // Serialize Date, Map, Set automatically
   errorFormatter({ shape, error }) {
+    const hideInternal =
+      process.env.NODE_ENV === "production" &&
+      error.code === "INTERNAL_SERVER_ERROR";
+    const message = hideInternal ? "An error occurred" : error.message;
+    const data = { ...shape.data, message };
+    if (process.env.NODE_ENV === "production") delete data.stack;
     return {
       ...shape,
-      data: {
-        ...shape.data,
-        // Hide internal errors in production
-        message:
-          process.env.NODE_ENV === "production" &&
-          error.code === "INTERNAL_SERVER_ERROR"
-            ? "An error occurred"
-            : error.message,
-      },
+      message,
+      // Both locations are serialized on the wire.
+      data,
     };
   },
 });

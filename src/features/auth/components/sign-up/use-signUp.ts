@@ -9,9 +9,13 @@ import { ClerkAPIError } from "@clerk/types";
 import { isClerkAPIResponseError } from "@clerk/nextjs/errors";
 import toast from "react-hot-toast";
 import { logger } from "@/src/lib/logger";
+import { useAuthReturnPath } from "../../use-auth-return-path";
+import { authPath } from "../../return-path";
 
 export function useSignUpLogic() {
   const router = useRouter();
+  const returnPath = useAuthReturnPath();
+  const [needsRequirements, setNeedsRequirements] = useState(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [showConfirmPassword, setShowConfirmPassword] =
@@ -31,20 +35,40 @@ export function useSignUpLogic() {
   });
 
   const handleSignUp = async (data: z.infer<typeof signUpZodSchema>) => {
-    if (!isLoaded) return;
+    if (!isLoaded || !signUp) {
+      toast.error("Authentication is still loading. Please try again.");
+      return;
+    }
 
     const { email, password } = data;
-    if (!email && !password) {
+    if (!email || !password) {
       toast.error("Something went wrong. Please try again.");
       return;
     }
 
     try {
       setIsLoading(true);
-      await signUp.create({
+      setError(undefined);
+      const result = await signUp.create({
         emailAddress: email,
         password,
       });
+
+      if (result.status === "complete") {
+        await setActive({ session: result.createdSessionId });
+        router.replace(returnPath);
+        return;
+      }
+      if (
+        result.status !== "missing_requirements" ||
+        result.missingFields.some((field) => field !== "email_address")
+      ) {
+        setNeedsRequirements(true);
+        toast.error(
+          "Your account needs additional information. Continue below.",
+        );
+        return;
+      }
 
       await signUp.prepareEmailAddressVerification({
         strategy: "email_code",
@@ -70,13 +94,14 @@ export function useSignUpLogic() {
     try {
       await signUp.authenticateWithRedirect({
         strategy: "oauth_google",
-        redirectUrl: "/sso-callback",
-        redirectUrlComplete: "/dashboard",
+        redirectUrl: authPath("/sso-callback", returnPath),
+        redirectUrlComplete: returnPath,
       });
     } catch (err) {
       logger.error("Error signing up with Google", err);
       if (isClerkAPIResponseError(err)) setError(err.errors);
       toast.error("Error signing up with Google. Please try again.");
+    } finally {
       setIsLoading(false);
     }
   };
@@ -84,8 +109,12 @@ export function useSignUpLogic() {
   const handleVerify = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setIsLoading(true);
-    if (!isLoaded) return;
+    setError(undefined);
     try {
+      if (!isLoaded || !signUp) {
+        toast.error("Authentication is still loading. Please try again.");
+        return;
+      }
       const result = await signUp?.attemptEmailAddressVerification({
         code: emailCode,
       });
@@ -94,7 +123,12 @@ export function useSignUpLogic() {
         await setActive({ session: result.createdSessionId });
         toast.success("Email verified successfully.");
         setVerifying(false);
-        router.push("/dashboard");
+        router.replace(returnPath);
+      } else {
+        setNeedsRequirements(true);
+        toast.error(
+          "Your account still needs additional verification or information. Continue below.",
+        );
       }
     } catch (error) {
       if (isClerkAPIResponseError(error)) setError(error.errors);
@@ -120,5 +154,9 @@ export function useSignUpLogic() {
     handleSignUp,
     handleGoogleSignUp,
     handleVerify,
+    returnPath,
+    needsRequirements:
+      needsRequirements ||
+      (signUp?.status === "missing_requirements" && !verifying && !isLoading),
   };
 }

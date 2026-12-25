@@ -18,6 +18,8 @@ import { Label } from "@/shared/components/ui/label";
 import CustomToggleButton from "@/shared/components/theme/mode-toggle";
 import VerifyEmail from "../verify-email/verify-email";
 import { useResetPasswordLogic } from "./use-resetPassword";
+import { SignIn } from "@clerk/nextjs";
+import { authPath } from "../../return-path";
 
 export default function ResetPassword() {
   const {
@@ -33,6 +35,8 @@ export default function ResetPassword() {
     isEmailVerified,
     handleVerify,
     handlePasswordReset,
+    returnPath,
+    needsVerification,
   } = useResetPasswordLogic();
 
   const {
@@ -40,6 +44,22 @@ export default function ResetPassword() {
     register,
     formState: { errors },
   } = form;
+
+  if (needsVerification) {
+    return (
+      <div className="space-y-4">
+        <p role="status" className="text-muted-foreground text-sm">
+          Complete your account verification to sign in.
+        </p>
+        <SignIn
+          routing="hash"
+          forceRedirectUrl={returnPath}
+          signUpForceRedirectUrl={returnPath}
+          signUpUrl={authPath("/sign-up", returnPath)}
+        />
+      </div>
+    );
+  }
 
   // If not verified yet, show email verification screen
   if (!isEmailVerified) {
@@ -62,7 +82,7 @@ export default function ResetPassword() {
       </div>
 
       <Link
-        href="/sign-in"
+        href={authPath("/sign-in", returnPath)}
         className="text-muted-foreground/80 hover:text-primary absolute top-4 left-4 z-10 flex items-center gap-2 text-[11px] font-bold tracking-wider uppercase transition-colors"
       >
         <ArrowLeft className="h-4 w-4" />
@@ -134,6 +154,9 @@ export default function ResetPassword() {
                     size="icon"
                     className="text-muted-foreground hover:text-foreground absolute top-0 right-0 h-12 w-12 cursor-pointer rounded-none bg-transparent hover:bg-transparent"
                     onClick={() => setShowPassword(!showPassword)}
+                    aria-label={
+                      showPassword ? "Hide password" : "Show password"
+                    }
                   >
                     {showPassword ? (
                       <EyeOff className="h-4 w-4" />
@@ -173,6 +196,11 @@ export default function ResetPassword() {
                     size="icon"
                     className="text-muted-foreground hover:text-foreground absolute top-0 right-0 h-12 w-12 cursor-pointer rounded-none bg-transparent hover:bg-transparent"
                     onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                    aria-label={
+                      showConfirmPassword
+                        ? "Hide confirm password"
+                        : "Show confirm password"
+                    }
                   >
                     {showConfirmPassword ? (
                       <EyeOff className="h-4 w-4" />
@@ -209,7 +237,7 @@ export default function ResetPassword() {
             <div className="text-muted-foreground/80 text-xs font-medium tracking-wide">
               Remember your password?{" "}
               <Link
-                href="/sign-in"
+                href={authPath("/sign-in", returnPath)}
                 className="text-foreground hover:text-primary decoration-border hover:decoration-primary cursor-pointer font-semibold underline underline-offset-4 transition-colors"
               >
                 Sign in

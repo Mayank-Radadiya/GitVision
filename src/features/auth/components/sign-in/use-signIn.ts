@@ -8,8 +8,14 @@ import { ClerkAPIError } from "@clerk/types";
 import { useSignIn } from "@clerk/nextjs/legacy";
 import toast from "react-hot-toast";
 import { logger } from "@/src/lib/logger";
+import { useAuthReturnPath } from "../../use-auth-return-path";
+import { authPath } from "../../return-path";
+import { useRouter } from "next/navigation";
 
 export function useSignInLogic() {
+  const returnPath = useAuthReturnPath();
+  const router = useRouter();
+  const [needsVerification, setNeedsVerification] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<ClerkAPIError[]>();
@@ -23,12 +29,11 @@ export function useSignInLogic() {
     setIsLoading(true);
     setError(undefined);
 
-    if (!isLoaded) {
-      toast.error("Clerk is not loaded yet. Please try again.");
-      return;
-    }
-
     try {
+      if (!isLoaded || !signIn) {
+        toast.error("Authentication is still loading. Please try again.");
+        return;
+      }
       const { email, password } = data;
       const signInAttempt = await signIn.create({
         identifier: email,
@@ -38,11 +43,17 @@ export function useSignInLogic() {
       if (signInAttempt.status === "complete") {
         await setActive({ session: signInAttempt.createdSessionId });
         toast.success("Sign in successful!");
+        router.replace(returnPath);
       } else {
         logger.error("Sign-in attempt did not complete", undefined, {
           status: signInAttempt.status,
         });
-        toast.error("Invalid credentials. Please try again.");
+        setNeedsVerification(true);
+        toast.error(
+          signInAttempt.status === "needs_second_factor"
+            ? "Multi-factor authentication is required. Continue verification below."
+            : "Your account requires another verification step. Continue below.",
+        );
       }
     } catch (err) {
       if (isClerkAPIResponseError(err)) setError(err.errors);
@@ -62,13 +73,14 @@ export function useSignInLogic() {
     try {
       await signIn.authenticateWithRedirect({
         strategy: "oauth_google",
-        redirectUrl: "/sso-callback",
-        redirectUrlComplete: "/dashboard",
+        redirectUrl: authPath("/sso-callback", returnPath),
+        redirectUrlComplete: returnPath,
       });
     } catch (err) {
       logger.error("Error signing in with Google", err);
       if (isClerkAPIResponseError(err)) setError(err.errors);
       toast.error("Error signing in with Google. Please try again.");
+    } finally {
       setIsLoading(false);
     }
   };
@@ -81,5 +93,13 @@ export function useSignInLogic() {
     error,
     handleSignIn,
     handleGoogleSignIn,
+    returnPath,
+    needsVerification:
+      needsVerification ||
+      [
+        "needs_second_factor",
+        "needs_client_trust",
+        "needs_new_password",
+      ].includes(signIn?.status ?? ""),
   };
 }

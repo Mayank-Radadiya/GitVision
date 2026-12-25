@@ -6,7 +6,7 @@ import { usersTable } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { logger } from "@/src/lib/logger";
-import { grantCredits, SIGNUP_CREDIT_GRANT } from "@/src/lib/credits";
+import { grantSignupCredits } from "@/src/lib/credits";
 
 export async function POST(req: Request) {
   const WEBHOOK_SECRET = process.env.CLERK_WEBHOOK_SECRET;
@@ -28,8 +28,8 @@ export async function POST(req: Request) {
     });
   }
 
-  const payload = await req.json();
-  const body = JSON.stringify(payload);
+  // Verify the exact signed bytes, before parsing or trusting any fields.
+  const body = await req.text();
 
   const wh = new Webhook(WEBHOOK_SECRET);
 
@@ -52,7 +52,13 @@ export async function POST(req: Request) {
 
   try {
     if (eventType === "user.created" || eventType === "user.updated") {
-      const { id, email_addresses, first_name, last_name, primary_email_address_id } = evt.data;
+      const {
+        id,
+        email_addresses,
+        first_name,
+        last_name,
+        primary_email_address_id,
+      } = evt.data;
       // D-1: no email is a valid state, so fall back to null rather than
       // skipping the user. NULL is exempt from the unique constraint.
       const email =
@@ -63,64 +69,29 @@ export async function POST(req: Request) {
       const name =
         [first_name, last_name].filter(Boolean).join(" ") || "unknown";
 
-      // Conflict on the PRIMARY KEY (Clerk's user id), not on email.
-      // Email is mutable, so a user who changes their address would
-      // otherwise fail the unique-email constraint and be inserted twice.
+      // Both event orders provision at zero. The ledger key, rather than the
+      // INSERT result, decides whether the one-time signup grant is still due.
+      // A failure between these statements returns 500 and is safe to retry.
+      const insert = db.insert(usersTable).values({
+        id,
+        email,
+        name,
+        credits: 0,
+      });
       if (eventType === "user.created") {
-        // DO UPDATE is not an option on this branch, even though it is on
-        // `user.updated`: `ON CONFLICT DO UPDATE ... RETURNING` returns a row on
-        // both the insert and the update path, so it cannot tell us whether
-        // this delivery created the user. DO NOTHING returns nothing on
-        // conflict, which is the signal needed to avoid granting the signup
-        // credits twice.
-        //
-        // Inserted at zero and granted below rather than inserted at 100: the
-        // grant is what writes the ledger row, and `sum(delta)` over a user's
-        // ledger has to equal their balance. Writing the balance in the INSERT
-        // and the ledger row afterwards would leave every signup account short
-        // by exactly 100 in the one thing the ledger exists to be honest about.
-        const inserted = await db
-          .insert(usersTable)
-          .values({
-            id,
-            email,
-            name,
-            credits: 0,
-          })
-          .onConflictDoNothing({ target: usersTable.id })
-          .returning({ id: usersTable.id });
-
-        if (inserted.length > 0) {
-          // Double-crediting is not a failure mode here. If this grant succeeded
-          // then the row exists, so any retry hits the conflict above and
-          // grants nothing. The one-sided risk is a throw between the two
-          // statements: the retry then conflicts too, and the user is stranded
-          // at 0 rather than wrongly given 100 twice.
-          await grantCredits(id, SIGNUP_CREDIT_GRANT, "signup_grant");
-        }
+        // A delayed created event must not overwrite a newer updated profile.
+        await insert.onConflictDoNothing({ target: usersTable.id });
       } else {
-        // credits is deliberately absent from the update set: a profile change
-        // is not a payment event, so this path can never move a balance in
-        // either direction. A user we have never seen (a `user.updated` whose
-        // `user.created` we missed) is inserted at the standard grant, which is
-        // the pre-existing behaviour of this handler.
-        await db
-          .insert(usersTable)
-          .values({
-            id,
-            email,
+        await insert.onConflictDoUpdate({
+          target: usersTable.id,
+          set: {
             name,
-            credits: SIGNUP_CREDIT_GRANT,
-          })
-          .onConflictDoUpdate({
-            target: usersTable.id,
-            set: {
-              name,
-              email,
-              updatedAt: new Date(),
-            },
-          });
+            email,
+            updatedAt: new Date(),
+          },
+        });
       }
+      await grantSignupCredits(id);
     } else if (eventType === "user.deleted") {
       // Cascade removes the user's projects, files, chats, embeddings, and the
       // `credit_transactions` ledger.

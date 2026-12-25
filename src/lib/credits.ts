@@ -6,8 +6,7 @@
  * the chat route, which meant a second metered operation (commit AI summaries)
  * had no correct version to call and ended up unmetered.
  *
- * Two properties this module is responsible for, and both are structural rather
- * than a matter of care at the call sites:
+ * The accounting guarantees live here rather than at individual call sites:
  *
  * 1. **A balance can never go negative.** The affordability guard lives in the
  *    WHERE clause of the UPDATE, not in a prior SELECT, so two concurrent
@@ -29,33 +28,24 @@
  * row for a charge that never happened. One statement avoids the question.
  *
  * 3. **A grant that can be replayed is deduplicated by the database, not by the
- *    caller.** The `ON CONFLICT (ref_id) DO NOTHING` clauses below need the
- *    unique index migration `0009` creates; against a database without it they
- *    raise rather than silently granting twice, which is the intended failure
- *    direction, but it does mean `0009` has to be applied before this code is
- *    live. Passing `null` for `refId` can never conflict — Postgres treats
- *    NULLs as distinct — so an unkeyed movement is unaffected either way.
+ *    caller.** Migration `0009` supplies the unique `ref_id` index. A sequential
+ *    replay matches no balance row. A concurrent replay can share the first
+ *    request's snapshot, so its INSERT must raise a unique violation: Postgres
+ *    then rolls back the entire statement, including its balance UPDATE. Only
+ *    that specific ledger-key violation is translated to "already applied".
+ *    DO NOTHING here would suppress the INSERT while keeping a second UPDATE.
  *
- *    That clause alone does **not** make a keyed movement idempotent, and this
- *    is the part that is easy to get wrong. `ON CONFLICT` suppresses the
- *    conflicting *row*; it does not undo a sibling data-modifying CTE that has
- *    already run. In the shape below the `UPDATE` is one such CTE, so a replayed
- *    keyed movement would move the balance a second time, write only one ledger
- *    row, and report `null`. `replayGuard` is what makes the key real — see its
- *    own comment for the shape of the guarantee and its one remaining hole.
- *
- * 4. **A refund is issued at most once per charge, and that survives the
- *    process dying.** `openCharge` returns a handle that owns the once-only
- *    state and the refund's idempotency key together, because keeping those two
- *    facts apart from each other is what let three call sites grow three
- *    different compensation shapes — one of which latched in a request-scoped
- *    variable that a serverless eviction erases along with the request.
+ * 4. **A refund key is reusable after process loss only if it was persisted.**
+ *    `openCharge` exposes `refundRefId`; a durable job must persist it before
+ *    starting work and recover with `refundCredits` using that same key. The
+ *    in-memory handle alone does not schedule recovery after eviction.
  */
 
 import { db } from "@/db";
 import { creditTransactions, type CreditReason } from "@/db/schema";
 import { logger } from "@/src/lib/logger";
 import { sql, type SQL } from "drizzle-orm";
+import { SIGNUP_CREDIT_GRANT } from "./credits-constants";
 
 export {
   PROJECT_CREATION_COST,
@@ -175,24 +165,47 @@ type BalanceRow = { balance_after: number };
  * — so the replay costs nothing at all and reports `null`, which is what both
  * callers above document as "already applied".
  *
- * Why the `UPDATE` stays first rather than adopting `claimCredits`' insert-first
- * shape: the `UPDATE` is what takes the row lock, and it needs to take it before
- * the ledger insert decides anything. An insert-first shape computes
- * `balance_after` from the pre-lock snapshot, so two concurrent movements can
- * both read the same balance and the later `UPDATE` overwrites the earlier one's
- * increment — a lost update. Here the row is locked first and re-read, which is
- * the same reason the affordability guard below is in the `WHERE` clause.
- *
- * Remaining hole: two *simultaneous* first runs of one key share a snapshot, so
- * both can evaluate `NOT EXISTS` as true and both move the balance, with one
- * ledger row. That needs concurrent replays of a single charge — which happens
- * when a serverless instance is evicted mid-refund and a client retries against
- * a second instance inside the same few milliseconds. The sequential retry, which
- * is the ordinary case, is covered.
+ * The UPDATE locks/re-reads the current balance before computing balance_after.
+ * Two simultaneous first uses of a key may both pass this snapshot predicate;
+ * executeMovement therefore relies on the unique INSERT failure to roll back
+ * the losing statement. Do not add ON CONFLICT DO NOTHING to these statements.
  */
 function replayGuard(refId: string | null | undefined): SQL {
   if (refId == null) return sql.empty();
   return sql`AND NOT EXISTS (SELECT 1 FROM credit_transactions WHERE ref_id = ${refId})`;
+}
+
+/** Drizzle wraps the driver's structured error in `cause`. Never match text. */
+function isLedgerKeyConflict(error: unknown): boolean {
+  const visited = new Set<unknown>();
+  while (typeof error === "object" && error !== null && !visited.has(error)) {
+    visited.add(error);
+    const failure = error as {
+      code?: unknown;
+      constraint?: unknown;
+      cause?: unknown;
+    };
+    if (
+      failure.code === "23505" &&
+      failure.constraint === "credit_transactions_ref_id_idx"
+    )
+      return true;
+    error = failure.cause;
+  }
+  return false;
+}
+
+async function executeMovement(
+  statement: SQL,
+  refId?: string | null,
+): Promise<number | null> {
+  try {
+    const result = await db.execute<BalanceRow>(statement);
+    return result.rows[0]?.balance_after ?? null;
+  } catch (error) {
+    if (refId != null && isLedgerKeyConflict(error)) return null;
+    throw error;
+  }
 }
 
 /**
@@ -213,7 +226,8 @@ export async function spendCredits(
   reason: CreditReason,
   refId?: string | null,
 ): Promise<number | null> {
-  const result = await db.execute<BalanceRow>(sql`
+  return executeMovement(
+    sql`
     WITH bal AS (
       UPDATE users
          SET credits = users.credits - ${cost}, updated_at = now()
@@ -223,11 +237,10 @@ export async function spendCredits(
     )
     INSERT INTO credit_transactions (user_id, delta, reason, balance_after, ref_id)
     SELECT ${userId}, ${-cost}, ${reason}, bal.credits, ${refId ?? null} FROM bal
-    ON CONFLICT (ref_id) DO NOTHING
     RETURNING balance_after
-  `);
-
-  return result.rows[0]?.balance_after ?? null;
+  `,
+    refId,
+  );
 }
 
 /**
@@ -247,7 +260,8 @@ export async function grantCredits(
   reason: CreditReason,
   refId?: string | null,
 ): Promise<number | null> {
-  const result = await db.execute<BalanceRow>(sql`
+  return executeMovement(
+    sql`
     WITH bal AS (
       UPDATE users
          SET credits = users.credits + ${amount}, updated_at = now()
@@ -257,11 +271,77 @@ export async function grantCredits(
     )
     INSERT INTO credit_transactions (user_id, delta, reason, balance_after, ref_id)
     SELECT ${userId}, ${amount}, ${reason}, bal.credits, ${refId ?? null} FROM bal
-    ON CONFLICT (ref_id) DO NOTHING
     RETURNING balance_after
-  `);
+  `,
+    refId,
+  );
+}
 
-  return result.rows[0]?.balance_after ?? null;
+/**
+ * Finish provisioning a user inserted at zero, on every retry as well as insert.
+ * A stable per-account key makes created/updated/lazy-provisioning deliveries
+ * converge on one ledger grant, even when the user INSERT committed earlier.
+ * Returns null when already granted (or the account was deleted).
+ * Balance minus the complete ledger identifies historical unrecorded opening
+ * credits. Exactly 100 is reconciled without increasing the balance; zero gets
+ * the missing grant. Other discrepancies fail for investigation. The current
+ * balance alone cannot distinguish an unrecorded grant from a missing grant.
+ */
+export async function grantSignupCredits(
+  userId: string,
+): Promise<number | null> {
+  const refId = `signup:${userId}`;
+  // Read balance and ledger in one snapshot. If a concurrent movement changes
+  // that balance before UPDATE locks it, retry with a fresh statement rather
+  // than comparing a new balance to an old ledger sum.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const result = await db.execute<{
+        balance_after: number | null;
+        retry: boolean;
+        invalid_baseline: boolean;
+      }>(sql`
+        WITH opening AS MATERIALIZED (
+          SELECT u.id, u.credits,
+                 u.credits - COALESCE((SELECT sum(t.delta) FROM credit_transactions t WHERE t.user_id = u.id), 0) AS unrecorded
+            FROM users u
+           WHERE u.id = ${userId}
+             AND NOT EXISTS (SELECT 1 FROM credit_transactions WHERE ref_id = ${refId})
+             AND NOT EXISTS (SELECT 1 FROM credit_transactions WHERE user_id = u.id AND reason = 'signup_grant')
+        ), snapshot AS (
+          SELECT id, credits,
+                 CASE WHEN unrecorded = ${SIGNUP_CREDIT_GRANT} THEN 0
+                      WHEN unrecorded = 0 THEN ${SIGNUP_CREDIT_GRANT}
+                      ELSE NULL END AS adjustment
+            FROM opening
+        ), bal AS (
+          UPDATE users
+             SET credits = users.credits + snapshot.adjustment, updated_at = now()
+            FROM snapshot
+           WHERE users.id = snapshot.id AND users.credits = snapshot.credits
+             AND snapshot.adjustment IS NOT NULL
+          RETURNING users.credits
+        ), recorded AS (
+          INSERT INTO credit_transactions (user_id, delta, reason, balance_after, ref_id)
+          SELECT ${userId}, ${SIGNUP_CREDIT_GRANT}, 'signup_grant', bal.credits, ${refId} FROM bal
+          RETURNING balance_after
+        )
+        SELECT (SELECT balance_after FROM recorded) AS balance_after,
+               EXISTS (SELECT 1 FROM snapshot WHERE adjustment IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM bal) AS retry,
+               EXISTS (SELECT 1 FROM snapshot WHERE adjustment IS NULL) AS invalid_baseline
+      `);
+      const row = result.rows[0];
+      if (row?.invalid_baseline)
+        throw new Error("Signup credit ledger needs reconciliation");
+      if (!row?.retry) return row?.balance_after ?? null;
+    } catch (error) {
+      if (isLedgerKeyConflict(error)) return null;
+      throw error;
+    }
+  }
+  throw new Error(
+    "Signup credit provisioning conflicted with concurrent activity; retry delivery",
+  );
 }
 
 /**
@@ -296,6 +376,8 @@ export async function refundCredits(
  * path uses instead of arranging the calls itself.
  */
 export type Charge = {
+  /** Persist this key for recovery with refundCredits after process loss. */
+  readonly refundRefId: string;
   /**
    * Record that the work completed, so no refund can be issued for this charge
    * afterwards. Safe to call more than once.
@@ -316,9 +398,8 @@ export type Charge = {
    * 1. The handle's own state, which stops the common case (an abort reported
    *    through more than one channel) without re-querying the ledger.
    * 2. The refund's `ref_id`, fixed when the charge was opened. If the process
-   *    dies between the charge and the refund, the in-process guard dies with it
-   *    and a retry would credit the user twice; `ON CONFLICT (ref_id) DO NOTHING`
-   *    in `grantCredits` collapses those retries onto one credit instead. Only
+   *    dies, recovery must use the persisted refundRefId; grantCredits rolls
+   *    back duplicate-key attempts, including concurrent retries. Only
    *    the refund leg is keyed — keying the charge on the same id would make the
    *    refund collide with its own charge and never be issued at all.
    *
@@ -359,6 +440,7 @@ export async function openCharge(
   let state: "open" | "settled" | "refunded" = "open";
 
   return {
+    refundRefId,
     settle() {
       if (state === "open") state = "settled";
     },

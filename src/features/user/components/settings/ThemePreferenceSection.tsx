@@ -9,13 +9,11 @@
  *  - `users.themePreference` owns the cross-device copy, so a second browser
  *    starts on the right theme.
  *
- * The mount effect is the cross-device path: when the stored value disagrees
- * with what this browser has, the stored value wins. It converges in one write
- * because writing makes the two agree, so no debounce or "did I apply this
- * already" flag is needed.
+ * SavedThemePreference initializes the account preference in the app provider.
+ * This control owns subsequent user selections and never reapplies stale query
+ * data while a mutation is in flight.
  */
 
-import { useEffect } from "react";
 import { useTheme } from "next-themes";
 import toast from "react-hot-toast";
 
@@ -35,6 +33,7 @@ import {
   SelectValue,
 } from "@/shared/components/ui/select";
 import { Skeleton } from "@/shared/components/ui/skeleton";
+import { Button } from "@/shared/components/ui/button";
 
 const THEME_OPTIONS = [
   { value: "light", label: "Light" },
@@ -53,25 +52,20 @@ export default function ThemePreferenceSection() {
   const { theme, setTheme } = useTheme();
   const utils = trpc.useUtils();
 
-  const { data, isPending } = trpc.user.getPreferences.useQuery(undefined, {
+  const preferences = trpc.user.getPreferences.useQuery(undefined, {
     staleTime: 60_000,
   });
-  const stored = data?.themePreference;
 
   const save = trpc.user.setThemePreference.useMutation({
     onSuccess: ({ theme: saved }) => {
-      utils.user.getPreferences.invalidate();
+      utils.user.getPreferences.setData(undefined, { themePreference: saved });
       toast.success(`Theme saved as ${saved}.`);
     },
-    onError: (error) => toast.error(error.message),
+    onError: () =>
+      toast.error(
+        "Your theme changed on this device, but could not be saved to your account. Please try again.",
+      ),
   });
-
-  useEffect(() => {
-    // `theme` is undefined until next-themes has hydrated; acting before that
-    // would overwrite the stored preference with the pre-hydration default.
-    if (!stored || !theme || stored === theme) return;
-    setTheme(stored);
-  }, [stored, theme, setTheme]);
 
   return (
     <Card>
@@ -82,18 +76,30 @@ export default function ThemePreferenceSection() {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {isPending || !theme ? (
-          <Skeleton className="h-9 w-40" />
+        {preferences.isError ? (
+          <div role="alert" className="space-y-2 text-sm">
+            <p>Unable to load your saved theme.</p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void preferences.refetch()}
+            >
+              Retry theme
+            </Button>
+          </div>
+        ) : preferences.isPending || !theme ? (
+          <Skeleton aria-label="Loading saved theme" className="h-9 w-40" />
         ) : (
           <Select
             value={theme}
+            disabled={save.isPending || preferences.isFetching}
             onValueChange={(value) => {
               if (!isThemeOption(value)) return;
               setTheme(value);
               save.mutate({ theme: value });
             }}
           >
-            <SelectTrigger className="w-40">
+            <SelectTrigger aria-label="Theme preference" className="w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -104,6 +110,26 @@ export default function ThemePreferenceSection() {
               ))}
             </SelectContent>
           </Select>
+        )}
+        {save.isPending && (
+          <p role="status" className="text-muted-foreground mt-2 text-sm">
+            Saving theme…
+          </p>
+        )}
+        {save.isError && (
+          <div role="alert" className="text-destructive mt-2 space-y-2 text-sm">
+            <p>Theme is only saved on this device.</p>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={save.isPending || !theme || !isThemeOption(theme)}
+              onClick={() => {
+                if (theme && isThemeOption(theme)) save.mutate({ theme });
+              }}
+            >
+              Retry saving theme
+            </Button>
+          </div>
         )}
       </CardContent>
     </Card>

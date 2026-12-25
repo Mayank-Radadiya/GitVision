@@ -13,9 +13,7 @@
  * One `useQuery` against a mutable `offset` reaches the same server contract
  * without re-wiring the provider every other client in the app shares.
  *
- * `reason` is rendered as the raw `CreditReason` string. A label map for six
- * reasons is a translation table that goes stale the moment a reason is added;
- * the string is already the vocabulary the database and the API speak.
+ * Loading and failed reads are distinct from a real zero or an empty ledger.
  */
 
 import { useState } from "react";
@@ -31,8 +29,32 @@ import {
   CardTitle,
 } from "@/shared/components/ui/card";
 import { Skeleton } from "@/shared/components/ui/skeleton";
+import type { CreditReason } from "@/db/schema";
 
 const PAGE_SIZE = 10;
+
+const REASON_LABELS: Record<CreditReason, string> = {
+  signup_grant: "Welcome credits",
+  project_creation: "Project creation",
+  commit_summary: "Commit summary",
+  chat_turn: "Chat message",
+  risk_analysis: "Risk analysis",
+  claim: "Credit claim",
+  daily_grant: "Daily credits",
+};
+
+function reasonLabel(reason: CreditReason, delta: number): string {
+  const label = REASON_LABELS[reason] ?? "Credit adjustment";
+  return delta > 0 &&
+    [
+      "project_creation",
+      "commit_summary",
+      "chat_turn",
+      "risk_analysis",
+    ].includes(reason)
+    ? `${label} refund`
+    : label;
+}
 
 const dateFormat = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
@@ -45,6 +67,7 @@ export default function CreditsUsageSection() {
   const balance = trpc.project.getCredits.useQuery(undefined, {
     staleTime: 60_000,
   });
+  const retryBalance = () => void balance.refetch();
   const history = trpc.user.getCreditHistory.useQuery(
     { limit: PAGE_SIZE, offset },
     { placeholderData: (previous) => previous },
@@ -62,17 +85,55 @@ export default function CreditsUsageSection() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex items-baseline gap-2">
-          <span className="text-3xl font-semibold tabular-nums">
-            {balance.data ?? 0}
-          </span>
-          <span className="text-muted-foreground text-sm">
-            credits available
-          </span>
-        </div>
+        {balance.isError ? (
+          <div role="alert" className="space-y-2 text-sm">
+            <p>Unable to load your credit balance.</p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void balance.refetch()}
+              disabled={balance.isFetching}
+            >
+              Retry balance
+            </Button>
+          </div>
+        ) : balance.isPending ? (
+          <Skeleton aria-label="Loading credit balance" className="h-9 w-40" />
+        ) : typeof balance.data !== "number" ? (
+          <div role="alert" className="space-y-2 text-sm">
+            <p>Your credit balance is unavailable.</p>
+            <Button variant="outline" size="sm" onClick={retryBalance}>
+              Retry balance
+            </Button>
+          </div>
+        ) : (
+          <div className="flex items-baseline gap-2">
+            <span className="text-3xl font-semibold tabular-nums">
+              {balance.data}
+            </span>
+            <span className="text-muted-foreground text-sm">
+              credits available
+            </span>
+          </div>
+        )}
 
-        {history.isPending ? (
-          <Skeleton className="h-24 w-full" />
+        {history.isError ? (
+          <div role="alert" className="space-y-2 text-sm">
+            <p>Unable to load your credit activity.</p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void history.refetch()}
+              disabled={history.isFetching}
+            >
+              Retry activity
+            </Button>
+          </div>
+        ) : history.isPending || !history.data ? (
+          <Skeleton
+            aria-label="Loading credit activity"
+            className="h-24 w-full"
+          />
         ) : entries.length === 0 ? (
           <p className="text-muted-foreground text-sm">
             No credit activity yet.
@@ -85,8 +146,8 @@ export default function CreditsUsageSection() {
                 className="flex items-center justify-between gap-4 py-2"
               >
                 <div className="flex flex-col">
-                  <Badge variant="secondary" className="w-fit font-mono">
-                    {entry.reason}
+                  <Badge variant="secondary" className="w-fit">
+                    {reasonLabel(entry.reason, entry.delta)}
                   </Badge>
                   <span className="text-muted-foreground mt-1 text-xs">
                     {dateFormat.format(new Date(entry.createdAt))}
@@ -112,7 +173,12 @@ export default function CreditsUsageSection() {
           </ul>
         )}
 
-        {(nextOffset !== null || offset > 0) && (
+        {history.isFetching && !history.isPending && (
+          <p role="status" className="text-muted-foreground text-sm">
+            Updating credit activity…
+          </p>
+        )}
+        {!history.isError && (nextOffset !== null || offset > 0) && (
           <div className="flex items-center gap-2">
             <Button
               variant="outline"

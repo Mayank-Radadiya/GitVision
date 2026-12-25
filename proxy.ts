@@ -1,5 +1,6 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
 import type { NextFetchEvent, NextRequest } from "next/server";
+import { authPath, validateReturnPath } from "@/src/features/auth/return-path";
 import {
   CSP_MIDDLEWARE_OPTIONS,
   stripUnsafeScriptDirectives,
@@ -41,7 +42,10 @@ const PUBLIC_ROUTE_PATTERNS: RegExp[] = [
   /^\/api\/trpc\/project\.getPublicStats\/?$/,
 ];
 
-function isPublicRoute(req: { nextUrl?: { pathname: string }; url?: string }): boolean {
+function isPublicRoute(req: {
+  nextUrl?: { pathname: string };
+  url?: string;
+}): boolean {
   const pathname =
     req.nextUrl?.pathname ??
     (req.url ? new URL(req.url, "http://localhost").pathname : "");
@@ -50,13 +54,27 @@ function isPublicRoute(req: { nextUrl?: { pathname: string }; url?: string }): b
 
 const withCsp = clerkMiddleware(
   async (auth, req) => {
-    const requestId =
-      req.headers.get("x-request-id") || crypto.randomUUID();
+    const requestId = req.headers.get("x-request-id") || crypto.randomUUID();
 
     req.headers.set("x-request-id", requestId);
 
     if (!isPublicRoute(req)) {
-      await auth.protect();
+      if (
+        req.nextUrl.pathname.startsWith("/api/") ||
+        req.nextUrl.pathname.startsWith("/trpc/")
+      ) {
+        await auth.protect();
+      } else {
+        const returnPath =
+          validateReturnPath(`${req.nextUrl.pathname}${req.nextUrl.search}`) ??
+          "/dashboard";
+        await auth.protect({
+          unauthenticatedUrl: new URL(
+            authPath("/sign-in", returnPath),
+            req.url,
+          ).toString(),
+        });
+      }
     }
   },
   {

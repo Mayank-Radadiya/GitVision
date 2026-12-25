@@ -4,7 +4,10 @@ import { auth, clerkClient } from "@clerk/nextjs/server";
 import { TRPCError } from "@trpc/server";
 import { db } from "@/db";
 import { creditTransactions, usersTable } from "@/db/schema";
-import { createTRPCRouter, protectedProcedure } from "../../../../lib/trpc/init";
+import {
+  createTRPCRouter,
+  protectedProcedure,
+} from "../../../../lib/trpc/init";
 
 /**
  * The literal the caller must type to arm account deletion. A constant rather
@@ -62,7 +65,10 @@ export const userRouter = createTRPCRouter({
         // Scoped to the caller's own rows in the same statement as the sort, so
         // there is no page that could serve another account's spending history.
         .where(eq(creditTransactions.userId, ctx.userId))
-        .orderBy(desc(creditTransactions.createdAt), desc(creditTransactions.id))
+        .orderBy(
+          desc(creditTransactions.createdAt),
+          desc(creditTransactions.id),
+        )
         .limit(input.limit)
         .offset(input.offset);
 
@@ -101,10 +107,19 @@ export const userRouter = createTRPCRouter({
   setThemePreference: protectedProcedure
     .input(z.object({ theme: themePreferenceInput }))
     .mutation(async ({ input, ctx }) => {
-      await db
+      const updated = await db
         .update(usersTable)
         .set({ themePreference: input.theme, updatedAt: new Date() })
-        .where(eq(usersTable.id, ctx.userId));
+        .where(eq(usersTable.id, ctx.userId))
+        .returning({ id: usersTable.id });
+
+      if (updated.length === 0) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message:
+            "Your account is still being set up. Please try saving your theme again shortly.",
+        });
+      }
 
       return { theme: input.theme };
     }),

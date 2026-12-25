@@ -8,9 +8,12 @@ import { ClerkAPIError } from "@clerk/types";
 import { useRouter } from "next/navigation";
 import { useSignIn } from "@clerk/nextjs/legacy";
 import toast from "react-hot-toast";
+import { useAuthReturnPath } from "../../use-auth-return-path";
 
 export function useResetPasswordLogic() {
   const router = useRouter();
+  const returnPath = useAuthReturnPath();
+  const [needsVerification, setNeedsVerification] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -29,7 +32,7 @@ export function useResetPasswordLogic() {
     setError(undefined);
 
     try {
-      if (!isLoaded) {
+      if (!isLoaded || !signIn) {
         toast.error("Clerk is not loaded yet. Please try again.");
         return;
       }
@@ -43,8 +46,12 @@ export function useResetPasswordLogic() {
         toast.success(
           "Code verified successfully. Please set your new password.",
         );
+        setIsEmailVerified(true);
+      } else {
+        toast.error(
+          "The code has not completed password-reset verification. Please try again or request a new code.",
+        );
       }
-      setIsEmailVerified(true);
     } catch (err) {
       if (isClerkAPIResponseError(err)) {
         setError(err.errors);
@@ -62,7 +69,7 @@ export function useResetPasswordLogic() {
     setError(undefined);
 
     try {
-      if (!isLoaded) {
+      if (!isLoaded || !signIn) {
         toast.error("Clerk is not loaded yet. Please try again.");
         return;
       }
@@ -74,7 +81,14 @@ export function useResetPasswordLogic() {
       if (result?.status === "complete") {
         await setActive({ session: result.createdSessionId });
         toast.success("Password reset successful.");
-        router.push("/sign-in");
+        router.replace(returnPath);
+      } else {
+        setNeedsVerification(true);
+        toast.error(
+          result?.status === "needs_second_factor"
+            ? "Your password was updated. Complete multi-factor authentication below to sign in."
+            : "Your account requires another verification step. Continue below.",
+        );
       }
     } catch (err) {
       if (isClerkAPIResponseError(err)) {
@@ -99,5 +113,7 @@ export function useResetPasswordLogic() {
     isEmailVerified,
     handleVerify,
     handlePasswordReset,
+    returnPath,
+    needsVerification,
   };
 }

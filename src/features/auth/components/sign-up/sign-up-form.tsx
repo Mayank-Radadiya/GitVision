@@ -18,6 +18,8 @@ import { Label } from "@/shared/components/ui/label";
 import dynamic from "next/dynamic";
 import { Loader } from "@/shared/components/feedback/loader";
 import { useSignUpLogic } from "@/src/features/auth/components/sign-up/use-signUp";
+import { SignUp } from "@clerk/nextjs";
+import { authPath } from "../../return-path";
 
 const VerifyEmail = dynamic(() => import("../verify-email/verify-email"), {
   loading: () => <Loader />,
@@ -38,6 +40,8 @@ export default function SignUpForm() {
     handleSignUp,
     handleGoogleSignUp,
     handleVerify,
+    returnPath,
+    needsRequirements,
   } = useSignUpLogic();
 
   const {
@@ -45,6 +49,23 @@ export default function SignUpForm() {
     handleSubmit,
     formState: { errors },
   } = form;
+
+  if (needsRequirements) {
+    return (
+      <div className="space-y-4">
+        <p role="status" className="text-muted-foreground text-sm">
+          Complete the remaining information and verification required by your
+          account.
+        </p>
+        <SignUp
+          routing="hash"
+          forceRedirectUrl={returnPath}
+          signInForceRedirectUrl={returnPath}
+          signInUrl={authPath("/sign-in", returnPath)}
+        />
+      </div>
+    );
+  }
 
   return (
     <>
@@ -149,6 +170,9 @@ export default function SignUpForm() {
                         size="icon"
                         className="text-muted-foreground hover:text-foreground absolute top-0 right-0 h-12 w-12 cursor-pointer rounded-none bg-transparent hover:bg-transparent"
                         onClick={() => setShowPassword(!showPassword)}
+                        aria-label={
+                          showPassword ? "Hide password" : "Show password"
+                        }
                       >
                         {showPassword ? (
                           <EyeOff className="h-4 w-4" />
@@ -193,6 +217,11 @@ export default function SignUpForm() {
                         onClick={() =>
                           setShowConfirmPassword(!showConfirmPassword)
                         }
+                        aria-label={
+                          showConfirmPassword
+                            ? "Hide confirm password"
+                            : "Show confirm password"
+                        }
                       >
                         {showConfirmPassword ? (
                           <EyeOff className="h-4 w-4" />
@@ -236,7 +265,7 @@ export default function SignUpForm() {
                 <div className="text-muted-foreground/80 text-xs font-medium tracking-wide">
                   Already have an account?{" "}
                   <Link
-                    href="/sign-in"
+                    href={authPath("/sign-in", returnPath)}
                     className="text-foreground hover:text-primary decoration-border hover:decoration-primary cursor-pointer font-semibold underline underline-offset-4 transition-colors"
                   >
                     Sign in
