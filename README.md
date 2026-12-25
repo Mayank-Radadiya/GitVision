@@ -1,206 +1,204 @@
+<div align="center">
+
 # GitVision
 
-GitVision imports GitHub repositories, displays repository analytics and source
-files, and answers questions using repository context. It uses Next.js 15,
-React 19, TypeScript, Tailwind 4, Drizzle, Clerk, and Inngest.
+**Understand a repository. Trace an answer to the code.**
 
-## Product scope
+Repository intelligence, a focused code workspace, and AI answers with source citations — built as a full-stack college project.
 
-- Repository dashboard, syntax-highlighted file browser, issues and pull
-  requests, contributor analytics, and on-demand commit summaries.
-- General and project chat with streaming responses, persistent full-chat
-  history, and source citations. The code viewer's inline Ask is temporary.
-- Gemini `gemini-3.5-flash-lite` for chat, query rewriting/classification, and
-  summaries; OpenRouter `qwen/qwen3-embedding-8b` for 768-dimensional embeddings.
-- Neon PostgreSQL with `vector` and `pg_trgm`; source code is stored in
-  `project_files` until project/account deletion.
-- Custom Clerk password, email verification, password reset, and Google redirect
-  forms. User synchronization uses signed Clerk webhooks.
+![Next.js 15](https://img.shields.io/badge/Next.js-15-111111?logo=nextdotjs&logoColor=white)
+![React 19](https://img.shields.io/badge/React-19-149eca?logo=react&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178c6?logo=typescript&logoColor=white)
+![Tailwind CSS 4](https://img.shields.io/badge/Tailwind_CSS-4-06b6d4?logo=tailwindcss&logoColor=white)
+![Drizzle](https://img.shields.io/badge/Drizzle-c5f74f?logo=drizzle&logoColor=111111)
+![Clerk](https://img.shields.io/badge/Clerk-6c47ff?logo=clerk&logoColor=white)
+![1,328 tests passing](https://img.shields.io/badge/tests-1%2C328%20passing-22c55e)
 
-Embedding coverage is capped at 500 files, ingestion skips files larger than
-1 MB, initial history imports at most 100 commits, and issues/PRs are capped at
-2,000 each with ten inline comments per item. Check the Inngest sync job before
-assuming a complete or continuously refreshed Git history mirror.
+[Features](#key-features) · [Architecture](#architecture) · [Quick start](#quick-start--local-setup) · [Verification](#quality--verification) · [Limits & roadmap](#known-limits--roadmap)
 
-The landing product preview uses fixtures. Paid plans, checkout, shared team
-tenancy/invitations, per-user GitHub repository authorization, full account
-export, and a soft-delete window are not implemented.
+</div>
 
-## Local setup
+![GitVision landing page on desktop](docs/screenshots/landing-hero.png)
 
-Use Bun **1.4.0** (the `packageManager` pin and CI version) and a supported Node
-runtime for Node-based tooling. The Vite 8 toolchain requires Node 20.19+ or
-22.12+; Node 22.15+ is a suitable baseline. Install the committed dependency set:
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/screenshots/landing-features.png" alt="GitVision repository intelligence features" width="100%" /><br /><sub>Features · 1440 × 900</sub></td>
+    <td width="50%" align="center"><img src="docs/screenshots/sign-in.png" alt="GitVision sign-in page" width="100%" /><br /><sub>Sign in · 1440 × 900</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/landing-mobile.png" alt="GitVision landing page on mobile" width="234" /><br /><sub>Mobile · 390 × 844</sub></td>
+    <td valign="middle">
+      <strong>From repository URL to repository context.</strong><br /><br />
+      Import a GitHub repository, explore its files and development activity, and ask questions grounded in its source.<br /><br />
+      <sub>Public pages captured with Playwright against the running app. The landing page's sample workspace, where shown, uses demonstration fixtures.</sub>
+    </td>
+  </tr>
+</table>
+
+## Key features
+
+| Capability | What you can do |
+| --- | --- |
+| **Repository Intelligence** | Explore repository metadata, contributor activity, commits, issues, pull requests, and on-demand AI commit summaries in one dashboard. |
+| **Code Viewer + Durable Inline Ask** | Navigate syntax-highlighted files, find code quickly, and ask in context. Inline Ask creates a saved conversation that survives reloads and can continue in full chat. |
+| **RAG Chat with Citations** | Stream Gemini answers backed by bounded source context or hybrid retrieval. Follow file/line citations, revisit saved conversations, and use general chat for questions outside a project. |
+| **Sync & Resiliency** | Import and index asynchronously with Inngest; monitor progress, re-sync changes, and recover stalled or partial work. Central provider helpers bound retries and timeouts. |
+| **Credits & Safety** | Track credit usage with idempotent signup grants and compensation on failed work. Clerk sessions, ownership checks, rate limits, signed webhooks, and redacted logs protect application boundaries. |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser[Browser] --> App[Next.js 15 App Router<br/>React 19 workspace]
+    App --> API[tRPC / API routes<br/>ownership · credits · streaming]
+    App <--> Clerk[Clerk<br/>sessions · custom auth]
+    Clerk -->|signed user webhooks| API
+    API <-->|Drizzle ORM| DB[(Neon PostgreSQL<br/>pgvector + pg_trgm)]
+    API -->|import / sync events| Jobs[Inngest<br/>ingestion · indexing · recovery]
+    Jobs <-->|repository source / activity| GitHub[GitHub API]
+    Jobs -->|files · status · vectors| DB
+    API -->|chat · query rewriting · summaries| Gemini[Gemini<br/>gemini-3.5-flash-lite]
+    API -->|query embeddings| Embeddings[OpenRouter embeddings<br/>qwen/qwen3-embedding-8b · 768d]
+    Jobs -->|code embeddings| Embeddings
+    DB -->|source context · hybrid retrieval| API
+```
+
+Project chat checks index readiness before charging. Small repositories use a bounded source dump; larger contexts fall through to hybrid retrieval. Retrieval failures stop the turn and request compensation. Source citations make answers inspectable; they do not guarantee correctness.
+
+The Neon HTTP driver uses compensating writes for multi-step work rather than interactive database transactions. Access control lives in server-side session and ownership checks; PostgreSQL RLS is not enabled. See the dated [architecture guide](docs/architecture.md), [security notes](docs/SECURITY.md), and [decision records](docs/DECISIONS.md) for deeper implementation context.
+
+## Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| App & language | Next.js 15 App Router, React 19, TypeScript |
+| UI | Tailwind CSS 4, Radix UI, Framer Motion, Shiki, Recharts |
+| API & client state | tRPC 11, TanStack Query, streaming HTTP routes |
+| Database | Neon PostgreSQL, Drizzle ORM, pgvector, pg_trgm |
+| Authentication | Clerk custom forms, Google OAuth, signed user webhooks |
+| AI generation | Google Gemini `gemini-3.5-flash-lite` via AI SDK |
+| Embeddings | OpenRouter `qwen/qwen3-embedding-8b`, 768 dimensions |
+| Repository & jobs | GitHub API / Octokit, Inngest |
+| Quality & tooling | Bun, Vitest 4, Testing Library, Playwright, ESLint, TypeScript |
+
+## Quick start & local setup
+
+Use **Bun 1.4.0**, matching `packageManager` and CI. Node-based tooling needs Node **20.19+ or 22.12+**; Node 22.15+ is a suitable baseline.
 
 ```sh
+git clone https://github.com/Mayank-Radadiya/GitVision.git
+cd GitVision
 bun install --frozen-lockfile
 cp .env.example .env.local
 ```
 
-Fill in the empty values in [.env.example](.env.example). Exported environment
-variables take precedence. Bun loads local environment files for scripts;
-Next.js loads `.env.local` for the app. Never commit credentials.
+Fill in `.env.local` using the comments in [`.env.example`](.env.example). It is gitignored. Exported variables take precedence over local files.
 
-| Variables | Required for |
+| Variables | Purpose |
 | --- | --- |
-| `DATABASE_URL` | App startup and build; use Neon PostgreSQL with `vector` and `pg_trgm` |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | App startup and build; both must belong to the same Clerk instance |
-| `CLERK_WEBHOOK_SECRET` | Reliable user synchronization and signup provisioning |
-| `GITHUB_TOKEN` | Imports using the deployment's shared server token |
-| `GEMINI_API_KEY` | Chat, query rewrite, summaries, and repository AI features |
-| `OPENROUTER_API_KEY` | Code and query embeddings |
-| `INNGEST_DEV=1` plus a running dev server | Local background jobs |
-| `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`, `INNGEST_DEV=0` | Production Inngest events and signed job requests |
+| `DATABASE_URL` | Neon PostgreSQL connection; required at app startup and build time |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | A matching pair from the same Clerk instance; required at startup and build time |
+| `CLERK_WEBHOOK_SECRET` | Signed user synchronization and reliable signup provisioning |
+| `GITHUB_TOKEN` | Repository imports using the deployment's shared server-side token |
+| `GEMINI_API_KEY` | Chat, rewriting, summaries, and repository AI features |
+| `OPENROUTER_API_KEY` | Source and query embeddings |
+| `INNGEST_DEV=1` | Local background jobs; keep the Inngest dev server running |
 
-`TEST_DATABASE_URL` is optional and must stay **empty** unless it points at a
-disposable database. Sentry, PostHog, backup location, and E2E fixture overrides
-are optional; their names and defaults are documented in the template.
+Optional Sentry, PostHog, backup, and E2E settings are documented in the template. Leave `TEST_DATABASE_URL` empty unless it points to a **disposable test database**: those suites apply migrations and write/delete fixtures.
 
-### Clerk configuration
+### 1. Initialize the database
 
-1. Create a Clerk development instance and copy its `pk_test_` and `sk_test_`
-   keys. Enable the password/email-code and Google authentication methods used
-   by the custom forms. The Google callback route is `/sso-callback`.
-2. Set sign-in/sign-up URLs to `/sign-in` and `/sign-up`, with `/dashboard`
-   as the fallback destination. The environment names are in the template.
-3. Add `https://<app-host>/api/webhooks/clerk` in Clerk's Webhooks dashboard and
-   subscribe to `user.created`, `user.updated`, and `user.deleted`. Copy that
-   endpoint's signing secret into `CLERK_WEBHOOK_SECRET`.
-4. Locally, expose the webhook route through a public HTTPS tunnel. Verify a
-   successful delivery in Clerk's dashboard and replay failed events. Browser
-   authentication alone does not prove that the local user and credit ledger
-   were provisioned.
-
-### Database and background jobs
-
-For a fresh database, enable extensions and apply the committed migrations:
+Create a Neon database, set `DATABASE_URL`, then run:
 
 ```sh
 bun run db:init
 bun run db:migrate
 ```
 
-`db:init` enables `vector` and `pg_trgm` in an existing database; it does not
-create a database or apply migrations. `db:generate` generates a migration for
-an intentional schema change. `db:push` reconciles schema directly and is for
-disposable local development, not a substitute for shared migrations.
+`db:init` enables `vector` and `pg_trgm` in the existing database. `db:migrate` applies all **20 committed migrations, `0000`–`0019`**, ending with `0019_repository_metadata_and_indexing_claim`. Both steps are required for a fresh database. Reserve `db:generate` for intentional schema changes and `db:push` for disposable development databases.
 
-Start Next and Inngest in separate terminals:
+### 2. Configure Clerk
+
+1. Create a development instance and copy its `pk_test_` / `sk_test_` keys. Enable password/email-code authentication and Google redirect sign-in for the custom forms.
+2. Set sign-in and sign-up URLs to `/sign-in` and `/sign-up`, with `/dashboard` as the fallback destination. Keep the Google OAuth callback at **`/sso-callback`**.
+3. Register **`https://<app-host>/api/webhooks/clerk`** for `user.created`, `user.updated`, and `user.deleted`. Save the endpoint signing secret as `CLERK_WEBHOOK_SECRET`.
+4. For local development, expose that route through a public HTTPS tunnel. Confirm successful webhook deliveries in Clerk and replay failures to verify user and credit provisioning.
+
+### 3. Run the app and background jobs
+
+Keep `INNGEST_DEV=1` in `.env.local`. Start the app:
 
 ```sh
 bun run dev
 ```
 
+In a second terminal, start Inngest:
+
 ```sh
 bun run inngest
 ```
 
-With `INNGEST_DEV=1`, open the Inngest dev UI at
-<http://localhost:8288> and register <http://localhost:3000/api/inngest> if it
-was not discovered. Adjust the app port if needed. Creation, indexing, re-sync,
-cleanup, and daily credit jobs need this service running.
+Open **[localhost:3000](http://localhost:3000)**. In the **[Inngest dev UI](http://localhost:8288)**, register `http://localhost:3000/api/inngest` if it was not discovered. Repository creation, ingestion, indexing, re-sync, cleanup, and daily credits depend on these jobs.
 
-In production, set `INNGEST_DEV=0`, configure both cloud keys from the same
-Inngest environment, and sync `https://<app-host>/api/inngest` in Inngest Cloud.
-Confirm the endpoint is reachable and jobs execute. Development mode disables
-request signature checks and must not be deployed.
+For deployment, set `INNGEST_DEV=0`, supply `INNGEST_EVENT_KEY` and `INNGEST_SIGNING_KEY` from the same environment, and sync `https://<app-host>/api/inngest` in Inngest Cloud. Local development mode disables job signature checks and must stay local.
 
-## Verification
+## Quality & verification
+
+The **25 December 2026 integration gate**, on `c3d99eb`, produced the following results. These are recorded measurements, not a claim that every live provider journey has been verified.
+
+| Check | Result |
+| --- | --- |
+| Frozen dependency install | Passed; committed lockfile unchanged |
+| TypeScript | `bun run typecheck` passed |
+| ESLint | `bun run lint` passed with **0 warnings** |
+| Vitest | **1,328 tests passed in 149 files**; 33 tests in 3 files skipped |
+| Coverage | **64.84% statements · 59.26% branches · 59.49% functions · 65.97% lines**; every configured threshold passed |
+| Placeholder production build | Passed on Next.js 15.5.31; all 10 static-generation steps and route output completed |
+| Dependency audit | **6 advisories remain: 0 critical, 1 high, 5 moderate**; the audit exits 1 |
+
+Coverage floors are enforced in [the Vitest configuration](vitest.config.ts):
+
+| Scope | Statements | Branches | Functions | Lines |
+| --- | ---: | ---: | ---: | ---: |
+| Global | 35% | 28% | 27% | 36% |
+| `src/lib/**` | 54% | 49% | 59% | 55% |
+| `app/api/**` | 41% | 37% | 31% | 41% |
+
+The skipped suites need a disposable `TEST_DATABASE_URL`. The integration gate used Bun 1.4.3 and Node 26.15.0; the exact Bun 1.4.0 project pin still needs CI verification. Non-failing Vite/Node tooling notices remain. The six audit findings concern transitive Zod 3, OpenTelemetry HTTP, glob, and minimatch dependencies; the [dependency report](docs/audit-w1-2026-12-25.md) records the compatibility rationale. The existing esbuild advisory exception below is the only ignored ID; the remaining audit failure is unresolved.
+
+Run the checks locally:
 
 ```sh
-bun audit --ignore=GHSA-67mh-4wv8-2f99
 bun run typecheck
 bun run lint
 bun run test
 bun run test:coverage
-bun run build
+bun audit --ignore=GHSA-67mh-4wv8-2f99
 ```
 
-Use `bun run test`, since plain `bun test` invokes Bun's separate test runner.
-Do not run Next dev and build concurrently in one checkout: they share `.next`.
-A compilation-only build can use placeholders:
+Use `bun run test`; plain `bun test` invokes a different runner. **Stop Next dev before building in the same checkout** because both use `.next`. The recorded compilation-only build used:
 
 ```sh
 DATABASE_URL="postgresql://user:pass@localhost:5432/db" NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="pk_test_placeholder" CLERK_SECRET_KEY="sk_test_placeholder" bun run build
 ```
 
-Placeholders do not provide a working browser demo or verify real services.
-The 25 December 2026 W1 run passed **1,200 tests in 131 files**, with 23 tests
-in two real-database suites skipped because `TEST_DATABASE_URL` was unset.
-Coverage was 62.08% statements, 57.12% branches, 56.77% functions, and 63.10%
-lines; all configured thresholds passed. These are dated measurements.
-Verification details and dependency exceptions are recorded in
-[the tooling report](docs/audit-w1-2026-12-25.md).
+Those placeholders verify compilation, not database connectivity or authentication. The screenshots above were captured separately against the running app with real local configuration.
 
-### Browser tests
+For browser tests, run `bun run test:e2e` with real Clerk development keys, a disposable application database, and working webhook provisioning. Setup creates/reuses a fixture user and stores its session in gitignored `e2e/.auth/user.json`; database and Clerk configuration is checked before the server starts. Authenticated import, chat, citation, and refund journeys still need live-service verification, and several accessibility/RAG specs remain `fixme`. Fixtures share an identity, so isolate instances/databases for concurrent runs. `bun run eval:retrieval` is a manual, paid provider evaluation requiring explicit authorization.
 
-```sh
-bun run test:e2e
-```
+## Known limits & roadmap
 
-Playwright checks `DATABASE_URL` and both Clerk keys while loading its config,
-before starting the web server. Missing configuration fails immediately with
-variable names and setup instructions. Authenticated tests require real
-development-instance keys (`pk_test_` / `sk_test_`), a disposable application
-database, and successful Clerk webhook provisioning. Setup creates/reuses a
-fixture user and saves its session in gitignored `e2e/.auth/user.json`.
-`CLERK_TESTING_PUBLISHABLE_KEY`, when set, must match the app publishable key;
-empty optional overrides use the documented defaults.
-
-`CLERK_E2E_USER_EMAIL` and `CLERK_E2E_USER_PASSWORD` override the shared fixture
-identity. Current specs share that identity; use distinct instances/databases
-for concurrent runs. Repository ingestion additionally needs GitHub, Inngest,
-and AI provider configuration. Several axe routes and the grounded RAG spec
-remain marked `fixme`. Public hero checks use
-`bunx playwright test --config playwright.hero.config.ts` after a build and
-still need the app's startup environment.
-
-`bun run eval:retrieval` performs a **manual, paid provider evaluation**. It is
-not part of routine verification or CI; run it only with explicit authorization
-and the intended isolated dataset/project.
-
-## Architecture and access control
-
-```text
-app/                 App Router pages and HTTP handlers
-db/                  Drizzle schema and committed SQL migrations
-src/features/        auth, chat, dashboard, landing, projects, rag, user
-src/lib/             GitHub, Inngest, LLM settings, credits, guards, tRPC
-src/shared/          Shared UI, providers, hooks, and pure helpers
-scripts/             Database operations and manual retrieval evaluation
-e2e/                 Playwright support and browser specs
-```
-
-The tRPC surface has **40 procedures: 39 protected and one public** (project
-26, chat 8, user 4, credits 2). The public procedure serves aggregate landing
-statistics. The authenticated layout protects pages; HTTP routes and protected
-procedures also validate sessions. `assertProjectOwnership` is the shared
-project guard and returns the same 404 for missing and foreign projects. Chat
-queries additionally constrain `userId`. PostgreSQL RLS is not enabled.
-
-Project chat rejects a non-searchable index with `project_not_ready` (409)
-before charging. A small repository uses a bounded source dump; a truncated
-dump falls through to hybrid retrieval. Larger repositories use rewritten
-queries and ranked code context. Source paths accompany streamed responses.
-Retrieval exceptions fail the turn and trigger compensation instead of
-silently producing an ungrounded project answer. General chat intentionally
-uses no repository retrieval.
-
-Read [architecture](docs/architecture.md), [security](docs/SECURITY.md), and
-[architectural decisions](docs/DECISIONS.md) before changing ownership, credit,
-CSP, or ingestion behavior. The `neon-http` driver uses compensating writes for
-multi-step work; it does not provide interactive `db.transaction()` support.
-
-## Other commands
-
-| Command | Purpose |
+| Today | Next |
 | --- | --- |
-| `bun run test:watch` | Watch the Vitest suite |
-| `bun run start` | Serve a completed production build |
-| `bun run db:studio` | Open Drizzle Studio |
-| `bun run db:backup` | Write a verified SQL dump outside the repository |
-| `bun run clean` | Delete local build artifacts, dependencies, and caches |
+| Embeddings cover at most **500 files**; ingestion skips files larger than **1 MB**. | Broader indexing coverage and clearer controls for large repositories. |
+| Initial history imports at most **100 commits**; issues and PRs are capped at **2,000 each**, with **10 inline comments per item**. Check sync status before assuming freshness. | Deeper history and more complete discussion imports. |
+| Repository access uses a shared deployment GitHub token. Contributor analytics do not provide shared tenancy. | Per-user GitHub authorization, team invitations, and role-based access. |
+| The free credit workflow is implemented. **Pro and Team plans are coming soon**; paid checkout is unavailable. | Billing and paid plans. |
+| Source code is retained until project/account deletion; account deletion is a hard cascade. Existing exports do not cover the full account. | Full account export and a recoverable deletion window. |
+| Unit and mocked integration tests pass; complete authenticated provider journeys remain a separate verification step. | Expanded live-service E2E and accessibility coverage, plus remaining dependency fixes. |
 
-## License
+## License & credits
 
-No LICENSE file is present; this repository has no explicit open-source license.
+Built by [Mayank Radadiya](https://github.com/Mayank-Radadiya) and [contributors](https://github.com/Mayank-Radadiya/GitVision/graphs/contributors), with the open-source tools credited above and their respective licenses.
+
+No `LICENSE` file is currently included. This repository has **no explicit open-source license**.
