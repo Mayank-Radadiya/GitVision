@@ -4,6 +4,15 @@ This document is the authoritative record of architectural and engineering decis
 
 Where a decision imposes an invariant, that invariant must be respected by all subsequent tasks and pull requests.
 
+Current implementation notes (25 December 2026, baseline `81af210`): custom
+Clerk forms back authentication; tRPC exposes 40 procedures (39 protected, one
+public aggregate endpoint); `assertProjectOwnership` is the shared project
+guard and returns 404 for absent/foreign resources. Chat ownership separately
+checks `userId`. The central Gemini model is `gemini-3.5-flash-lite` in
+`src/lib/llm/config.ts`. Project retrieval failures fail/refund the turn rather
+than falling back to an ungrounded answer. Historical context below describes
+the state at each decision's date; D-11's recovery limits are amended below.
+
 ---
 
 ## Decision Ledger Summary
@@ -246,7 +255,7 @@ Set `Cross-Origin-Opener-Policy: same-origin` on `/:path*` in `next.config.ts` (
 - **Status:** Accepted
 - **Date:** 2026-09-30
 - **Relates To:** **T-018** (credit charge order), **T-045** (compensation latches), **T-096** (`openCharge` handle; amends Consequences)
-- **Impacted Files:** `src/lib/db` driver construction, `src/features/dashboard/server/router/services/projectService.ts`, `src/lib/credits.ts`, `app/api/chat/route.ts`
+- **Impacted Files:** `db/index.ts` driver construction, `src/features/dashboard/server/router/services/projectService.ts`, `src/lib/credits.ts`, `app/api/chat/route.ts`
 
 #### Context
 Creating a project is a multi-step operation: validate the repo URL, `INSERT` the
@@ -256,11 +265,10 @@ used for Neon serverless does not expose interactive transactions — so any pai
 of these steps that must both happen has to be reconciled by hand if the second
 one fails.
 
-The driver choice is deliberate. `neon-http` over WebSockets is what lets the
-app scale to zero on Vercel and avoid paying for a warm connection per serverless
-instance; the cost is that a `db.transaction()` call would pin a connection for
-the life of the transaction, which is exactly the thing the driver is chosen to
-avoid.
+The driver choice is deliberate. `neon-http` uses stateless HTTP, without a
+long-lived WebSocket or an application-managed connection pool. Interactive
+transaction callbacks are unavailable on this adapter. A driver change would
+require reviewing connection lifecycle and deployment behavior separately.
 
 #### Options Considered
 
@@ -332,12 +340,20 @@ its refund uncaught. A flag is a memory of the current process, and a serverless
 instance can be reclaimed between the charge and the refund; a refund the flag
 guarded could therefore be lost entirely. `src/lib/credits.ts` now exposes
 `openCharge(userId, cost, reason)`, which spends, mints one idempotency key for
-the refund leg, and returns a handle whose `refund()` is once-only both in
-process and across processes. This is a *stronger* guarantee than the flag on the
-same Option C footing — still a compensating write, still no transaction — so it
-amends this record rather than superseding it. The handle also gained a
+the refund leg, and returns a handle whose `refund()` suppresses duplicate
+callbacks in process and passes the key to the ledger for sequential replay
+protection. This remains a compensating write rather than a transaction. The
+handle also gained a
 `settle()`, because a turn that completed must not be refundable by an abort
 reported afterwards; the flag could not express that distinction.
+
+**Clarified on 25 December 2026.** The handle's generated refund key is not
+persisted with the charge, so a fresh process cannot recover it automatically.
+`replayGuard` also documents a simultaneous first-replay hole. The current
+implementation must not be described as durable crash recovery or exactly-once
+across processes. Strengthening these guarantees requires persisted operation
+identity and real-database concurrency/recovery tests, while preserving the
+central helper interface and explicit compensation ordering.
 
 ---
 

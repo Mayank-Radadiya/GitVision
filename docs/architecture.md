@@ -1,249 +1,152 @@
 # Architecture
 
-This document describes how the code is arranged, how the two long-running flows
-work, and — the part that matters most for anyone changing this codebase — the
-three structural tensions the current design carries. Every claim here was
-checked against the code; where the code and the comments disagree, the code
-wins and the disagreement is called out.
+This describes the implementation at the 25 December 2026 audit baseline
+(`81af210`). Historical plans under `docs/superpowers/` describe their recorded
+dates; current source and shared configuration take precedence.
 
-It is a map, not a rulebook. The comment on the function is closer to the
-truth than anything written at this distance.
+## Layers and boundaries
 
-## Layering
-
-```
-app/                 Next.js App Router: pages, route handlers, proxy
-db/                  Drizzle schema + SQL migrations
-src/features/        Vertical slices: auth, chat, dashboard, landing, projects, rag
-src/lib/             Cross-cutting services: trpc, inngest, github, llm, credits,
-                     rate-limit, logger, guards, health, validation
-src/shared/          Reusable UI (components), hooks, and cross-feature helpers
+```text
+app/                 Next.js App Router pages and HTTP handlers
+db/                  Drizzle schema and SQL migrations
+src/features/        auth, chat, dashboard, landing, projects, rag, user
+src/lib/             tRPC, GitHub, Inngest, LLM, credits, rate limits, guards
+src/shared/          UI, providers, hooks, pure helpers
 ```
 
-The dependency direction is one-way in principle: `app` → `features` → `lib` →
-`db`. `db` imports nothing from `src`, and `src/shared` imports nothing from
-`src/features`, both verified.
+The intended direction is `app → features → lib → db`. Composition roots cross
+this direction: tRPC registers feature routers; Inngest invokes the RAG
+ingestion pipeline; GitHub file ingestion reuses the chunker's content hash.
+These are conventions to review, not mechanically enforced import boundaries.
 
-`src/lib` is the layer where the rule bends, in four places, and they are worth
-knowing because each one is a deliberate exception rather than an oversight:
+The GitHub module's public entry is `src/lib/github/index.ts`. It owns the
+deployment-wide token, Octokit/axios clients, retries, limits, and error types.
+There is no per-user GitHub authorization or GitHub App installation flow.
 
-| Import | Why it exists |
-|---|---|
-| `src/lib/trpc/routers/_app.ts` → the chat and dashboard routers | It is the composition root. A registry that does not reference the routers it registers cannot register them. |
-| `src/lib/inngest/functions.ts` → `processFileForRag` | The background worker is the only thing that calls the ingestion pipeline, and the pipeline is genuinely part of what this app is. |
-| `src/lib/github/services/files.ts` → `computeHash` | Tarball ingestion needs the same content hash the RAG chunker uses, so importing the one implementation beats duplicating it. |
+## Authentication and API surface
 
-So: a `lib` file that reaches into a feature slice should be one of those
-three shapes — a registry, a worker entry point, or a shared pure function.
-A fourth kind, a service quietly importing a slice's internals to reuse
-business logic, is a cycle in the making.
+Authentication uses custom forms under `src/features/auth`, backed by Clerk
+hooks: password sign-in/up, email-code verification, password reset, and Google
+OAuth through the full-page `/sso-callback` route. Signed webhooks at
+`/api/webhooks/clerk` synchronize users.
 
-A slice should reach for shared code rather than another slice's internals;
-where one slice does import another's internals, that is the exception to look
-for in review, not the pattern to copy.
+The main layout gates protected pages, and each HTTP route checks its own
+session. Four tRPC routers expose 40 procedures:
 
-| Directory | Owns | Does not own |
-|---|---|---|
-| `app/` | HTTP concerns: auth gate, request parsing, status codes, streaming | business rules, SQL |
-| `db/` | Table definitions and migrations. Nothing else | queries, HTTP, business rules |
-| `src/features/*` | A user-facing capability end to end — UI, hooks, tRPC procedures, service layer | cross-cutting infrastructure |
-| `src/lib/` | One concern per file, usable by any slice | UI |
-| `src/shared/` | Presentational components and pure helpers | data access, side effects |
+| Router | Procedures | Protection |
+| --- | ---: | --- |
+| Project | 26 | 25 protected; `getPublicStats` public aggregate statistics |
+| Chat | 8 | Protected |
+| User | 4 | Protected |
+| Credits | 2 | Protected |
 
-### `src/lib/github` is a module with one door
+Streaming chat is an HTTP route rather than a tRPC procedure. Other handlers
+cover embeddings and SSE progress, project overview sections, health, Inngest,
+Clerk webhooks, and CSP reports.
 
-Everything that talks to GitHub — Octokit, axios, retry policy, rate-limit
-handling, error taxonomy — lives under `src/lib/github/`. The barrel
-`src/lib/github/index.ts` is the only intended entry point. It exports the
-service functions (`createNewProject`, `getRepositoryFiles`, `getCommitHashes`,
-`getAiSummaryOfCommit`, `syncIssuesAndComments`) and the error classes
-(`GitHubError`, `GitHubAPIError`, `GitHubRateLimitError`, `GitHubNotFoundError`,
-`GitHubValidationError`). It deliberately does **not** export the `octokit`
-singleton, `constants.ts`, or `utils.ts`.
-
-The reason is that a feature slice should never be able to make its own GitHub
-call. Rate limiting, retry, and the error taxonomy are the whole point of the
-module; a slice that constructs its own client gets none of them, and the
-`GITHUB_TOKEN` is a single process-wide credential that must not be handled in
-feature code.
-
-**This rule is convention, not enforcement.** `eslint.config.mjs` contains no
-`no-restricted-imports` rule, so nothing mechanically stops a file in
-`src/features/` from importing `@/src/lib/github/client`. The boundary is real
-in review and aspirational in the toolchain. Adding the import rule is a small
-change with real value; it is not done here because the task that asked for
-this document was scoped to documentation.
-
-## The two flows
-
-### Ingestion: a repository becomes searchable
-
-Triggered by `createNewProject`, which sends a `project/created` event. All of
-it runs in Inngest functions rather than in the request, so a slow or failing
-import never blocks the user who created the project.
+## Ingestion
 
 ```mermaid
 flowchart TD
-    A[User submits a GitHub URL] --> B[createNewProject<br/>src/lib/github/services/project.ts]
-    B --> C["db.insert projects row<br/>embeddingStatus: pending"]
-    B --> D[inngest.sendEvent<br/>project/created]
-    D --> E["projectCreated Inngest function<br/>id: project-created, retries: 3"]
-
-    E --> F["Step: Import Files<br/>getRepositoryFiles"]
-    F --> F1["GET the repo tarball"]
-    F1 --> F2["gunzip stream"]
-    F2 --> F3["tar extract<br/>drop directories, symlinks,<br/>and .. paths"]
-    F3 --> F4["Batched inserts into project_files"]
-    F4 --> G["Step: Sync Issues<br/>syncIssuesAndComments"]
-
-    G --> H["Step: Finalize Project<br/>bump projects.updatedAt"]
-    H --> I["sendEvent embeddings/generate"]
-
-    I --> J["generateEmbeddings Inngest function<br/>retries: 2, concurrency: 2"]
-    J --> J1["Step: Prepare<br/>claim embeddingStatus: processing"]
-    J1 --> J2["Step: batch"]
-    J2 --> J3["processFileForRag per file"]
-    J3 --> J4["chunkCode"]
-    J4 --> J5["generateEmbeddingsBatch<br/>via OpenRouter"]
-    J5 --> J6["db.insert codeEmbeddings<br/>pgvector 768 dims"]
-    J6 --> J7["Step: Finalize<br/>embeddingStatus: completed"]
-    J3 -.->|any terminal failure| K["onFailure hook<br/>marks the row failed<br/>so it cannot sit in 'processing' forever"]
-
-    J7 --> L[(Neon + pgvector)]
+    A[Authenticated repository submission] --> B[Validate URL and create project]
+    B --> C[Charge credits and send project/created]
+    C --> D[Inngest imports GitHub tarball and discussions]
+    D --> E[Persist project_files and metadata]
+    E --> F[Send embeddings/generate]
+    F --> G[Claim indexing work and chunk files]
+    G --> H[OpenRouter embeddings]
+    H --> I[Persist code_embeddings in pgvector]
+    I --> J[Finalize completed or partial status]
 ```
 
-Two properties are worth knowing before you touch this path:
+Creation uses explicit compensation if charging or enqueueing fails. Ingestion
+is asynchronous and can leave partially imported data after a terminal error;
+re-sync/retry is the recovery path. Tarball ingestion drops symlinks and paths
+containing `..`, handles stream failures, and skips files over 1 MB. Embedding
+coverage is capped at 500 files, prioritizing short files. Initial commit
+history imports at most 100 commits; issues and PRs are capped at 2,000 each,
+with ten inline comments per item. These are bounded imports, not complete
+mirrors. Check `src/lib/github/constants.ts` and the Inngest sync job before
+making freshness or completeness claims.
 
-- **The tarball stream is the part that used to kill the process.** A corrupt
-  or truncated response made the gunzip stream emit `error` with no listener,
-  which is an uncaught exception in Node. The Inngest run then neither failed
-  nor retried, and the project sat at some fraction of its files. It is handled
-  now, and reported as an error rather than dropped.
-- **`createNewProject` is not atomic.** See tension #1.
+The database retains source in `project_files.code` until project/account
+deletion. `code_embeddings` stores 768-dimensional
+`qwen/qwen3-embedding-8b` vectors from OpenRouter with an HNSW cosine index.
+`pg_trgm` supports text search. Inngest serves six jobs for creation, embedding,
+re-sync, stale re-sync, cleanup, and daily credit grants. Local development
+requires the Inngest dev server; production requires event/signing keys and a
+synced deployed endpoint. See the [setup guide](../README.md).
 
-### Chat: a question becomes a grounded answer
-
-`POST /api/chat` is a route handler rather than a tRPC procedure because the
-response is a stream, not a payload. It meters, charges, retrieves, and streams
-in that order, and a failure at any point after the charge is refunded exactly
-once.
+## Grounded chat
 
 ```mermaid
 flowchart TD
-    A["POST /api/chat"] --> B["auth from Clerk"]
-    B --> C["enforceLimits: chat<br/>user, ip, daily dimensions"]
-    C --> D["chatRequestSchema.safeParse"]
-    D --> E["assertProjectOwnership<br/>when mode is project"]
-    E --> F["spendCredits"]
-    F --> G["classifyQuery, then the mode"]
-    G --> H["createUIMessageStream"]
-
-    H --> H1["execute"]
-    G -.->|general| Z["no retrieval"]
-    H1 --> I{"project mode<br/>and indexed?"}
-
-    I -->|not indexed| J["not-indexed<br/>prompt says embeddings are pending,<br/>general answers still allowed"]
-    I -->|indexed, small project| K["small-dump<br/>getAllProjectFilesForContext"]
-    I -->|indexed, large project| L["rag"]
-
-    L --> L1["load recent chat history"]
-    L1 --> L2["rewriteQueryForRetrieval<br/>make the question standalone"]
-    L2 --> L3["retrieveContext<br/>embed the query, cosine search,<br/>re-rank, format"]
-    L3 --> L4["getProjectContext<br/>language breakdown, stats"]
-    L4 --> L5["buildRagSystemPrompt<br/>context + stats + history"]
-
-    K --> M["buildSmallProjectSystemPrompt"]
-    J --> N["streamText"]
-    L5 --> N
-    M --> N
-    N --> O["streamed answer<br/>data-sources lists the cited files"]
-    O --> P["onFinish: name the chat<br/>only if it still holds a sentinel title"]
-
-    H -.->|stream error or abort| Q["onError → refundOnce<br/>exactly one refund per request"]
-    L -.->|retrieval throws| R["logged, then falls back<br/>to a general answer"]
-    R --> N
+    A[POST /api/chat] --> B[Authenticate, validate, rate limit]
+    B --> C[Check project and chat ownership]
+    C --> D{Project index searchable?}
+    D -->|No| E[409 project_not_ready before charging]
+    D -->|Yes or general chat| F[openCharge and load history]
+    F --> G{Chat mode}
+    G -->|General| H[General prompt without repository retrieval]
+    G -->|Project| I{Small source dump fits context budget?}
+    I -->|Yes| J[Bounded source dump and ranked file paths]
+    I -->|No| K[Rewrite query, hybrid retrieval, rank context]
+    J --> L[Build grounded prompt]
+    K --> L
+    H --> M[Stream Gemini response]
+    L --> M
+    M --> N[Persist full-chat messages and source paths]
+    K -.->|Retrieval exception| O[Fail stream and request refund]
+    J -.->|Source read exception| O
+    M -.->|Error or abort| O
 ```
 
-The retrieval branch is chosen per request, not configured per project, because
-it depends on data that changes: a project that was small enough to dump
-yesterday may have grown, and a project whose embedding job is still running
-cannot be searched at all. `isSmallProject(estimatedTokens)` is the switch.
+`src/lib/llm/config.ts` pins `gemini-3.5-flash-lite` for chat, query rewrite,
+classification, summaries, and related AI features. Central LLM helpers own
+timeouts/retries and output bounds. A small-project dump that exceeds the
+request's context budget falls through to hybrid retrieval rather than silently
+omitting larger source files. Retrieval exceptions fail the project turn.
+Empty or partial context requires the model to state its evidence limits;
+grounding constrains the prompt but does not guarantee answer correctness.
 
-The `files` cited in the answer are the `relatedFiles` the retrieval path
-returns, so the citations a user sees are exactly the chunks the model was
-given — not a separately-computed guess.
+The response's source paths come from retrieved context. The client renders
+file/line links, and full-chat mode stores messages and sources for reloads.
+At the audit baseline, code-viewer inline Ask omits a durable `chatId` and is a
+temporary session. Authenticated provider and citation click-through journeys
+need separate browser verification.
 
-## The three structural tensions
+## Ownership and state guarantees
 
-These are not bugs. Each is a live trade-off, and each would be a reasonable
-choice to revisit given a different constraint.
+`assertProjectOwnership(projectId, userId)` in `src/lib/guards.ts` is the shared
+project ownership primitive, including dashboard service calls. It filters by
+project ID and owner in the same query and returns the row. A miss throws
+`ProjectAccessError`, which extends `TRPCError` with `NOT_FOUND`. Foreign and
+missing projects receive the same 404. The former service-local
+`verifyOwnership` helper has been removed. Chat ownership uses `userId`
+predicates and route checks; it is not a second project ownership primitive.
 
-### 1. No transactions
+There is no PostgreSQL row-level security. New user-data queries must carry the
+appropriate owner filter or call the guard. Layout authentication alone does
+not establish resource ownership.
 
-`db` is `drizzle-orm/neon-http` against Neon. The HTTP driver has no
-transaction support, and the project's recorded decision is to stay on it.
-There is no `db.transaction()` call anywhere in the codebase.
+The driver is `drizzle-orm/neon-http`. It is stateless HTTP and does not support
+interactive `db.transaction()` callbacks. Multi-step creation and model work
+therefore use compensating writes through the central credit helpers.
+`openCharge` owns in-process settle/refund state and a keyed ledger refund.
+At this baseline, its refund key is held by the process and simultaneous keyed
+replay remains a documented limitation; this is not durable crash recovery or
+an exactly-once distributed transaction. See [security](SECURITY.md) and D-11 in
+[the decision records](DECISIONS.md).
 
-The cost is that any multi-write sequence can be interrupted between statements.
-`createNewProject` writes a project row, then commits, then issues and
-comments, as independent statements. A failure halfway leaves the project row
-present with partial history. The header on that function says so, and the
-recovery path is a re-sync, which is idempotent. Nothing sweeps up after it:
-`cleanupStaleData` purges expired rate-limit rows and nothing else, so a
-half-imported project stays half-imported until someone re-syncs it.
+## Deliberate limits
 
-What this buys: the driver is stateless, so it works unchanged across
-serverless instances with no connection pool to manage. A transaction would have
-required the WebSocket driver and a pool.
-
-### 2. Tenant isolation is application-level, with no RLS
-
-There is no row-level security. No migration enables it and no policy exists.
-Every query that touches user data must filter by owner in the query itself.
-
-This is why `assertProjectOwnership` and `verifyOwnership` are not boilerplate
-— they are the only thing standing between a missing `where` clause and a
-cross-tenant read. Both fold ownership into the same statement as the lookup
-rather than checking separately, so "no such project" and "someone else's
-project" produce the same failure and cannot be told apart by an attacker.
-
-The trade-off: the database will happily return another tenant's rows to a
-query that forgets. Postgres row-level security would make that impossible even
-for a query written in a hurry. It costs a session variable per request, an
-`ALTER TABLE ... ENABLE ROW LEVEL SECURITY` per table, and a policy per
-access pattern.
-
-### 3. Two ownership primitives
-
-There are two, and they are not interchangeable:
-
-| | `assertProjectOwnership` | `projectService.verifyOwnership` |
-|---|---|---|
-| Lives in | `src/lib/guards.ts` | the dashboard `projectService` |
-| Returns | the project row | nothing |
-| Throws | `ProjectAccessError` | `TRPCError` NOT_FOUND |
-| Used by | route handlers, the chat router | the dashboard service's own methods |
-
-Both filter by `ownerId`, so neither is a security hole. The cost is
-consistency: error shape and return value differ depending on which one a
-procedure happens to use, and a reader has to know which is in scope before
-they can predict what a failed check looks like. The tension is that the shared
-guard exists precisely so there is one place to look, and the dashboard service
-not using it means there are two.
-
-There is a fix for this tension in flight under task T-037: make
-`ProjectAccessError` extend `TRPCError` with code NOT_FOUND, then delete
-`verifyOwnership` and point its eight call sites at the guard. If you read this
-section after that lands, there is one primitive and this table is history.
-
-## What is deliberately absent
-
-- **No Caching layer.** The dashboard makes one batched round-trip rather than
-  seven, and the numbers in the code comment are measured, not assumed. Caching
-  was not added because a stale dashboard is a confusing dashboard.
-- **No message queue beyond Inngest.** Ingestion and embedding are the only
-  genuinely long-running work, and Inngest covers them with retries and
-  per-function concurrency.
-- **No data export or soft delete.** Account deletion is a hard cascade; there
-  is no grace period and no self-serve export. Both are known gaps, tracked
-  separately.
+- Account deletion is a hard cascade, without a grace period or automatic
+  source-retention sweep. Chat export and repository snapshot downloads do not
+  provide full self-service account export.
+- Contributor analytics do not implement shared tenancy, team invitations,
+  or role-based repository access. Paid tiers and checkout are unavailable.
+- Inngest owns background jobs; there is no separate queue service. Dashboard
+  aggregation and request-scoped reuse are not a general persistent cache.
+- Unit and mocked integration coverage does not certify live Clerk, GitHub,
+  database, or AI behavior. Dated verification counts and environment needs are
+  in the [README](../README.md) and [W1 report](audit-w1-2026-12-25.md).

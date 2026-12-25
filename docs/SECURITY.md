@@ -1,5 +1,10 @@
 # Security
 
+Implementation snapshot: 25 December 2026, audit baseline `81af210`. Named
+tests describe local regression coverage, not certification of live providers.
+Dependency findings and verification for the tooling changes are recorded in
+[the W1 report](audit-w1-2026-12-25.md).
+
 GitVision handles attacker-controlled input on every request: a tarball from a
 third-party git host, an arbitrary `projectId` in a URL, a stream from an
 external model. This document is the map of what stops that input, and — more
@@ -43,6 +48,11 @@ The malformed-stream cases are covered separately in the same file at
 
 ## Ownership: 404, not 403
 
+The app uses custom Clerk forms, signed user webhooks, and server-side session
+checks. Of 40 tRPC procedures, 39 are protected; `project.getPublicStats` is the
+public aggregate-statistics endpoint. Session authentication and resource
+ownership are separate checks.
+
 `assertProjectOwnership(projectId, userId)` in `src/lib/guards.ts` answers one
 question — may this caller touch this project — and the answer is a single query
 whose `WHERE` clause carries both `id` and `ownerId`
@@ -61,6 +71,10 @@ id is real and a distinct `404` message would confirm it too.
 reason: a plain `Error` thrown inside a tRPC handler surfaces as a 500, which
 tells an attacker their probe hit a code path rather than a wall. The type stays
 catchable by name in the Next.js route handlers that map it to their own 404.
+
+This is the shared project guard, including dashboard service calls; the former
+service-local `verifyOwnership` helper is gone. Chat ownership additionally uses
+`userId` predicates and route checks. There is no database row-level security.
 
 Pinned by `src/__tests__/unit/guards.test.ts:81-138`, including "scopes the
 query by ownerId, not by a post-fetch comparison", "throws the same error when
@@ -84,16 +98,15 @@ The arithmetic also has a floor in the database, not only in the predicate.
 defence in depth. If a future caller forgets the `gte`, the constraint refuses
 the write instead of minting negative credit.
 
-Refunds run the other way — `SET credits = credits + cost` with `RETURNING`
-(`refundCredits`, `src/lib/credits.ts:58-71`) — and
-are latched at the call site. The AI SDK can report a single aborted stream
-through more than one channel (`onError` and the stream-settling path of
-`onFinish`), so `app/api/chat/route.ts:486-489` wraps the refund in a
-`refundOnce` closure guarded by a `let refunded = false` flag. Without the latch a
-failed turn refunds twice and the meter leaks credits. The latch is invoked from
-`onError` (`route.ts:498`) and from `onFinish`
-(`route.ts:640`), and a failed refund is logged rather than swallowed
-(`route.ts:490`).
+`openCharge(userId, cost, reason)` in `src/lib/credits.ts` centralizes the spend,
+settle, and refund lifecycle. Its in-process state suppresses duplicate error
+or abort callbacks, and its refund carries one `ref_id` into the credit ledger.
+`settle()` prevents a later abort from refunding completed work. Refund failures
+are logged. At this baseline, a generated refund key exists only in the handle;
+it cannot be recovered after process loss. The keyed SQL path also documents a
+simultaneous first-replay race. Sequential replay protection and an in-process
+latch do not establish exactly-once crash recovery. See D-11 in
+`docs/DECISIONS.md` and `src/__tests__/unit/credit-charge.test.ts`.
 
 Pinned by `src/__tests__/integration/credits-check-and-indexes.test.ts:24-32`
 for the constraint itself — a negative balance is rejected, zero is allowed, a
@@ -246,10 +259,13 @@ script and tells nobody, and `/api/csp-report` never fires.
 
 A blocked resource is reported exactly like a merely-disallowed one, which is the
 signal worth having: the report says the browser refused to run something, not
-that it was allowed to try. The endpoint is unauthenticated by design, reads a
-bounded 16 KB body, logs one line, and returns `204` — see
+that it was allowed to try. The endpoint is unauthenticated by design, logs a
+report, and returns `204` — see
 `app/api/csp-report/route.ts`, which accepts both the legacy `csp-report` body
-and the Reporting API's `reports+json` array.
+and the Reporting API's `reports+json` array. At the audit baseline, its 16 KB
+check happens after reading the full body and its field casts are insufficient;
+this is not a proven bounded streaming parser. Those source fixes need their
+own regression coverage.
 
 ### Where the nonce comes from
 
@@ -362,7 +378,7 @@ the exact scrubbed policy, the nonce preserved byte for byte, `'strict-dynamic'`
 kept, vendor hosts and `'self'` kept, no other directive altered, `style-src` left intact. Re-verify that fixture
 on a Clerk upgrade.
 
-Verified against a running dev server: three consecutive requests returned three
+A historical dev-server check recorded that three consecutive requests returned three
 different nonces; all 98 script tags carried the nonce of their own request; the
 header nonce and the tags' nonce were byte-identical within a request; and no
 response carried `content-security-policy-report-only`.
@@ -375,8 +391,27 @@ Stated plainly so nobody assumes otherwise:
   (`src/lib/guards.ts`). A query that forgets the guard is a cross-tenant read.
 - **No transactions.** Ingestion and metered work commit in separate statements;
   there is no rollback if a later step fails.
-- **The refund latch is per-request and in-memory.** `refundOnce` protects
-  against double-reporting inside one stream, not against a process restart
-  between the charge and the refund.
+- **Refund recovery is incomplete at this baseline.** `openCharge` combines an
+  in-process latch with a keyed ledger movement, but its generated key is not
+  durably attached to the charge and concurrent keyed replays need stronger SQL
+  guarantees. Signup provisioning also requires reconciliation across webhook
+  and lazy-provisioning paths.
 - **The rate-limit deny list is not a WAF.** It bounds rate and cost on the
   metered scopes; it does not inspect payloads.
+
+## RAG and retained source
+
+Project chat checks ownership and index readiness before charging. A
+non-searchable index returns `project_not_ready` (409). Bounded source dumps
+and hybrid retrieval supply repository context to `gemini-3.5-flash-lite`,
+configured in `src/lib/llm/config.ts`. Retrieval exceptions fail/refund the turn
+instead of switching to an ungrounded project answer. General chat deliberately
+has no repository context. Prompt grounding and source links still require
+answer-quality and citation checks against a real indexed fixture.
+
+Repository code is stored in `project_files.code` until its project/account is
+deleted. Hard cascade deletion is implemented; automatic retention sweeps,
+soft-delete recovery, and full account export are not. Use disposable databases
+and a Clerk development instance for authenticated E2E. The Playwright config
+checks startup variables before launching Next, and refuses production Clerk
+keys for the authenticated harness.

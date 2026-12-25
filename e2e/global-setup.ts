@@ -42,10 +42,10 @@ const AUTH_STATE_PATH = path.join(__dirname, ".auth", "user.json");
 // Overridable because the password must satisfy whatever policy the instance
 // enforces, and a locked-down dev instance will reject the default.
 const E2E_USER_EMAIL =
-  process.env.CLERK_E2E_USER_EMAIL ??
+  process.env.CLERK_E2E_USER_EMAIL ||
   "gitvision-e2e+clerk_test@example.com";
 const E2E_USER_PASSWORD =
-  process.env.CLERK_E2E_USER_PASSWORD ?? "GitVisionE2E!2026";
+  process.env.CLERK_E2E_USER_PASSWORD || "GitVisionE2E!2026";
 
 function credentialHelp(name: string, hint: string): Error {
   return new Error(
@@ -76,7 +76,7 @@ export default async function globalSetup(config: FullConfig) {
   loadEnv({ path: [".env.local", ".env"] });
 
   const publishableKey =
-    process.env.CLERK_TESTING_PUBLISHABLE_KEY ??
+    process.env.CLERK_TESTING_PUBLISHABLE_KEY ||
     process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
   const secretKey = process.env.CLERK_SECRET_KEY;

@@ -1,4 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
+import { loadE2EEnvironment } from "./e2e/env";
+
+loadE2EEnvironment();
 
 // One place, so the server below cannot drift onto a different port than the
 // tests are pointed at. PLAYWRIGHT_TEST_BASE_URL is how CI and a

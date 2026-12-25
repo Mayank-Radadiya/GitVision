@@ -1,4 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
+import { loadE2EEnvironment } from "./e2e/env";
+
+loadE2EEnvironment({ authenticated: false });
 
 // Public hero checks run without the authenticated suite's account setup.
 // Run `bun run build` first; an existing production preview is reused.

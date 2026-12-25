@@ -52,6 +52,8 @@ jobs:
       # on first use rather than at import time, so CI proves the build works
       # without a GitHub token at all.
       DATABASE_URL: postgres://user:pass@localhost:5432/placeholder
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_placeholder
+      CLERK_SECRET_KEY: sk_test_placeholder
 
       # Placeholder for the same reason. `src/lib/gemini.ts` throws
       # "GEMINI_API_KEY is Missing" at module scope, and it is reachable from
